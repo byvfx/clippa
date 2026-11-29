@@ -236,6 +236,35 @@ def test_a_move_stopped_before_meta_is_finished_from_the_folders_source(cfg, tmp
     assert (d / "source.mkv").exists() and list(cfg["paths"]["streams"].iterdir()) == [d]
 
 
+def test_the_folders_source_in_another_case_still_finishes_it(cfg, tmp_path):
+    # Grok on #466: Windows and most shares ignore case, so Source.MKV is the source.mkv it wrote
+    f = video(tmp_path)
+    fetch(cfg, f, move=True)
+    (d,) = cfg["paths"]["streams"].iterdir()
+    typed = d.parent / d.name.upper() / "SOURCE.MKV"
+    if not typed.exists():
+        pytest.skip("a case-sensitive file system")
+    (d / "meta.json").unlink()
+    fetch(cfg, typed)
+    assert jsonstate.read(d / "meta.json")["stream_id"] == d.name
+
+
+def test_a_kept_copy_it_cant_stat_is_one_line(cfg, tmp_path, monkeypatch):
+    # Grok on #466: is_link re-raises a refused stat (Python 3.12); link_or_raise names it instead
+    f = video(tmp_path)
+    fetch(cfg, f)
+    (d,) = cfg["paths"]["streams"].iterdir()
+    (d / "meta.json").unlink()
+
+    def refused(p):
+        if p.name == "source.mkv":
+            raise PermissionError(13, "Permission denied")
+        return False
+    monkeypatch.setattr(media, "is_link", refused)
+    with pytest.raises(ClipperError, match="couldn't tell whether source.mkv is a link"):
+        fetch(cfg, f)
+
+
 def test_fetching_again_puts_back_a_streams_missing_video(cfg, tmp_path, capsys):
     # #466 review: "already imported" for a stream whose video was deleted or pruned left it unrunnable
     f = video(tmp_path)

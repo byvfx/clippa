@@ -233,6 +233,24 @@ def test_a_pause_before_review_keeps_the_clips_out_of_review(tmp_path, defaults,
     assert calls == [["review", "publish"]] and "review_off" not in run
 
 
+def test_nothing_cut_ends_the_no_kitsu_flag(tmp_path, defaults, monkeypatch):
+    # Grok on #466: with Kitsu set up and the cuts gone, review is skipped for that, not for Kitsu
+    monkeypatch.setattr(worker.subprocess, "call", lambda cmd, **kw: 0)
+    monkeypatch.setattr(worker, "keep_awake", lambda on: None)
+    defaults["review"]["host"] = ""
+    assert worker.run_stream(defaults, tmp_path, stages=["review"])
+    assert jsonstate.read_or(tmp_path / "run.json", {})["review_off"]
+    defaults["review"]["host"] = "http://kitsu.test/api"
+    monkeypatch.setattr(worker, "cut_before", lambda stage, wc: ("cut", ("segments",)))
+    monkeypatch.setattr(worker, "cut_videos", lambda d, kinds=None: [])
+    run = jsonstate.read_or(tmp_path / "run.json", {})
+    run["stages"]["cut"] = {"status": "done"}
+    jsonstate.write(tmp_path / "run.json", run)
+    assert worker.run_stream(defaults, tmp_path, stages=["review"])
+    run = jsonstate.read_or(tmp_path / "run.json", {})
+    assert run["stages"]["review"]["note"] == "nothing was cut" and "review_off" not in run
+
+
 def test_a_broken_stream_config_doesnt_stop_the_run_before_review(tmp_path, defaults, monkeypatch):
     # review: kitsu_on runs in the worker, not a stage child; the stage's own log says what's wrong
     from clippa import errors

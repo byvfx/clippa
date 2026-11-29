@@ -176,7 +176,7 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
             media.drop_output_link(p, sid)
     if not resume:
         # A copy that finished before meta.json was written is kept if it is this file's bytes
-        if not (dest.exists() and not media.is_link(dest) and fingerprint(dest) == fp):
+        if not (dest.exists() and not media.link_or_raise(dest, sid) and fingerprint(dest) == fp):
             _place(src, dest, how, sid)
         elif how == "move":  # (src is outside the streams folder: never the stream's own source)
             src.unlink()
@@ -213,13 +213,13 @@ def _unfinished(streams: Path, src: Path) -> Path | None:
     import. Anything else inside the streams folder is refused: importing it would make a second
     stream of a video that is already one."""
     try:
-        inside = src.resolve().is_relative_to(streams.resolve())
+        real, root = src.resolve(), streams.resolve()  # the names' real case, on Windows too
     except (OSError, RuntimeError):  # a share that won't resolve: it can't be compared, so not refused
         return None
-    if not inside:
+    if not real.is_relative_to(root):
         return None
-    d = src.parent
-    if (src.stem == "source" and d.name.startswith(PREFIX) and d.parent.resolve() == streams.resolve()
+    d = real.parent  # as the import wrote it, however the path was typed (Source.MKV, Local-...)
+    if (real.stem.lower() == "source" and d.name.startswith(PREFIX) and d.parent == root
             and not (d / "meta.json").exists()):
         return d
     raise ClipperError(f"{src.name}: already in the streams folder; `clippa run <stream>` runs a stream")

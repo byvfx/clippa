@@ -313,6 +313,8 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
             if before and run.done(before[0]) and not cut_videos(stream_dir, before[1]):
                 # No picks, or no segment long enough: nothing to describe or review.
                 run.data["stages"][stage] = {"status": "skipped", "note": "nothing was cut"}
+                if stage in REVIEW_STAGES:  # not for want of Kitsu any more: no "videos in the folder"
+                    run.data.pop("review_off", None)
                 continue
             if stage in REVIEW_STAGES and not kitsu_on(cfg, stream_dir):
                 # #434: no Kitsu here, so the run ends with the videos in the stream folder
