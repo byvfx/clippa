@@ -447,6 +447,9 @@ def pending(cfg: dict) -> list[Path]:
         ready.append(d)
     # Grabbed pre-shows: meta.json is written once the download is complete.
     ready += [m.parent for m in sorted(root.glob(f"{PRESHOW_PREFIX}*/meta.json"))]
+    if wc["take_local"]:  # #434: imported files (meta.json is written once the video is in)
+        ready += [m.parent for m in sorted(root.glob("local-*/meta.json"))
+                  if takes(cfg, jsonstate.read_or(m, {}).get("channel", ""))]
     out = []
     for d in ready:
         run = jsonstate.read_or(d / "run.json", {})

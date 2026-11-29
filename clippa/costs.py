@@ -111,6 +111,30 @@ def entries(cfg: dict) -> list[dict]:
     return out
 
 
+def usd_per_hour(cfg: dict, last: int = 15) -> tuple[float, int] | None:
+    """What `clippa run` has cost per hour of video, over the `last` streams with a cost and a
+    duration (meta.json duration_s), as ($/h, how many streams); None before any. The estimate
+    `clippa fetch <path> --run` shows before it runs (#434)."""
+    spent: dict[str, float] = {}
+    seen: dict[str, str] = {}
+    for r in entries(cfg):
+        s, usd = r.get("stream") or "", r.get("usd")
+        if s and isinstance(usd, int | float):
+            spent[s] = spent.get(s, 0.0) + usd
+            seen[s] = max(seen.get(s, ""), str(r.get("ts", "")))
+    usd = hours = 0.0
+    n = 0
+    for s in sorted(spent, key=lambda s: seen[s], reverse=True):
+        meta = jsonstate.read_or(Path(cfg["paths"]["streams"]) / s / "meta.json", {})
+        h = (meta.get("duration_s") or 0) / 3600 if isinstance(meta, dict) else 0
+        if h < 0.25:  # no duration, or a test clip whose fixed costs would skew the rate
+            continue
+        usd, hours, n = usd + spent[s], hours + h, n + 1
+        if n == last:
+            break
+    return (usd / hours, n) if n else None
+
+
 def show_of(cfg: dict, stream: str, cache: dict) -> str:
     from .config import show_of_channel, stream_channel
 

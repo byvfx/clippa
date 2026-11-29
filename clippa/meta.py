@@ -191,9 +191,17 @@ def credit_line(meta: dict, mc: dict, cfg: dict) -> str:
         lines = [f"- {s['channel']}{', ' + s['date'] if s['date'] else ''}: {s['link']} (at {clock(s['t'])})"
                  for s in meta.get("sources", [])]
         return "\n".join([cfg["story"]["credit"].format(show=mc["show_name"], date=date), *lines])
-    fmt = cfg["preshow"]["credit"] if meta.get("kind") == "preshow" else mc["credit"]
-    return fmt.format(show=mc["show_name"], date=date, channel=cfg["kick"]["channel"],
-                      url=meta.get("url", ""))
+    if meta.get("kind") == "preshow":
+        return cfg["preshow"]["credit"].format(show=mc["show_name"], date=date, channel=cfg["kick"]["channel"],
+                                               url=meta.get("url", ""))
+    # #434: the platform it was streamed on, not always Kick; a local file says none
+    platform = meta.get("platform") or "kick"
+    channel = meta.get("channel") or (cfg["kick"]["channel"] if platform == "kick" else "")
+    show = mc["show_name"] or ("" if platform == "local" else channel)
+    fmt = mc["credit"] if platform == "kick" else mc.get(f"credit_{platform}", "")
+    if not fmt or ("{show}" in fmt and not show):  # nothing to credit: no show, and a file of no channel
+        return ""
+    return fmt.format(show=show, date=date, channel=channel, url=meta.get("url", ""))
 
 
 def description(lead: str, body: str, chapters: list[dict], credit: str,

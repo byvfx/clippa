@@ -127,6 +127,9 @@ channels = []              # only recordings of these Kick slugs; [] = all
 max_attempts = 3           # a failed run is retried this many times in all...
 retry_minutes = 60         # ...this long apart; alerts go where [record] alerts go
 stale_minutes = 10         # a run with no heartbeat this long is taken over
+take_local = false         # also run files imported with `clippa fetch <path>` (local-*), as it
+                           # does recordings; with shows set up, only a show's (`clippa --show
+                           # <key> fetch`). Off: run them by hand (`clippa run`, `fetch --run`)
 
 [preshow]
 # `clippa preshow`: a show's pre-recorded pre-show, grabbed from its own YouTube channel
@@ -473,6 +476,12 @@ cast = []                      # per show: the show's own people by name, e.g. [
                                # thumbnail prompts name them where they would say "host"
 title_format = "{title}"   # MY SHOW | <title>; {show} keeps its case
 credit = "Clipped from {show}, streamed live on Kick {date}: https://kick.com/{channel}"
+# The same line for a stream from elsewhere (#434): {show} is the show_name, else the channel;
+# {url} the VOD's page. A local file (`clippa fetch <path>`) has no channel: without a show_name,
+# no credit. "" = no credit line for that platform.
+credit_twitch = "Clipped from {show}, streamed live on Twitch {date}: {url}"
+credit_youtube = "Clipped from {show}, {date}: {url}"   # a live VOD or an upload alike
+credit_local = "Clipped from {show}, streamed {date}"
 chapters_min_s = 900           # segments at least this long get chapters from the transcript
 min_chapters = 3
 max_chapters = 8

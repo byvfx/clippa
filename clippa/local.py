@@ -2,7 +2,8 @@
 
 `clippa fetch D:/vods/show.mkv` leaves streams/local-<name>-<hash>/ with source.<ext> (a copy by
 default; --link hardlinks it, --move moves it) and meta.json, and no chat. Then `clippa run
-<id>` as for any fetched VOD. The show is `clippa --show <key> fetch ...` (written to meta.json as
+<id>` as for any fetched VOD, or `fetch ... --run` (it shows the cost first). Several files, or
+a folder (its videos, not its subfolders), each become a stream of their own. The show is `clippa --show <key> fetch ...` (written to meta.json as
 that show's first channel, so every later command finds it); without it the base config applies.
 
 The id is the file name's slug plus a short hash of the file's size and its first and last MiB:
@@ -64,9 +65,17 @@ def fingerprint(path: Path) -> str:
     return h.hexdigest()
 
 
-def started_at(path: Path, given: str = "", tz: str = "") -> str:
-    """ISO start time: `given` (a date or a datetime, in `tz`, the show's [schedule] timezone,
-    unless it says otherwise), the container's creation_time, or the file's mtime."""
+STARTED_FROM = {  # meta.json "started_from": where started_at came from, as the import says it
+    "given": "--started",
+    "creation_time": "the video's creation date, which may be when it was saved, not streamed",
+    "mtime": "the file's modified date, which may be when it was copied, not streamed",
+}
+
+
+def started_at(path: Path, given: str = "", tz: str = "") -> tuple[str, str]:
+    """(ISO start time, where it came from: a STARTED_FROM key): `given` (a date or a datetime, in
+    `tz`, the show's [schedule] timezone, unless it says otherwise), the container's
+    creation_time, or the file's mtime."""
     if given:
         try:
             t = datetime.fromisoformat(given)
@@ -75,16 +84,16 @@ def started_at(path: Path, given: str = "", tz: str = "") -> str:
                                f"2026-11-24T20:00") from None
         if not t.tzinfo:  # the show's own clock, not this machine's (a NAS container runs in UTC)
             t = t.replace(tzinfo=ZoneInfo(tz)) if tz else t.astimezone()
-        return t.isoformat()
+        return t.isoformat(), "given"
     tag = media.creation_time(path)
     if tag:
         try:
             t = datetime.fromisoformat(tag.replace("Z", "+00:00"))
             if t.year > 1970:  # a muxer that writes 0 for "unknown"
-                return (t if t.tzinfo else t.replace(tzinfo=UTC)).isoformat()
+                return (t if t.tzinfo else t.replace(tzinfo=UTC)).isoformat(), "creation_time"
         except ValueError:
             pass
-    return datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
+    return datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(), "mtime"
 
 
 def find(streams: Path, fp: str) -> Path | None:
@@ -175,7 +184,7 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
     """Import one video file; returns its stream folder. how: copy, link or move."""
     src = Path(path)
     if src.is_dir():
-        raise ClipperError(f"{src.name}: a folder; give one video file for now (folders: #434)")
+        raise ClipperError(f"{src.name}: a folder; fetch_all() takes folders")
     if how == "move" and media.link_or_raise(src, src.name, "the file"):
         # a rename moves the link itself, whose (relative) target then resolves from the stream folder
         raise ClipperError(f"{src.name}: a link; --move would move the link, not the video. Drop "
@@ -199,7 +208,8 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
     media.refuse_link_stream(cfg, d)  # before mkdir takes a link for a folder and writes go through it
     d.mkdir(parents=True, exist_ok=True)
     dest = d / f"source{ext}"
-    start = started_at(src, started, cfg["schedule"]["timezone"])  # before the copy: a copy's mtime is now
+    # before the copy: a copy's mtime is now
+    start, start_from = started_at(src, started, cfg["schedule"]["timezone"])
     if old:  # a link left as its source, under any extension, would still be the one source_file finds
         for p in sorted(d.glob("source.*")):
             media.drop_output_link(p, sid)
@@ -223,13 +233,62 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
         "channel": channel,
         "title": title or (sid if resume else src.stem),  # a resumed import's own name is gone
         "started_at": start,
+        "started_from": start_from,
         "duration_s": round(duration, 3),
         "source": "" if resume else src.name,  # the name only: meta.json reaches messages and the war room
         "fingerprint": fp,
     }
     jsonstate.write(d / "meta.json", meta)
     print(f"{sid}: {meta['title']} ({duration / 3600:.2f} h); `clippa run {sid}` runs it")
+    if start_from != "given":  # the date goes in titles' credits and the schedule: say where it's from
+        print(f"  streamed {start[:10]}? That's {STARTED_FROM[start_from]}; if it's wrong, set "
+              f"started_at in {sid}/meta.json before `clippa run` (or import with --started)")
     return d
+
+
+def videos(paths: list[str]) -> list[Path]:
+    """The files `clippa fetch <path>...` imports: each file as given, and every video file
+    directly in each folder (not its subfolders), by name; each file once."""
+    out: list[Path] = []
+    for p in map(Path, paths):
+        if p.is_dir():
+            found = sorted(f for f in p.iterdir() if f.suffix.lower() in VIDEO_EXTS
+                           and not f.name.startswith(".") and f.is_file())
+            if not found:
+                raise ClipperError(f"{p.name}: no video files in that folder ({', '.join(VIDEO_EXTS)})")
+            out += found
+        else:
+            out.append(p)
+    seen: set[Path] = set()
+    unique = []
+    for f in out:
+        key = f.resolve()
+        if key not in seen:
+            seen.add(key)
+            unique.append(f)
+    return unique
+
+
+def fetch_all(cfg: dict, paths: list[str], how: str = "copy", title: str = "",
+              started: str = "") -> tuple[list[Path], list[str]]:
+    """Import every file `paths` names (videos()): (their stream folders, the names of the files
+    that failed). One failure is reported and the rest still imported; a single file's raises."""
+    files = videos(paths)
+    if len(files) > 1 and (title or started):
+        raise ClipperError("--title and --started are for one file; fetch the others on their own")
+    done, failed = [], []
+    for f in files:
+        try:
+            d = fetch(cfg, str(f), how, title, started)
+        except ClipperError as e:
+            if len(files) == 1:
+                raise
+            print(f"{f.name}: not imported: {e}")
+            failed.append(f.name)
+            continue
+        if d not in done:  # two names for one file (a hardlink): one stream
+            done.append(d)
+    return done, failed
 
 
 def _has_source(d: Path) -> bool:

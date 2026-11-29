@@ -28,8 +28,8 @@ def video(tmp_path, name="Kino Night #12.mkv", data=b"x" * 5000):
 
 
 def fetch(cfg, arg, **kw):
-    ns = dict(url=str(arg), no_video=False, no_chat=False, fixup=False, link=False, move=False,
-              title=None, started=None)
+    ns = dict(url=arg if isinstance(arg, list) else [str(arg)], no_video=False, no_chat=False, fixup=False,
+              link=False, move=False, title=None, started=None, run=False, yes=False, config=None)
     cli.cmd_fetch(cfg, argparse.Namespace(**{**ns, **kw}))
 
 
@@ -400,13 +400,94 @@ def test_a_move_whose_original_cant_be_removed_is_one_line(cfg, tmp_path, monkey
 def test_what_a_file_refuses(cfg, tmp_path):
     with pytest.raises(ClipperError, match="not a video file"):
         fetch(cfg, video(tmp_path, "notes.txt"))
-    with pytest.raises(ClipperError, match="a folder"):
-        fetch(cfg, tmp_path / "vods")
+    with pytest.raises(ClipperError, match="no video files in that folder"):
+        fetch(cfg, tmp_path / "vods")  # only notes.txt in it
     with pytest.raises(ClipperError, match="are for urls"):
         fetch(cfg, video(tmp_path), fixup=True)
-    with pytest.raises(ClipperError, match="are for a file"):
+    with pytest.raises(ClipperError, match="are for files on disk"):
         fetch(cfg, "https://www.youtube.com/watch?v=abcdefghijk", title="x")
+    with pytest.raises(ClipperError, match="one url at a time"):
+        fetch(cfg, ["https://kick.com/a/videos/1", "https://kick.com/a/videos/2"])
+    with pytest.raises(ClipperError, match="no such file"):
+        fetch(cfg, [str(video(tmp_path)), "https://kick.com/a/videos/1"])
     assert not list(cfg["paths"]["streams"].iterdir())
+
+
+def test_a_folder_imports_each_video_in_it(cfg, tmp_path):
+    a = video(tmp_path, "a.mkv", b"a" * 5000)
+    video(tmp_path, "b.mp4", b"b" * 5000)
+    video(tmp_path, "notes.txt", b"n")
+    video(tmp_path, ".hidden.mp4", b"h" * 5000)
+    (tmp_path / "vods" / "sub").mkdir()
+    (tmp_path / "vods" / "sub" / "c.mkv").write_bytes(b"c" * 5000)  # subfolders aren't read
+    fetch(cfg, [str(tmp_path / "vods"), str(a)])  # a.mkv named twice: once
+    names = sorted(d.name.rsplit("-", 1)[0] for d in cfg["paths"]["streams"].iterdir())
+    assert names == ["local-a", "local-b"]
+    with pytest.raises(ClipperError, match="for one file"):
+        fetch(cfg, tmp_path / "vods", title="x")
+
+
+def test_one_bad_file_doesnt_stop_the_others(cfg, tmp_path, monkeypatch, capsys):
+    good, bad = video(tmp_path, "good.mkv", b"g" * 5000), video(tmp_path, "bad.mkv", b"b" * 5000)
+
+    def size(p):
+        if p.name == "bad.mkv":
+            raise ClipperError("bad.mkv: no video stream")
+        return 1920, 1080
+    monkeypatch.setattr(media, "size", size)
+    with pytest.raises(ClipperError, match=r"1 file not imported \(bad.mkv\); the rest are in"):
+        fetch(cfg, [str(bad), str(good)])
+    assert "bad.mkv: not imported" in capsys.readouterr().out
+    (d,) = cfg["paths"]["streams"].iterdir()
+    assert d.name.startswith("local-good-")
+
+
+def test_the_import_says_where_its_date_came_from(cfg, tmp_path, monkeypatch, capsys):
+    fetch(cfg, video(tmp_path))
+    (d,) = cfg["paths"]["streams"].iterdir()
+    out = capsys.readouterr().out
+    assert jsonstate.read(d / "meta.json")["started_from"] == "creation_time"
+    assert "streamed 2026-11-24? That's the video's creation date" in out and "--started" in out
+    monkeypatch.setattr(media, "creation_time", lambda p: "")
+    fetch(cfg, video(tmp_path, "b.mkv", b"b" * 5000), started="2026-11-20")
+    assert "streamed 2026" not in capsys.readouterr().out  # given: nothing to doubt
+    fetch(cfg, video(tmp_path, "c.mkv", b"c" * 5000))
+    assert "the file's modified date" in capsys.readouterr().out
+
+
+@pytest.fixture
+def runs(cfg, monkeypatch):
+    """--run without the stages: the streams worker.run_stream was given."""
+    from clippa import costs, worker
+    ran = []
+    monkeypatch.setattr(worker, "run_stream", lambda c, d, *a, **kw: ran.append(d.name) or True)
+    monkeypatch.setattr(worker, "setup_logging", lambda: None)
+    monkeypatch.setattr(costs, "usd_per_hour", lambda c: (0.5, 15))
+    monkeypatch.setattr(cli, "config_path", lambda a: "clipper.toml")
+    return ran
+
+
+def test_run_shows_the_cost_then_runs_each_import(cfg, tmp_path, runs, capsys):
+    fetch(cfg, [str(video(tmp_path, "a.mkv", b"a" * 5000)), str(video(tmp_path, "b.mkv", b"b" * 5000))],
+          run=True, yes=True)
+    assert len(runs) == 2 and all(r.startswith("local-") for r in runs)
+    assert "run 2 streams, 4.0 h of video: about $2.00 ($0.50 an hour" in capsys.readouterr().out
+
+
+def test_run_asks_first(cfg, tmp_path, runs, monkeypatch):
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
+    with pytest.raises(ClipperError, match="add --yes"):
+        fetch(cfg, video(tmp_path), run=True)
+    assert runs == [] and len(list(cfg["paths"]["streams"].iterdir())) == 1  # imported, not run
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    fetch(cfg, video(tmp_path), run=True)
+    assert runs == []
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    fetch(cfg, video(tmp_path), run=True)  # already imported: still run, since stages are left
+    assert len(runs) == 1
+    with pytest.raises(ClipperError, match="are for files on disk"):
+        fetch(cfg, "https://kick.com/a/videos/1", run=True)
 
 
 @pytest.mark.parametrize("maker", ["link_or_skip", "junction_or_skip"])
