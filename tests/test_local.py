@@ -164,10 +164,45 @@ def test_move_refuses_a_link(cfg, tmp_path, link_or_skip):
 def test_move_goes_straight_onto_the_source(cfg, tmp_path, monkeypatch):
     # #466 review: no .part to strand; a move is one rename on one drive
     moved = []
-    real_move = local.shutil.move
-    monkeypatch.setattr(local.shutil, "move", lambda s, d: moved.append(Path(d).name) or real_move(s, d))
+    real = local.os.replace
+    monkeypatch.setattr(local.os, "replace", lambda s, d: moved.append(Path(d).name) or real(s, d))
     fetch(cfg, video(tmp_path), move=True)
-    assert moved == ["source.mkv"]
+    assert [m for m in moved if m.startswith("source")] == ["source.mkv"]
+
+
+def across_drives(monkeypatch, copy=None):
+    """os.replace refuses src -> stream folder as another drive's (EXDEV); copy fails if given."""
+    import errno
+    real = local.os.replace
+
+    def replace(s, d):
+        if Path(d).name.startswith("source") and not str(s).endswith(".part"):  # not jsonstate's
+            raise OSError(errno.EXDEV, "not the same device")
+        return real(s, d)
+    monkeypatch.setattr(local.os, "replace", replace)
+    if copy:
+        monkeypatch.setattr(local.shutil, "copyfile", copy)
+
+
+def test_a_move_across_drives_copies_through_part_then_removes_the_original(cfg, tmp_path, monkeypatch):
+    across_drives(monkeypatch)
+    f = video(tmp_path)
+    fetch(cfg, f, move=True)
+    (d,) = cfg["paths"]["streams"].iterdir()
+    assert not f.exists() and (d / "source.mkv").exists() and not (d / "source.mkv.part").exists()
+
+
+def test_a_stopped_move_across_drives_leaves_no_short_source(cfg, tmp_path, monkeypatch):
+    # Grok on #466: a short source.* would be taken as whole by the resume (fetching it)
+    def stop(s, d):
+        Path(d).write_bytes(b"half")
+        raise OSError(28, "No space left on device")
+    across_drives(monkeypatch, stop)
+    f = video(tmp_path)
+    with pytest.raises(ClipperError, match="couldn't move"):
+        fetch(cfg, f, move=True)
+    (d,) = cfg["paths"]["streams"].iterdir()
+    assert f.exists() and not list(d.glob("source.*"))
 
 
 def test_a_finished_copy_without_meta_is_kept(cfg, tmp_path, monkeypatch):

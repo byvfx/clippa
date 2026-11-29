@@ -216,6 +216,23 @@ def test_the_slow_review_ends_the_clips_no_kitsu_skip(tmp_path, defaults, monkey
     assert "review_off" not in run
 
 
+def test_a_pause_before_review_keeps_the_clips_out_of_review(tmp_path, defaults, monkeypatch):
+    # Grok on #466: the slow lane stepping aside before publish sent nothing, so no clips_ready
+    calls = []
+    monkeypatch.setattr(worker.subprocess, "call", lambda cmd, **kw: calls.append(cmd[3:5]) or 0)
+    monkeypatch.setattr(worker, "keep_awake", lambda on: None)
+    defaults["review"]["host"] = ""
+    assert worker.run_stream(defaults, tmp_path, stages=["clips_review", "review"])
+    defaults["review"]["host"] = "http://kitsu.test/api"
+    assert worker.run_stream(defaults, tmp_path, stages=["review"], step_aside=lambda: "clips first")
+    run = jsonstate.read_or(tmp_path / "run.json", {})
+    assert calls == [] and run["review_off"] and "clips_ready" not in run
+    assert run["paused"].startswith("before review")
+    assert worker.run_stream(defaults, tmp_path, stages=["review"])  # its turn: published now
+    run = jsonstate.read_or(tmp_path / "run.json", {})
+    assert calls == [["review", "publish"]] and "review_off" not in run
+
+
 def test_a_broken_stream_config_doesnt_stop_the_run_before_review(tmp_path, defaults, monkeypatch):
     # review: kitsu_on runs in the worker, not a stage child; the stage's own log says what's wrong
     from clippa import errors

@@ -306,7 +306,6 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
                 continue  # the scan didn't run now, or there are no Shorts to frame yet
             if run.data["stages"].get(stage, {}).get("note") == NO_KITSU and kitsu_on(cfg, stream_dir):
                 run.data["stages"].pop(stage)  # skipped for no Kitsu, which is set up now: review it
-                run.data.pop("review_off", None)
             if not force and not rerun and run.done(stage):
                 run.data["stages"].setdefault(stage, {"status": "done", "note": "output found"})
                 continue
@@ -321,8 +320,6 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
                 run.data["review_off"] = True
                 log.info("%s: %s skipped: %s", name, stage, NO_KITSU)
                 continue
-            if stage in REVIEW_STAGES:  # Kitsu is set up now: this run's review goes there
-                run.data.pop("review_off", None)
             reason = step_aside() if step_aside and stage not in FAST_LANE else None
             if reason:
                 log.info("%s: pausing before %s: %s", name, stage, reason)
@@ -368,6 +365,8 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
                 log.error("%s: %s failed (%s), see %s", name, stage, exit_text(code), log_path)
                 return False
             st["status"] = "done"
+            if stage in REVIEW_STAGES:  # sent to Kitsu now; not before, so a pause keeps review_off
+                run.data.pop("review_off", None)
             clips = run.data["stages"].get("clips_review", {})
             if stage == "review" and clips.get("note") == NO_KITSU:
                 # the slow lane's publish sends every kind, the clips too: their no-Kitsu skip is over

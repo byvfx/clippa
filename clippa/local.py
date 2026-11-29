@@ -14,6 +14,7 @@ a --move that stopped there, so does fetching the folder's own source.<ext>.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -96,17 +97,21 @@ def find(streams: Path, fp: str) -> Path | None:
 
 
 def _place(src: Path, dest: Path, how: str, label: str) -> None:
-    """src at dest: copied or hardlinked through dest.part (so a stopped copy is never taken for
-    the source), or moved straight onto dest. A move on one drive is a single rename, so there is
-    never half a file; across drives shutil.move removes the original only once the copy is whole,
-    so a stopped one leaves the original and a short dest that the next fetch redoes."""
+    """src at dest, never half a file there: a stopped import's own source.* is taken as whole
+    (fetching it finishes the import). A move on one drive is a single rename; across drives, and
+    for a copy or a hardlink, the file goes through dest.part, and a move removes the original only
+    once dest is whole, so a stopped one leaves the original and a .part the next fetch redoes."""
     part = dest.with_name(dest.name + ".part")
     media.drop_output_link(part, label)  # a link there would send the copy where it points
     media.drop_output_link(dest, label)
     try:
         if how == "move":
-            shutil.move(src, dest)
-            return
+            try:
+                os.replace(src, dest)
+                return
+            except OSError as e:
+                if e.errno != errno.EXDEV:  # another drive: copied below, then the original removed
+                    raise
         if how == "link":
             part.unlink(missing_ok=True)
             os.link(src, part)
@@ -114,9 +119,10 @@ def _place(src: Path, dest: Path, how: str, label: str) -> None:
             print(f"{label}: copying {src.stat().st_size / 1e9:.1f} GB", flush=True)
             shutil.copyfile(src, part)
         os.replace(part, dest)
+        if how == "move":
+            src.unlink()
     except OSError as e:
-        if how != "move":
-            part.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)
         hint = ("; a hardlink needs the file on the same drive as the streams folder, drop --link to copy"
                 if how == "link" else "")
         raise ClipperError(f"{label}: couldn't {how} the video into the stream folder "
