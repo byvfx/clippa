@@ -2,6 +2,7 @@ import pytest
 
 from clippa.audioedit import Edit, Tone, filter_script, flatten
 from clippa.bleep import Bleeper
+from clippa.errors import ClipperError
 
 SPANS = [(0, 0.95), (9.95, 10.65), (12.0, 12.5)]
 MUTE = "[enter] volume@dry volume 0, [leave] volume@dry volume 1"
@@ -37,26 +38,26 @@ def test_mute_graph_is_the_one_cut_wrote_before(tmp_path):
 
 
 def test_flatten_splits_overlaps_so_no_leave_unmutes_another_stretch():
-    edits = [Edit(1.0, 5.0, "mute", "music"), Edit(2.0, 3.0, "bleep"), Edit(4.5, 6.0, "mute", "music")]
+    edits = [Edit(1.0, 5.0, "mute", "music"), Edit(2.0, 3.0, "bleep", "bleep"), Edit(4.5, 6.0, "mute", "music")]
     assert flatten(edits) == [(1.0, 2.0, {"mute"}), (2.0, 3.0, {"bleep", "mute"}),
                               (3.0, 6.0, {"mute"})]
 
 
 def test_flatten_keeps_gaps_and_drops_empty_edits():
-    assert flatten([Edit(1.0, 2.0, "mute"), Edit(3.0, 3.0, "bleep"), Edit(4.0, 5.0, "mute")]) == [
+    assert flatten([Edit(1.0, 2.0, "mute", "bleep"), Edit(3.0, 3.0, "bleep", "bleep"), Edit(4.0, 5.0, "mute", "bleep")]) == [
         (1.0, 2.0, {"mute"}), (4.0, 5.0, {"mute"})]
     assert flatten([]) == []
 
 
 def test_a_bleep_inside_a_muted_stretch_still_beeps(tmp_path):
-    edits = [Edit(1.0, 5.0, "mute", "music"), Edit(2.0, 3.0, "bleep")]
+    edits = [Edit(1.0, 5.0, "mute", "music"), Edit(2.0, 3.0, "bleep", "bleep")]
     graph, cmd = written(filter_script(edits, 10.0, tmp_path / "g.txt", Tone(1000, 0.25)))
     assert "sine=frequency=1000" in graph
     assert cmd == f"1.000-2.000 {MUTE};\n2.000-3.000 {BEEP};\n3.000-5.000 {MUTE};\n"
 
 
 def test_a_bleep_needs_a_tone_and_an_action_must_be_known(tmp_path):
-    with pytest.raises(ValueError, match="tone"):
-        filter_script([Edit(1.0, 2.0, "bleep")], 10.0, tmp_path / "g.txt")
-    with pytest.raises(ValueError, match="unknown audio edit"):
-        Edit(1.0, 2.0, "erase")
+    with pytest.raises(ClipperError, match="tone"):
+        filter_script([Edit(1.0, 2.0, "bleep", "bleep")], 10.0, tmp_path / "g.txt")
+    with pytest.raises(ClipperError, match="unknown audio edit"):
+        Edit(1.0, 2.0, "erase", "music")

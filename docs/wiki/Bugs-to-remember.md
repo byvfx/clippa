@@ -640,7 +640,7 @@ fails until the code below is in place.
 **Fix.** The spans go to a command file and ffmpeg reads them from it: `audioedit.filter_script`
 (fed by `Bleeper.edits`, and by the music check next, #396) writes one command line per span
 to a `.cmd` file beside the output (`<key>.bleep.cmd`), and the graph is a single
-`asendcmd=f='<file>',volume@dry=1` with the tone gated by `volume@tone` (`audioedit.py:62-88`).
+`asendcmd=f='<file>',volume@dry=1` with the tone gated by `volume@tone` (`audioedit.py:64-89`).
 Overlapping edits are flattened first, so one stretch's `[leave]` never switches the sound back
 on inside another. `ffmpeg_cut` passes that one-line graph inline rather than as
 `-/filter_complex <file>`, because the NAS image's ffmpeg 5.1 lacks it (`cut.py:72-107`); the

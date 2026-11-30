@@ -22,6 +22,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from .errors import ClipperError
+
 ACTIONS = ("bleep", "mute")
 
 
@@ -30,11 +32,11 @@ class Edit:
     start: float
     end: float
     action: str
-    source: str = "bleep"  # the stage that asked: what a count or a note says it was for
+    source: str  # the stage that asked (bleep, music): what a count or a note says it was for
 
     def __post_init__(self):
         if self.action not in ACTIONS:
-            raise ValueError(f"unknown audio edit {self.action!r} (one of {', '.join(ACTIONS)})")
+            raise ClipperError(f"unknown audio edit {self.action!r} (one of {', '.join(ACTIONS)})")
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,7 @@ def filter_script(edits: list[Edit], duration: float, path: Path, tone: Tone | N
     stretches = flatten(edits)
     beeps = any("bleep" in acts for _, _, acts in stretches)
     if beeps and tone is None:
-        raise ValueError("a bleep edit needs a tone")
+        raise ClipperError("a bleep edit needs a tone")
     cmds = []
     for s, e, acts in stretches:
         steps = ["[enter] volume@dry volume 0", "[leave] volume@dry volume 1"]  # both mute the speech
