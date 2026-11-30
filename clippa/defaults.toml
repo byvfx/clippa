@@ -111,14 +111,15 @@ alert_mention = ""         # prepended to warnings, e.g. "<@123456789012345678>"
 [worker]
 # `clippa worker` on the GPU machine (deploy/worker/worker-task.ps1): every poll_s it
 # looks for recordings the NAS recorder finished (streams/<id>/live/state.json "done")
-# and runs `clippa run <id>`: signals, transcribe, score, segments, faces, cut, meta, thumbs,
+# and runs `clippa run <id>`: signals, transcribe, score, segments, music, faces, cut, meta, thumbs,
 # review publish. Progress in <id>/run.json, logs in <id>/run_<stage>.log; a failed or
 # interrupted run resumes at its first unfinished stage. paths.streams must be the NAS
 # share the recorder writes to. `clippa worker --status` lists runs.
 poll_s = 300
 # faces (who is on screen, CPU) runs after the fast lane, before the slow cut; it needs
 # `uv sync --extra faces`: drop it from the list on a machine without that.
-stages = ["signals", "transcribe", "score", "segments", "faces", "cast", "cut", "meta", "thumbs", "shorts", "review"]
+stages = ["signals", "transcribe", "score", "segments", "music", "faces", "cast", "cut", "meta", "thumbs", "shorts",
+          "review"]
 fast_lane = true           # clips + Shorts to review first, then the long segments and compilations
 notify = true              # review stage posts Discord cards (needs [discord] enabled)
 channels = []              # only recordings of these Kick slugs; [] = all
@@ -926,8 +927,30 @@ min_videos = 5                 # a show needs this many uploads with 7-day numbe
 examples = 4                   # this many best and worst shown to Pass B
 
 [music]
-# Music in the uploads (#396). For now, the claims YouTube makes on what is up (`clippa claims`):
-# the YouTube Data API can't see them; Studio can, signed in.
+# Music in the uploads (#396): the claims YouTube makes on what is up (`clippa claims`; the
+# YouTube Data API can't see them, Studio can, signed in), and the music check before the cut
+# (`clippa music`, the stage after segments): it finds the music in the picked spans and picks a
+# fix for each stretch (music.json); the cut applies them. Wiki: Pipeline#music.
+detector = "off"               # off (no check) | tagger (a music tagger, PANNs CNN14, on the picked spans)
+strip = "off"                  # off: find and list it, change nothing | all: every stretch gets its fix |
+                               # identified: only songs the check knows (none until the library: so, nothing)
+under_talk = "erase"           # music under someone talking: erase (keep the voices: needs the separator) |
+                               # mute | replace (library music under the voices) | keep
+music_only = "auto"            # music with no talk over it: auto (mute up to mute_max_s, cut longer) | cut |
+                               # mute | replace | keep
+mute_max_s = 10                # music_only auto: a stretch up to this long is muted, a longer one cut out
+cut_review_s = 60              # a cut longer than this is flagged to check by ear
+threshold = 0.3                # music score (0-1) a half second needs to count as music
+min_s = 4.0                    # a stretch of music shorter than this is let go
+gap_s = 3.0                    # stretches closer than this are one
+pad_s = 5.0                    # each picked span is read this far past its ends (in/out points move)
+talk_share = 0.3               # music with talk over this share of it is "under talk"
+separator = "demucs"           # demucs (splits voice from music, for erase and replace) | none (both mute)
+library = ""                   # a folder of music cleared to use, for replace (later); "" = none: replace erases
+run_on = "modal"               # modal (a GPU on Modal, ~$0.01 an hour of picked audio) | local (this
+                               # machine: `uv sync --extra music`; CUDA if there is one, else the CPU)
+modal_app = "clippa-music"     # the deployed Modal app (`clippa music --deploy`)
+modal_gpu = "L4"               # T4 | L4 | A10 | L40S; "" = the app's default (L4)
 claims_from = "file"           # how claims arrive: file (`clippa claims import <file>`, by hand) |
                                # studio_pane (a weekly browser task reads Studio and imports them;
                                # doctor warns when its last import is over 8 days old) | off (the digest

@@ -17,6 +17,7 @@ control (a dev/control station: the keys, the war room, and ssh to the hub for `
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import platform
@@ -767,6 +768,7 @@ def check_online(cfg: dict, role: str) -> None:
         online_hub(cfg)
     if role in ("all", "gpu", "claude"):
         online_modal(cfg)
+        online_music(cfg)
         online_nas_cut(cfg)
         online_preshow_feeds(cfg)  # the worker grabs pre-shows
     if role == "claude":
@@ -1102,6 +1104,51 @@ def check_claims(cfg: dict) -> None:
     (warn if age_s(last) > 8 * 86400 else ok)(
         "claims", f"last Studio claims import: {last or 'never'}",
         f"run the weekly claims task in the app's browser pane ({wiki.page('YouTube-channel', 'claims')})")
+
+
+def check_music(cfg: dict) -> None:
+    """#396: the music check's settings, and what it needs to run where [music] run_on says."""
+    from . import music
+
+    mc = cfg["music"]
+    if mc["detector"] == "off":
+        ok("music", 'music check off ([music] detector = "off")')
+        return
+    if bad := [k for k, allowed in music.ALLOWED.items() if mc[k] not in allowed]:
+        fail("music", "[music] " + ", ".join(f"{k} = {mc[k]!r}" for k in bad) + " isn't a choice",
+             ", ".join(f"{k}: {' | '.join(music.ALLOWED[k])}" for k in bad))
+        return
+    if mc["detector"] != "tagger":
+        fail("music", f"[music] detector = {mc['detector']!r}", 'detector = "tagger" or "off"')
+        return
+    need = ("modal",) if mc["run_on"] == "modal" else ("panns_inference",) + (
+        ("demucs",) if mc["separator"] == "demucs" else ())
+    missing = [m for m in need if importlib.util.find_spec(m) is None]
+    if missing:
+        extra = "modal" if mc["run_on"] == "modal" else "music"
+        fail("music", f"[music] run_on = {mc['run_on']!r} needs {', '.join(missing)}, not installed",
+             f"uv sync --extra {extra} ({wiki.page('Pipeline', 'music')})")
+        return
+    ok("music", f'music check on, run on {mc["run_on"]}, strip = "{mc["strip"]}"'
+       + ("" if mc["strip"] != "off" else ": listed in music.json, the sound left as it is"))
+
+
+def online_music(cfg: dict) -> None:
+    """The deployed music app, with the check on and run on Modal."""
+    mc = cfg["music"]
+    if mc["detector"] == "off" or mc["run_on"] != "modal":
+        return
+    try:
+        import modal
+
+        from .transcribe import modal_deployed
+        modal_deployed(modal.Cls.from_name, mc["modal_app"], "Music")
+        ok("online", f"Modal app {mc['modal_app']!r} deployed")
+    except ImportError:
+        pass  # check_music already failed it
+    except Exception as e:  # noqa: BLE001
+        fail("online", f"Modal app {mc['modal_app']!r}: {type(e).__name__}: {str(e)[:120]}",
+             "clippa music --deploy (after setting the Modal token)")
 
 
 def check_news(cfg: dict, offline: bool) -> None:
@@ -1655,6 +1702,7 @@ def main(cfg: dict, offline: bool = False, role: str = "all") -> int:
         check_faces(cfg)
         check_review_cams(cfg)
         check_gpu(cfg)
+        check_music(cfg)
     check_keys(cfg, role)
     if role not in ("nas", "control"):
         check_youtube_cookies(cfg)  # archive fetches; a control station doesn't run them

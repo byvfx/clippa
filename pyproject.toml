@@ -38,6 +38,14 @@ modal = [
 faces = [
     "opencv-python-headless>=5.1.0.95",
 ]
+# The music check on this machine ([music] run_on = "local", #396): a music tagger (PANNs) and
+# Demucs to split voice from music, on CUDA when there is one, else the CPU.
+music = [
+    "torch==2.8.0",
+    "torchaudio==2.8.0",
+    "panns-inference==0.1.1",
+    "demucs==4.0.1",
+]
 # Discord review bot (`clipper bot`).
 discord = [
     "discord-py>=2.5",

@@ -1,0 +1,188 @@
+"""The music check (clippa/music.py, #396 step 3a): windows, spans, fixes, hand edits, the cache.
+The models (clippa/modal_music.py) are stood in for: these tests are offline and need no torch."""
+import shutil
+import subprocess
+
+import pytest
+
+from clippa import jsonstate, modal_music, music, stages
+from clippa.errors import ClipperError
+
+
+@pytest.fixture
+def mc(defaults):
+    return {**defaults["music"], "detector": "tagger", "strip": "all"}
+
+
+def span(a, b, under=False, **kw):
+    return {"id": f"m{int(a):06d}", "start_s": a, "end_s": b, "music": {"under_talk": under}, **kw}
+
+
+def test_windows_pad_merge_and_stay_in_the_stream():
+    assert music.windows([(100, 200), (203, 300), (10, 20)], 5) == [[5, 25], [95, 305]]
+    assert music.windows([(2, 8)], 5, length=10) == [[0, 10]]
+    assert music.windows([], 5) == []
+
+
+def test_picked_reads_the_segments_to_cut_and_the_picks(tmp_path):
+    jsonstate.write(tmp_path / "segments.json", {"segments": [
+        {"id": "s01", "start_s": 0, "end_s": 600, "cut": True},
+        {"id": "s02", "start_s": 600, "end_s": 900, "cut": False}]})
+    jsonstate.write(tmp_path / "candidates.json", {
+        "pass_a": [{"id": "c1", "in_s": 1000, "out_s": 1040}, {"id": "c2", "in_s": 2000, "out_s": 2030}],
+        "pass_b": {"picks": [{"id": "c2"}, {"id": "gone"}]}})
+    assert music.picked(tmp_path) == [(0, 600), (2000, 2030)]
+    assert music.picked(tmp_path / "nothing") == []
+
+
+def test_runs_join_close_stretches_and_drop_short_ones():
+    scores = [0, 0.8, 0.9, 0, 0, 0.7, 0.6, 0.7, 0, 0, 0, 0, 0, 0, 0.9]
+    found = music.runs(scores, 100, 0.5, 0.3)
+    assert found == [[100.5, 101.5], [102.5, 104.0], [107.0, 107.5]]
+    assert music.join_runs(found, gap=1.5, min_len=3) == [[100.5, 104.0]]
+    assert music.join_runs(found, gap=1.5, min_len=0.5) == [[100.5, 104.0], [107.0, 107.5]]
+
+
+def test_talk_share_leaves_out_sung_words():
+    words = [{"word": "so", "start": 10, "end": 12}, {"word": "la", "start": 12, "end": 20, "speaker": "music"},
+             {"word": "yes", "start": 15, "end": 16}]
+    assert music.talk_share(words, 10, 20) == 0.3
+    assert music.talk_share(words, 30, 30) == 0.0
+
+
+@pytest.mark.parametrize(("change", "s", "fix", "why"), [
+    ({"strip": "off"}, span(0, 30, under=True), "keep", "strip off"),
+    ({"strip": "identified"}, span(0, 30), "keep", "not a known song"),
+    ({}, span(0, 30, under=True), "erase", "under talk"),
+    ({"separator": "none"}, span(0, 30, under=True), "mute", "needs a separator"),
+    ({"under_talk": "replace"}, span(0, 30, under=True), "erase", "replace needs [music] library"),
+    ({"under_talk": "replace", "library": "lib", "separator": "none"}, span(0, 30, under=True), "mute", "separator"),
+    ({}, span(0, 8), "mute", "music_only auto"),
+    ({}, span(0, 80), "cut", "music_only auto"),
+    ({"music_only": "keep"}, span(0, 80), "keep", "music_only"),
+])
+def test_the_fix_follows_the_settings(mc, change, s, fix, why):
+    got, said = music.decide(s, {**mc, **change})
+    assert got == fix and why in said
+
+
+def test_spans_from_scores(mc):
+    hop = 0.5
+    wins = [[100.0, 130.0]]
+    scores = [0.0] * 10 + [0.8] * 30 + [0.0] * 20       # music at 105-120 s
+    words = [{"word": "hi", "start": 106, "end": 116}]     # talk over 10 of its 15 s
+    [s] = music.spans_from(wins, [{"music": scores}], hop, words, mc)
+    assert (s["start_s"], s["end_s"], s["id"]) == (105.0, 120.0, "m000105")
+    assert s["music"] == {"under_talk": True, "talk_share": 0.667, "score": 0.8}
+    assert s["fix"] == "erase" and s["state"] == "auto" and s["who"] == "clippa" and not s["review"]
+    [s] = music.spans_from([[0.0, 200.0]], [{"music": [0.9] * 400}], hop, [], mc)
+    assert s["fix"] == "cut" and s["review"]            # 200 s cut: over cut_review_s, check by ear
+
+
+def test_a_span_set_by_hand_wins():
+    hand = {**span(100, 130), "state": "hand", "who": "brandon", "fix": "keep"}
+    new = [span(105, 125, fix="cut"), span(300, 320, fix="mute")]
+    assert [(s["start_s"], s["fix"]) for s in music.keep_hand(new, [hand])] == [(100, "keep"), (300, "mute")]
+    assert music.keep_hand(new, [span(100, 130, state="auto")]) == new
+
+
+def test_stems_are_kept_only_for_the_same_bounds(tmp_path):
+    old = [{**span(10, 40), "stems": {"start_s": 9.5, "end_s": 40.5, "voice": "v.flac", "music": "m.flac"}}]
+    new = [span(10, 40), {**span(10, 41), "id": "m000010"}]
+    music.keep_stems(new, old, tmp_path)
+    assert new[0].get("stems") is None                    # the files aren't there
+    (tmp_path / "v.flac").write_bytes(b"v")
+    (tmp_path / "m.flac").write_bytes(b"m")
+    music.keep_stems(new, old, tmp_path)
+    assert new[0]["stems"]["voice"] == "v.flac" and new[1].get("stems") is None
+
+
+@pytest.fixture
+def stream(tmp_path, defaults, monkeypatch):
+    """A stream with one segment to cut (music at 105-120 s) and a tagger stand-in that counts its calls."""
+    sdir = tmp_path / "kick-1"
+    sdir.mkdir()
+    (sdir / "source.mp4").write_bytes(b"")
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s01", "start_s": 105, "end_s": 125, "cut": True}]})
+    (sdir / "words.jsonl").write_text('{"word": "hi", "start": 106, "end": 116}\n', encoding="utf-8")
+    calls = []
+
+    def tag(src, wins):
+        calls.append(wins)
+        parts = [{"music": [0.8 if 105 <= a + i * 0.5 < 120 else 0.0 for i in range(int((b - a) / 0.5))],
+                  "speech": []} for a, b in wins]
+        return {"hop_s": 0.5, "parts": parts, "where": "stand-in"}
+
+    monkeypatch.setattr(music, "tag_local", tag)
+    cfg = {**defaults, "music": {**defaults["music"], "detector": "tagger", "strip": "all", "run_on": "local",
+                                 "separator": "none"}}
+    return sdir, cfg, calls
+
+
+def test_the_stage_writes_music_json_and_reuses_its_scores(stream, capsys):
+    sdir, cfg, calls = stream
+    data = music.run(sdir, cfg)
+    assert data["windows"] == [[100.0, 130.0]] and len(calls) == 1
+    [s] = data["spans"]
+    assert (s["start_s"], s["end_s"], s["fix"]) == (105.0, 120.0, "mute")   # erase without a separator
+    assert jsonstate.load(sdir / "music.json")["spans"] == data["spans"]
+    assert "1 music stretches" in capsys.readouterr().out
+    # New settings re-read the cached scores: no model call.
+    cfg["music"]["under_talk"] = "keep"
+    assert music.run(sdir, cfg)["spans"][0]["fix"] == "keep" and len(calls) == 1
+    music.run(sdir, cfg, force=True)
+    assert len(calls) == 2
+    # A hand edit survives a rerun.
+    doc = jsonstate.load(sdir / "music.json")
+    doc["spans"][0].update(state="hand", who="brandon", fix="cut")
+    jsonstate.write(sdir / "music.json", doc)
+    assert [(x["fix"], x["state"]) for x in music.run(sdir, cfg)["spans"]] == [("cut", "hand")]
+
+
+def test_off_dry_run_and_bad_settings(stream, capsys):
+    sdir, cfg, calls = stream
+    assert music.run(sdir, {**cfg, "music": {**cfg["music"], "detector": "off"}}) is None
+    assert "off" in capsys.readouterr().out
+    assert music.run(sdir, cfg, dry_run=True) is None and not calls
+    assert capsys.readouterr().out.startswith("1 windows, 0:30 of picked audio; tagger: here")
+    assert not (sdir / "music.json").exists()
+    with pytest.raises(ClipperError, match="strip must be one of"):
+        music.run(sdir, {**cfg, "music": {**cfg["music"], "strip": "some"}})
+    (sdir / "segments.json").unlink()
+    assert music.run(sdir, cfg) is None and "nothing picked" in capsys.readouterr().out
+
+
+def test_the_estimate_prices_modal_and_names_local(mc):
+    assert "Modal L4" in music.estimate({**mc, "run_on": "modal"}, 3600, 0)
+    assert music.estimate({**mc, "run_on": "local"}, 3600, 0).startswith("here")
+
+
+def test_the_stage_runs_after_segments_and_before_any_cut():
+    names = stages.NAMES
+    assert names.index("segments") < names.index("music") < min(names.index("clips"), names.index("cut"))
+    assert "music" in stages.FAST_LANE
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_a_span_decodes_exactly_as_long_as_asked(tmp_path):
+    wav = tmp_path / "tone.wav"
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=3",
+                    "-ar", "32000", "-ac", "1", str(wav)], check=True)
+    assert modal_music.decode_span(str(wav), 1.0, 1.5, 32000, 1).shape == (1, 48000)
+    assert modal_music.decode_span(str(wav), 2.5, 1.5, 32000, 1).shape == (1, 48000)   # past the end: silence
+    pcm = modal_music.decode_span(str(wav), 0, 1, 44100, 2)
+    flac = modal_music.encode_flac(modal_music.to_float(pcm), 44100)
+    assert modal_music.decode_bytes(flac, 44100, 2).shape == (2, 44100)
+
+
+def test_doctor_checks_the_settings_and_the_extra(defaults, monkeypatch):
+    from clippa import doctor
+
+    assert doctor.collect(doctor.check_music, defaults)[0][0] == "OK"          # off
+    defaults["music"].update(detector="tagger", strip="sometimes")
+    said = doctor.collect(doctor.check_music, defaults)[0]
+    assert said[0] == "FAIL" and "strip = 'sometimes'" in said[2]
+    defaults["music"].update(strip="all", run_on="local")
+    monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: None)
+    said = doctor.collect(doctor.check_music, defaults)[0]
+    assert said[0] == "FAIL" and "panns_inference, demucs" in said[2] and "--extra music" in said[3]

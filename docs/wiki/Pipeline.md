@@ -4,7 +4,7 @@ One stream in, a reviewed set of videos out:
 flowchart TB
   subgraph find ["1. Find the moments"]
     direction LR
-    rec["fetch / record"] --> sig["signals"] --> tr["transcribe"] --> sc["score"] --> seg["segments"]
+    rec["fetch / record"] --> sig["signals"] --> tr["transcribe"] --> sc["score"] --> seg["segments"] --> mu["music"]
   end
   subgraph make ["2. Make the videos"]
     direction LR
@@ -56,6 +56,8 @@ A shorter stream keeps the numbers as set. This is the same scaling the
   log) instead of being dropped for length. With `[segments] score = true` (off by default) one
   more call scores each cut segment 1-10 as its own upload, from the segment and the show's
   record per topic; see [Segment scores](Pipeline#segment-scores).
+- **music**: finds the music in what will go out and picks a fix for each stretch, before
+  anything is cut (`music.json`; off by default, see [Music](Pipeline#music)).
 - **faces**: who is on screen, by face, over every keyframe (CPU, `clippa faces`): groups named
   against known faces kept for every show ([Faces](Faces)). The worker runs it after the fast
   lane, before the slow cut.
@@ -95,6 +97,38 @@ land. To put one Short's pauses back:
 `clippa shorts <stream> --items v03 --no-tighten` (`--tighten` undoes it), then
 `clippa review publish <stream> --only shorts`. Tried on the test stream on 2026-11-09: about
 1.5 s out of a 30-40 s Short at these settings.
+
+## Music
+
+Music in an upload brings Content ID claims: a song blocks it in some countries or takes its
+money ([claims](YouTube-channel#claims) lists what is up). `clippa music <stream>`, the stage
+after segments, finds the music before the cut (#396):
+
+- It reads only what will go out: the segments to cut and the picks, each `[music] pad_s` (5 s)
+  past its ends, and scores every half second for music with a music tagger (PANNs CNN14).
+  Stretches over `threshold` (0.3), joined across gaps under `gap_s` (3 s) and at least `min_s`
+  (4 s) long, are music. One with talk over more than `talk_share` (30%) of it is *under talk*.
+- Each stretch gets a fix in `music.json`, from `[music] strip`: `off` (the default) only lists
+  them; `all` gives every stretch its fix; `identified` only songs the check knows, which is
+  none until there is a library (later). With `all`, music under talk gets `under_talk` (`erase`:
+  keep the voices and drop the music, with Demucs splitting the two; or `mute`, `replace`,
+  `keep`) and music alone gets `music_only` (`auto`: muted up to `mute_max_s`, 10 s, cut out when
+  longer; or `cut`, `mute`, `replace`, `keep`). A cut over `cut_review_s` (60 s) is flagged to
+  check by ear. Erase and replace need `separator = "demucs"` (else they mute); replace needs a
+  `library` (else it erases).
+- A stretch set by hand (`"state": "hand"` in `music.json`) wins: a rerun keeps it and drops
+  what it found over it. The scores are kept in `music/scores.json`, so changing a setting and
+  running again costs nothing; `--force` scores again. Erase and replace stretches get voice and
+  music stems in `music/` (`<id>.voice.flac`, `<id>.music.flac`).
+- Nothing changes the sound yet: the cut applying the fixes comes next.
+
+It runs on a Modal GPU (`[music] run_on = "modal"`, an L4: about a cent an hour of picked audio,
+plus a cold start; deploy once with `clippa music --deploy`), or on this machine
+(`run_on = "local"`: `uv sync --extra music`, CUDA if there is one, else the CPU, much slower).
+`[music] detector = "tagger"` turns it on (the worker runs it on every stream when `music` is in
+`[worker] stages`, as it is by default); `clippa music <stream> --dry-run` says how much audio it
+would read and what that costs. `clippa doctor` checks the settings and what `run_on` needs here,
+and online that the Modal app is deployed.
 
 ## Shorts from a stretch you name
 

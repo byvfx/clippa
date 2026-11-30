@@ -31,6 +31,7 @@ STAGES = (
     Stage("transcribe", ("transcribe", S, "--force"), ("words.jsonl",), fast=True),  # run only when due
     Stage("score", ("score", S), ("candidates.json",), fast=True),
     Stage("segments", ("segments", S), ("segments.json",), fast=True),
+    Stage("music", ("music", S), ("music.json",), fast=True),   # before any cut: its fixes go into them
     Stage("clips", ("cut", S, "picks"), ("clips/*.json",), fast=True, twin_of="cut"),
     Stage("clips_meta", ("meta", S, "--missing"), ("metadata/clips",), fast=True, twin_of="meta",
           after_cut="clips"),

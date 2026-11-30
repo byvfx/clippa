@@ -755,6 +755,20 @@ def cmd_segments(cfg: dict, args: argparse.Namespace) -> None:
     segments.run(stream_dir(cfg, args.stream), cfg, force=args.force, dry_run=args.dry_run, score_now=args.score)
 
 
+def cmd_music(cfg: dict, args: argparse.Namespace) -> None:
+    from . import music
+
+    if args.deploy:
+        if args.stream:
+            raise ClipperError("--deploy deploys the Modal app; run the stream after it")
+        music.deploy()
+        return
+    if not args.stream:
+        raise ClipperError("music: name a stream (or --deploy)")
+    d = stream_dir(cfg, args.stream)
+    music.run(d, config.for_stream(cfg, d), force=args.force, dry_run=args.dry_run)
+
+
 def cmd_cut(cfg: dict, args: argparse.Namespace) -> None:
     from . import cut
 
@@ -1448,7 +1462,7 @@ def cmd_backup(cfg: dict, args: argparse.Namespace) -> None:
 
 
 COMMAND_GROUPS = [
-    ('Pipeline (in run order)', ['fetch', 'preshow', 'transcribe', 'speakers', 'faces', 'signals', 'score', 'segments', 'cut', 'meta', 'thumbs', 'shorts', 'pick', 'run']),
+    ('Pipeline (in run order)', ['fetch', 'preshow', 'transcribe', 'speakers', 'faces', 'signals', 'score', 'segments', 'music', 'cut', 'meta', 'thumbs', 'shorts', 'pick', 'run']),
     ('Review and publish', ['review', 'retake', 'schedule', 'upload', 'rumble', 'tiktok', 'x', 'analytics', 'claims']),
     ('Services (long-running)', ['services', 'status', 'checkup', 'audit', 'record', 'worker', 'serve', 'bot', 'warroom', 'alert']),
     ('Extras', ['weekly', 'cast', 'broll', 'clipart', 'doc', 'people', 'news', 'blinds', 'receipts', 'archive', 'investigate', 'story', 'narrate', 'perform', 'modal',
@@ -1540,6 +1554,14 @@ def add_pipeline(sub) -> None:
     p.add_argument("--dry-run", action="store_true", help="print the estimate (what a run would send, times "
                                                           "[llm] prices); call nothing")
     p.set_defaults(fn=cmd_segments)
+
+    p = sub.add_parser("music", help="find the music in what will be published, and its fix -> music.json (#396)")
+    add_stream(p, optional=True, help="the stream (not with --deploy)")
+    p.add_argument("--force", action="store_true", help="score the music again instead of reusing music/scores.json")
+    p.add_argument("--dry-run", action="store_true", help="say how much audio it would read and what that costs; "
+                                                          "call nothing")
+    p.add_argument("--deploy", action="store_true", help="deploy (or update) the clippa-music Modal app")
+    p.set_defaults(fn=cmd_music)
 
     p = sub.add_parser("cut", help="cut segments, topic compilations and Pass B picks")
     add_stream(p)
