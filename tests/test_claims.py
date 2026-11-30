@@ -224,3 +224,12 @@ def test_a_claim_released_the_same_day_is_not_news(cfg, tmp_path):
     claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [KASHMIR], "err": None}], "b.json"))
     claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [], "err": None}], "c.json"))
     assert claims.digest_lines(cfg, datetime.now(UTC)) == []
+
+
+def test_a_csv_error_names_the_file_line(cfg, tmp_path):
+    p = tmp_path / "multi.csv"
+    p.write_text('video_id,type,title,artist,label,start,dur,policy\n'
+                 'vidA,AUDIO,"Two\nlines",x,,0,1,MONETIZE\n'
+                 ',AUDIO,y,,,0,1,MONETIZE\n', encoding="utf-8")
+    with pytest.raises(ClipperError, match="line 4: no video_id"):
+        claims.read_file(p)

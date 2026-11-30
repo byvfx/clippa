@@ -117,8 +117,8 @@ def _read_csv(path: Path) -> list[dict]:
     with path.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.reader(f)
         header = [h.strip().lower() for h in next(reader, [])]
-        rows = [(n, dict(zip(header, (x.strip() for x in r), strict=False)))
-                for n, r in enumerate(reader, start=2) if any(x.strip() for x in r)]
+        rows = [(reader.line_num, dict(zip(header, (x.strip() for x in r), strict=False)))
+                for r in reader if any(x.strip() for x in r)]   # line_num: a quoted newline counts
     if missing := [k for k in CSV_FIELDS if k not in header]:
         # A file that names a video speaks for its claims: a header that hides them would release them all.
         raise ClipperError(f"{path.name}: the header needs {', '.join(CSV_FIELDS)} (missing {', '.join(missing)})")
