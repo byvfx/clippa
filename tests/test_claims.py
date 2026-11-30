@@ -191,3 +191,36 @@ def test_doctor_warns_when_the_studio_task_has_not_imported_for_a_week(cfg, tmp_
     assert said[0] == "WARN" and "never" in said[2] and "YouTube-channel" in said[3]
     claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [], "err": None}]))
     assert doctor.collect(doctor.check_claims, cfg)[0][0] == "OK"
+
+
+def test_a_csv_header_with_spaces_reads_and_a_short_one_is_refused(cfg, tmp_path):
+    ok = tmp_path / "spaced.csv"
+    ok.write_text("Video_ID, type, title, artist, label, start, dur, policy\n"
+                  "vidA, AUDIO, Kashmir, Led Zeppelin, , 4:55, 4:00, BLOCK\n\n", encoding="utf-8")
+    [v] = claims.read_file(ok)
+    assert v["video_id"] == "vidA" and v["claims"][0]["title"] == "Kashmir" and v["claims"][0]["start"] == 295
+    # A header without type would read every video as having no claims, and release them all.
+    short = tmp_path / "short.csv"
+    short.write_text("video_id,title\nvidA,Kashmir\n", encoding="utf-8")
+    with pytest.raises(ClipperError, match="missing type"):
+        claims.read_file(short)
+
+
+def test_a_video_named_twice_in_a_json_file_is_one_snapshot(cfg, tmp_path):
+    f = studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None},
+                               {"video_id": "vidA", "claims": [KASHMIR], "err": None},
+                               {"video_id": "vidB", "claims": [], "err": "ERR 404"},
+                               {"video_id": "vidB", "claims": [HELLRAISER], "err": None}])
+    a, b = claims.read_file(f)
+    assert [c["title"] for c in a["claims"]] == ["Free Bird (Edit)", "Kashmir"]
+    assert b["err"] is None and len(b["claims"]) == 1
+    claims.import_file(cfg, f)
+    claims.import_file(cfg, f)
+    assert [len(r["claims"]) for r in claims.todo(cfg)] == [2, 1]   # nothing released by its own file
+
+
+def test_a_claim_released_the_same_day_is_not_news(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidC", "claims": [], "err": None}]))  # baseline
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [KASHMIR], "err": None}], "b.json"))
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [], "err": None}], "c.json"))
+    assert claims.digest_lines(cfg, datetime.now(UTC)) == []

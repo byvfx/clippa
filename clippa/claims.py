@@ -91,7 +91,7 @@ def read_file(path: Path) -> list[dict]:
         data = data.get("videos")
     if not isinstance(data, list):
         raise ClipperError(f"{path.name}: expected a list of videos, each {{video_id, claims}}")
-    out = []
+    videos: dict[str, dict] = {}   # one per video: a video named twice is one snapshot, not two
     for i, v in enumerate(data):
         if not isinstance(v, dict) or not v.get("video_id"):
             raise ClipperError(f"{path.name}: entry {i + 1} has no video_id")
@@ -100,18 +100,30 @@ def read_file(path: Path) -> list[dict]:
         if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
             raise ClipperError(f"{path.name}: {vid}'s claims should be a list of {{type, title, start, ...}}")
         claims = [_claim(c, f"{path.name} {vid}") for c in raw]
-        out.append({**{k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)},
-                    "video_id": vid, "claims": claims, "err": v.get("err") or None})
-    return out
+        err = v.get("err") or None
+        if vid in videos:
+            prev = videos[vid]
+            prev["claims"] += claims
+            # Unread only when no entry for it was read: one that was read is the snapshot.
+            prev["err"] = prev["err"] and err
+            prev.update({k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)})
+        else:
+            videos[vid] = {**{k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)},
+                           "video_id": vid, "claims": claims, "err": err}
+    return list(videos.values())
 
 
 def _read_csv(path: Path) -> list[dict]:
     with path.open(newline="", encoding="utf-8-sig") as f:
-        rows = list(csv.DictReader(f))
-    if rows and "video_id" not in rows[0]:
-        raise ClipperError(f"{path.name}: the header needs {', '.join(CSV_FIELDS)}")
+        reader = csv.reader(f)
+        header = [h.strip().lower() for h in next(reader, [])]
+        rows = [(n, dict(zip(header, (x.strip() for x in r), strict=False)))
+                for n, r in enumerate(reader, start=2) if any(x.strip() for x in r)]
+    if missing := [k for k in CSV_FIELDS if k not in header]:
+        # A file that names a video speaks for its claims: a header that hides them would release them all.
+        raise ClipperError(f"{path.name}: the header needs {', '.join(CSV_FIELDS)} (missing {', '.join(missing)})")
     videos: dict[str, dict] = {}
-    for n, row in enumerate(rows, start=2):
+    for n, row in rows:
         vid = (row.get("video_id") or "").strip()
         if not vid:
             raise ClipperError(f"{path.name} line {n}: no video_id")
@@ -265,6 +277,8 @@ def new_since(cfg: dict, since: datetime) -> list[tuple[dict, dict]]:
     out = []
     for rec in (store.get("videos") or {}).values():
         for c in rec.get("claims", []):
+            if c.get("released_at"):   # gone again already: not news, and not in "still claimed"
+                continue
             when = c.get("back_at") or (None if c.get("baseline") else c.get("first_seen"))
             if when and datetime.fromisoformat(when) >= since:
                 out.append((rec, c))
