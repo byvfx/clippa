@@ -103,22 +103,19 @@ def read_file(path: Path) -> list[dict]:
         vid = str(v["video_id"]).strip()
         if not vid:
             raise ClipperError(f"{path.name}: entry {i + 1} has no video_id")
+        err = v.get("err") or None
+        prev = videos.setdefault(vid, {"video_id": vid, "claims": [], "err": err})
+        if err:
+            # Unread: its claims, key and title (whatever Studio's page said instead) are not
+            # part of the snapshot, so they aren't even parsed. A video named twice is unread
+            # only when no entry for it was read.
+            continue
         raw = v.get("claims") or []
         if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
             raise ClipperError(f"{path.name}: {vid}'s claims should be a list of {{type, title, start, ...}}")
-        claims = [_claim(c, f"{path.name} {vid}") for c in raw]
-        err = v.get("err") or None
-        if vid in videos:
-            # Unread only when no entry for it was read: the entries that were read are the
-            # snapshot, and an unread one's claims (if any) are not part of it.
-            prev = videos[vid]
-            if not err:   # an unread entry adds neither claims nor its key or title
-                prev["claims"] = claims if prev["err"] else prev["claims"] + claims
-                prev["err"] = None
-                prev.update({k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)})
-        else:
-            videos[vid] = {**{k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)},
-                           "video_id": vid, "claims": claims, "err": err}
+        prev["claims"] += [_claim(c, f"{path.name} {vid}") for c in raw]
+        prev["err"] = None
+        prev.update({k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)})
     return list(videos.values())
 
 
@@ -158,8 +155,8 @@ def merge(store: dict, videos: list[dict], index: dict[str, dict], at: str) -> d
         vid = v["video_id"]
         rec = known.setdefault(vid, {"claims": []})
         e = index.get(vid, {})
-        for k in ("key", "stream", "kind", "title"):
-            if e.get(k) or v.get(k):
+        for k in ("key", "stream", "kind", "title"):   # an unread entry's own (a 404 page's) don't count
+            if e.get(k) or (v.get(k) and not v["err"]):
                 rec[k] = e.get(k) or v[k]
         if not rec.get("key"):
             res["unknown"].append(vid)
@@ -203,11 +200,11 @@ def merge(store: dict, videos: list[dict], index: dict[str, dict], at: str) -> d
 def import_file(cfg: dict, path: Path) -> dict:
     """Read a claims file into claims.json, and keep a copy of it beside the store."""
     videos = read_file(path)
-    at = now_iso()
     dest = folder(cfg)
     dest.mkdir(parents=True, exist_ok=True)
     index = _schedule_index(cfg)
     with jsonstate.update(store_path(cfg), {}) as store:
+        at = now_iso()   # under the lock: imports are stamped in the order they're applied
         res = merge(store, videos, index, at)
         store.setdefault("imports", []).append({
             "file": path.name, "at": at, "videos": res["videos"], "claims": res["claims"],

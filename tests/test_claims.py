@@ -274,3 +274,19 @@ def test_an_unread_entry_leaves_the_read_entrys_key_and_title(cfg, tmp_path):
         {"video_id": "MQNnbvpC3Ys", "title": "Real title", "claims": [FREE_BIRD], "err": None},
         {"video_id": "MQNnbvpC3Ys", "title": "Unavailable", "key": "not-a-real-key", "claims": [], "err": "ERR 404"}]))
     assert v["title"] == "Real title" and "key" not in v and len(v["claims"]) == 1
+
+
+def test_an_unread_entry_names_nothing_and_its_claims_are_not_read(cfg, tmp_path):
+    good = {"video_id": "MQNnbvpC3Ys", "key": "kick-9/s01", "title": "Real title", "claims": [FREE_BIRD], "err": None}
+    bad = {"video_id": "MQNnbvpC3Ys", "key": "not-a-real-key", "title": "Unavailable", "claims": [], "err": "ERR 404"}
+    [v] = claims.read_file(studio_file(tmp_path, [bad, {**good, "key": None}]))
+    assert "key" not in v and v["title"] == "Real title"
+    claims.import_file(cfg, studio_file(tmp_path, [good], "a.json"))
+    claims.import_file(cfg, studio_file(tmp_path, [bad], "b.json"))
+    rec = jsonstate.load(claims.store_path(cfg))["videos"]["MQNnbvpC3Ys"]
+    assert (rec["key"], rec["title"], rec["err"]) == ("kick-9/s01", "Real title", "ERR 404")
+    # A malformed claim on an unread entry doesn't stop the rest of the file.
+    vids = claims.read_file(studio_file(tmp_path, [{"video_id": "vidA", "claims": [{"type": "AUDIO", "start": "x"}],
+                                                    "err": "timeout"},
+                                                   {"video_id": "vidB", "claims": [KASHMIR], "err": None}], "c.json"))
+    assert [(v["video_id"], len(v["claims"])) for v in vids] == [("vidA", 0), ("vidB", 1)]
