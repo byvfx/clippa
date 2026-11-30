@@ -1217,7 +1217,7 @@ def cmd_claims(cfg: dict, args: argparse.Namespace) -> None:
         print(f"-> {claims.store_path(cfg)}")
         return
     rows = claims.todo(cfg, args.kind or "")
-    print_json(rows) if args.json else print(claims.todo_report(rows))
+    print_json(rows) if args.json else print(claims.todo_report(rows, which=args.kind or ""))
 
 
 def cmd_warroom(cfg: dict, args: argparse.Namespace) -> None:

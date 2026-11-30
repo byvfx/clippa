@@ -1060,7 +1060,7 @@ def _claims(cfg: dict, args: dict) -> Plan:
     from . import claims
 
     which = args.get("kind") if args.get("kind") in ("music", "clip") else ""
-    return Plan("answer", text=claims.todo_report(claims.todo(cfg, which), show=10))
+    return Plan("answer", text=claims.todo_report(claims.todo(cfg, which), show=10, which=which))
 
 
 def _costs(cfg: dict, args: dict) -> Plan:

@@ -179,7 +179,8 @@ def test_nothing_on_record(cfg):
 def test_the_chat_read_lists_claims(cfg, tmp_path):
     claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [KASHMIR], "err": None}]))
     assert "BLOCKED kick-2/s02_h3" in catalog.prepare(cfg, "claims", {"kind": "music"}).text
-    assert "No upload has a claim" in catalog.prepare(cfg, "claims", {"kind": "clip"}).text
+    # Limited to a kind with none: says so, not that nothing is on record.
+    assert "No upload has a clip claim still on record." == catalog.prepare(cfg, "claims", {"kind": "clip"}).text
 
 
 def test_doctor_warns_when_the_studio_task_has_not_imported_for_a_week(cfg, tmp_path):
@@ -233,3 +234,22 @@ def test_a_csv_error_names_the_file_line(cfg, tmp_path):
                  ',AUDIO,y,,,0,1,MONETIZE\n', encoding="utf-8")
     with pytest.raises(ClipperError, match="line 4: no video_id"):
         claims.read_file(p)
+
+
+def test_an_unread_entry_for_a_video_read_elsewhere_in_the_file_adds_nothing(cfg, tmp_path):
+    for order in (1, -1):
+        f = studio_file(tmp_path, [{"video_id": "vidA", "claims": [], "err": None},
+                                   {"video_id": "vidA", "claims": [FREE_BIRD], "err": "ERR 404"}][::order])
+        [v] = claims.read_file(f)
+        assert v["err"] is None and v["claims"] == []
+    [v] = claims.read_file(studio_file(tmp_path, [{"video_id": "vidA", "claims": [], "err": "ERR 404"},
+                                                  {"video_id": "vidA", "claims": [], "err": "ERR 500"}]))
+    assert v["err"] == "ERR 404"
+
+
+def test_the_digest_names_an_upload_not_in_the_schedule_by_its_studio_page(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidC", "claims": [], "err": None}]))  # baseline
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "MQNnbvpC3Ys", "claims": [FREE_BIRD], "err": None}],
+                                        "b.json"))
+    lines = claims.digest_lines(cfg, datetime.now(UTC))
+    assert lines[1].startswith("  " + claims.STUDIO.format("MQNnbvpC3Ys") + ": 43:45")

@@ -102,10 +102,12 @@ def read_file(path: Path) -> list[dict]:
         claims = [_claim(c, f"{path.name} {vid}") for c in raw]
         err = v.get("err") or None
         if vid in videos:
+            # Unread only when no entry for it was read: the entries that were read are the
+            # snapshot, and an unread one's claims (if any) are not part of it.
             prev = videos[vid]
-            prev["claims"] += claims
-            # Unread only when no entry for it was read: one that was read is the snapshot.
-            prev["err"] = prev["err"] and err
+            if not err:
+                prev["claims"] = claims if prev["err"] else prev["claims"] + claims
+                prev["err"] = None
             prev.update({k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)})
         else:
             videos[vid] = {**{k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)},
@@ -249,9 +251,12 @@ def todo(cfg: dict, which: str = "") -> list[dict]:
     return out
 
 
-def todo_report(rows: list[dict], show: int | None = None) -> str:
-    """The to-do list as text; show: list only the first this many (the count is of all)."""
+def todo_report(rows: list[dict], show: int | None = None, which: str = "") -> str:
+    """The to-do list as text; show: list only the first this many (the count is of all);
+    which: the kind the rows were limited to, if any."""
     if not rows:
+        if which:
+            return f"No upload has a {which} claim still on record."
         return "No upload has a claim on record (clippa claims import <file> reads them)."
     blocked = sum(r["blocked"] for r in rows)
     lines = [f"{len(rows)} uploads claimed" + (f", {blocked} blocked somewhere" if blocked else "")]
@@ -275,13 +280,13 @@ def new_since(cfg: dict, since: datetime) -> list[tuple[dict, dict]]:
     digest's new claims. The first import is the baseline: what it finds was there already."""
     store = _store(cfg)
     out = []
-    for rec in (store.get("videos") or {}).values():
+    for vid, rec in (store.get("videos") or {}).items():
         for c in rec.get("claims", []):
             if c.get("released_at"):   # gone again already: not news, and not in "still claimed"
                 continue
             when = c.get("back_at") or (None if c.get("baseline") else c.get("first_seen"))
             if when and datetime.fromisoformat(when) >= since:
-                out.append((rec, c))
+                out.append(({**rec, "video_id": vid}, c))
     return out
 
 
@@ -301,7 +306,8 @@ def digest_lines(cfg: dict, now: datetime, show: int = 5) -> list[str]:
     lines = []
     if new:
         lines.append(f"New claims on uploads: {len(new)}")
-        lines += [f"  {rec.get('key') or '?'}: {describe(c)}" for rec, c in new[:show]]
+        # An upload Clippa doesn't know (not in schedule.json) by its Studio page, so it can be found.
+        lines += [f"  {rec.get('key') or STUDIO.format(rec['video_id'])}: {describe(c)}" for rec, c in new[:show]]
         if len(new) > show:
             lines.append(f"  +{len(new) - show} more")
     blocked = sum(r["blocked"] for r in rows)
