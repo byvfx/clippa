@@ -253,3 +253,24 @@ def test_the_digest_names_an_upload_not_in_the_schedule_by_its_studio_page(cfg, 
                                         "b.json"))
     lines = claims.digest_lines(cfg, datetime.now(UTC))
     assert lines[1].startswith("  " + claims.STUDIO.format("MQNnbvpC3Ys") + ": 43:45")
+
+
+def test_the_same_match_twice_keeps_its_worst_policy(cfg, tmp_path):
+    for pair in ([{**KASHMIR, "policy": "MONETIZE"}, KASHMIR], [KASHMIR, {**KASHMIR, "policy": "MONETIZE", "dur": 300}]):
+        claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": pair, "err": None}]))
+        [row] = claims.todo(cfg)
+        assert row["blocked"] and len(row["claims"]) == 1
+
+
+def test_json_fields_are_trimmed(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB ", "claims": [
+        {**KASHMIR, "type": " AUDIO ", "policy": "BLOCK\n"}], "err": None}]))
+    [row] = claims.todo(cfg, "music")
+    assert row["video_id"] == "vidB" and row["key"] == "kick-2/s02_h3" and row["blocked"]
+
+
+def test_an_unread_entry_leaves_the_read_entrys_key_and_title(cfg, tmp_path):
+    [v] = claims.read_file(studio_file(tmp_path, [
+        {"video_id": "MQNnbvpC3Ys", "title": "Real title", "claims": [FREE_BIRD], "err": None},
+        {"video_id": "MQNnbvpC3Ys", "title": "Unavailable", "key": "not-a-real-key", "claims": [], "err": "ERR 404"}]))
+    assert v["title"] == "Real title" and "key" not in v and len(v["claims"]) == 1

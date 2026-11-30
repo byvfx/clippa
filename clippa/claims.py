@@ -72,9 +72,14 @@ def _secs(value, what: str) -> float:
     return float(sum(p * 60 ** i for i, p in enumerate(reversed(parts))))
 
 
+def _policy_rank(policy: str) -> int:
+    """BLOCK first; a policy Studio names that isn't known, after the known ones."""
+    return POLICIES.index(policy) if policy in POLICIES else len(POLICIES)
+
+
 def _claim(raw: dict, what: str) -> dict:
-    policy = str(raw.get("policy") or "").upper()
-    return {"type": str(raw.get("type") or "").upper(), "title": (raw.get("title") or "").strip(),
+    policy = str(raw.get("policy") or "").strip().upper()
+    return {"type": str(raw.get("type") or "").strip().upper(), "title": (raw.get("title") or "").strip(),
             "artist": (raw.get("artist") or "").strip(), "label": (raw.get("label") or "").strip(),
             "start": _secs(raw.get("start"), what), "dur": _secs(raw.get("dur"), what),
             "policy": policy}
@@ -95,7 +100,9 @@ def read_file(path: Path) -> list[dict]:
     for i, v in enumerate(data):
         if not isinstance(v, dict) or not v.get("video_id"):
             raise ClipperError(f"{path.name}: entry {i + 1} has no video_id")
-        vid = str(v["video_id"])
+        vid = str(v["video_id"]).strip()
+        if not vid:
+            raise ClipperError(f"{path.name}: entry {i + 1} has no video_id")
         raw = v.get("claims") or []
         if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
             raise ClipperError(f"{path.name}: {vid}'s claims should be a list of {{type, title, start, ...}}")
@@ -105,10 +112,10 @@ def read_file(path: Path) -> list[dict]:
             # Unread only when no entry for it was read: the entries that were read are the
             # snapshot, and an unread one's claims (if any) are not part of it.
             prev = videos[vid]
-            if not err:
+            if not err:   # an unread entry adds neither claims nor its key or title
                 prev["claims"] = claims if prev["err"] else prev["claims"] + claims
                 prev["err"] = None
-            prev.update({k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)})
+                prev.update({k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)})
         else:
             videos[vid] = {**{k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)},
                            "video_id": vid, "claims": claims, "err": err}
@@ -168,8 +175,10 @@ def merge(store: dict, videos: list[dict], index: dict[str, dict], at: str) -> d
         incoming: dict[str, dict] = {}   # one per id: Studio can list the same match twice
         for c in v["claims"]:
             cid = claim_id(c)
-            if cid not in incoming or c["dur"] > incoming[cid]["dur"]:
-                incoming[cid] = c
+            if cid in incoming:   # the longer match, and the worst policy of the two (a block stays a block)
+                c = {**max(incoming[cid], c, key=lambda x: x["dur"]),
+                     "policy": min(incoming[cid]["policy"], c["policy"], key=_policy_rank)}
+            incoming[cid] = c
         seen = set()
         for cid, c in incoming.items():
             seen.add(cid)
@@ -242,8 +251,7 @@ def todo(cfg: dict, which: str = "") -> list[dict]:
         if not live:
             continue
         live.sort(key=lambda c: c["start"])
-        worst = min((POLICIES.index(c["policy"]) if c.get("policy") in POLICIES else len(POLICIES))
-                    for c in live)
+        worst = min(_policy_rank(c.get("policy") or "") for c in live)
         out.append({"video_id": vid, "key": rec.get("key"), "kind": rec.get("kind"),
                     "title": rec.get("title", ""), "blocked": worst == 0, "claims": live,
                     "studio": STUDIO.format(vid), "checked_at": rec.get("checked_at")})
