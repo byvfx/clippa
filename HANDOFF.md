@@ -310,8 +310,11 @@ the callback's OSError), so don't chase it again.
 
 - **Music and the editor (planned 11-23; build started 11-29, user: "Start #396"):** v0.5.0's key feature is #396 (the music check:
   `[music] strip = off | all | identified`, default handling per span, claims import, a Music list in the item window). Step 1,
-  `clippa/audioedit.py` with bleeps moved onto it (same graph byte for byte; overlapping edits flattened), is on
-  `feat/music-audioedit`; next is step 2, `claims import` / `claims todo`. The editor moved to v0.6.0 as #408: one reusable Descript-style editor for one video,
+  `clippa/audioedit.py` with bleeps moved onto it (same graph byte for byte; overlapping edits flattened), merged 11-30
+  (PR #467). Step 2, `clippa claims import` / `claims todo` (`clippa/claims.py`, `[paths] claims`, `[music] claims_from`,
+  digest lines, the chat's `claims` read), is on `feat/music-claims`. Not yet done: the first real import of
+  `claims/studio_2026-11-23.json` on the NAS (tried in a scratch folder: 37 uploads, 4 blocked, as the issue says) and the
+  weekly Studio pane task (`claims_from = "studio_pane"`), both waiting on the user. Next: step 3, the `music` stage. The editor moved to v0.6.0 as #408: one reusable Descript-style editor for one video,
   span kinds as plugins, `spans.py`, `/api/edit/<ref>`. Under #401 in build order: #408, #309 (in/out and cut-outs, the first new
   kinds), #403 Find a quote, #402 stream library, #404 custom cut, #405 Ask for a moment and marks, #406 GIFs, #407 paste a link.
   Each action is also a catalog tool (#365's rules: agents propose, a person saves). Every feature gets an Options table with safe

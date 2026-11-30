@@ -1089,6 +1089,21 @@ def check_backup(cfg: dict, now: float | None = None) -> None:
         "clippa backup; check serve's backup job (clippa services status serve)")
 
 
+def check_claims(cfg: dict) -> None:
+    """#396: claims read from Studio by a weekly browser task need a recent import."""
+    from . import claims
+    from .timefmt import age_s
+
+    how = cfg["music"]["claims_from"]
+    if how != "studio_pane":
+        ok("claims", f'[music] claims_from = "{how}"' + (": by hand, clippa claims import <file>" if how == "file" else ""))
+        return
+    last = claims.last_import(cfg)
+    (warn if age_s(last) > 8 * 86400 else ok)(
+        "claims", f"last Studio claims import: {last or 'never'}",
+        f"run the weekly claims task in the app's browser pane ({wiki.page('YouTube-channel', 'claims')})")
+
+
 def check_news(cfg: dict, offline: bool) -> None:
     """#110: where the bot posts news, the judge's prompt, and (online) whether the feeds answer."""
     nc = cfg["news"]
@@ -1658,6 +1673,7 @@ def main(cfg: dict, offline: bool = False, role: str = "all") -> int:
         check_people(cfg)
         check_auto_approve(cfg)
         check_backup(cfg)
+        check_claims(cfg)
     if role in ("all", "serve", "bot"):
         check_news(cfg, offline)
         check_blinds(cfg, offline)

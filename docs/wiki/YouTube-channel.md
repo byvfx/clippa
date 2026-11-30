@@ -51,3 +51,34 @@ ways the API reports badly, so do these before the first big upload run.
    tried again hourly, 3 times; `clippa upload --captions` alone) only spend what's left
    after `upload_units` (600) for each upload `max_per_24h` still allows that day. If Google
    raises your project's quota, set `[youtube] daily_quota` to match.
+
+## Claims
+
+Content ID claims (a song, a film or TV clip in an upload) are only in Studio: the YouTube Data
+API can't see them, and Studio's claim data needs a signed-in browser. So they come into Clippa
+as a file (#396):
+
+- `clippa claims import <file>` reads one into `claims.json` in `[paths] claims` (`claims/`
+  beside `schedule.json`) and keeps a copy of the file there. The file is either the JSON the
+  Studio task writes, one entry per video
+  (`[{"video_id": ..., "claims": [{"type": "AUDIO", "title": ..., "artist": ..., "label": ...,
+  "start": 2625, "dur": 42, "policy": "MONETIZE"}], "err": null}]`), or a CSV with the header
+  `video_id,type,title,artist,label,start,dur,policy`, one row per claim (start and dur in
+  seconds or M:SS, as Studio shows them; a row with no type says the video has no claims).
+  Times are the video's own. A file speaks for the videos it names: a claim on record that one
+  of them no longer has (Erase song, a trim, a dispute won) is marked released, and a video
+  Studio couldn't read (`err`, say a 404) keeps the claims it had. Importing the same file
+  again changes nothing.
+- `clippa claims todo` lists the uploads still claimed, the ones blocked in some country first,
+  each claim with its time in the video, song or clip, policy, and the video's Studio
+  copyright page. `--kind music` or `--kind clip`; `--json`. The chat has it as the `claims` read.
+- The daily digest lists claims first seen in the last day and how many uploads are still claimed.
+
+For a video that's up, the fix is Studio's own: **Erase song** removes the music and keeps the
+voices (and the video's id and views); film and TV clips need a trim. The next import then
+marks the claim released.
+
+`[music] claims_from` says how claims arrive: `"file"` (the default: by hand), `"studio_pane"`
+(a weekly Claude task in the desktop app's browser pane, signed in to Studio as the channel,
+reads every upload's claims, writes the JSON above and imports it; `clippa doctor` warns when
+its last import is over 8 days old), or `"off"` (the digest leaves claims out).

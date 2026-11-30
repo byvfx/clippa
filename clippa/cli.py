@@ -1209,6 +1209,17 @@ def cmd_analytics(cfg: dict, args: argparse.Namespace) -> None:
         analytics.show(cfg) if args.list_only else analytics.run(cfg, sign_in=args.sign_in)
 
 
+def cmd_claims(cfg: dict, args: argparse.Namespace) -> None:
+    from . import claims
+
+    if args.action == "import":
+        print(claims.import_report(claims.import_file(cfg, args.file)))
+        print(f"-> {claims.store_path(cfg)}")
+        return
+    rows = claims.todo(cfg, args.kind or "")
+    print_json(rows) if args.json else print(claims.todo_report(rows))
+
+
 def cmd_warroom(cfg: dict, args: argparse.Namespace) -> None:
     from . import warroom
 
@@ -1438,7 +1449,7 @@ def cmd_backup(cfg: dict, args: argparse.Namespace) -> None:
 
 COMMAND_GROUPS = [
     ('Pipeline (in run order)', ['fetch', 'preshow', 'transcribe', 'speakers', 'faces', 'signals', 'score', 'segments', 'cut', 'meta', 'thumbs', 'shorts', 'pick', 'run']),
-    ('Review and publish', ['review', 'retake', 'schedule', 'upload', 'rumble', 'tiktok', 'x', 'analytics']),
+    ('Review and publish', ['review', 'retake', 'schedule', 'upload', 'rumble', 'tiktok', 'x', 'analytics', 'claims']),
     ('Services (long-running)', ['services', 'status', 'checkup', 'audit', 'record', 'worker', 'serve', 'bot', 'warroom', 'alert']),
     ('Extras', ['weekly', 'cast', 'broll', 'clipart', 'doc', 'people', 'news', 'blinds', 'receipts', 'archive', 'investigate', 'story', 'narrate', 'perform', 'modal',
                 'costs', 'compare', 'models']),
@@ -1798,6 +1809,15 @@ def add_review(sub) -> None:
     p.add_argument("--kind", choices=["short", "clip", "segment", "compilation"], help="with --lift: one kind")
     p.add_argument("--json", action="store_true", help="with --lift: print JSON")
     p.set_defaults(fn=cmd_analytics)
+
+    p = sub.add_parser("claims", help="YouTube claims on the uploads: import Studio's, list what is still claimed")
+    rsub = p.add_subparsers(dest="action", required=True, metavar="<action>")
+    p.set_defaults(fn=cmd_claims)
+    r = rsub.add_parser("import", help="read a claims file (Studio's claim data as JSON, or a CSV) into claims.json")
+    r.add_argument("file", type=Path, help="the .json or .csv file")
+    r = rsub.add_parser("todo", help="uploads still claimed, blocked first, each claim's time and its Studio link")
+    r.add_argument("--kind", choices=["music", "clip"], help="only music, or only film/TV/video clips")
+    r.add_argument("--json", action="store_true", help="print JSON")
 
 
 def add_services(sub) -> None:

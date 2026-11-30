@@ -1,0 +1,280 @@
+"""YouTube claims on the channel's uploads (#396 step 2): `clippa claims import <file>` keeps
+them, `clippa claims todo` lists the uploads still claimed, worst first.
+
+The YouTube Data API can't see claims. Studio can, signed in, so the claims come in as a file:
+Studio's claim data read by a browser task (`[music] claims_from = "studio_pane"`, wiki
+YouTube-channel#claims) or written by hand (`"file"`). A file is a snapshot of the videos it
+names: a claim on record that a video no longer has was released (Erase song, a trim, a
+dispute won) and is marked so, and a video the file doesn't name is left as it was.
+
+The file is a JSON list, one entry per video (the shape the Studio task writes):
+
+    [{"video_id": "MQNnbvpC3Ys", "claims": [{"type": "AUDIO", "title": "Free Bird (Edit)",
+      "artist": "Lynyrd Skynyrd", "label": "Geffen*", "start": 2625, "dur": 42,
+      "policy": "MONETIZE"}], "err": null}]
+
+or a CSV with a header row: video_id, type, title, artist, label, start, dur, policy (one row
+per claim; start and dur in seconds or M:SS; a row with no type says the video has none).
+
+`claims.json` in [paths] claims keeps them by video id, each claim with when it was first and
+last seen and, once gone, released_at. Times are the video's own (its start, its length), as
+Studio gives them. Step 4 maps them to stream time to learn the songs.
+"""
+from __future__ import annotations
+
+import csv
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from . import jsonstate
+from .errors import ClipperError
+from .timefmt import clock, now_iso
+
+STUDIO = "https://studio.youtube.com/video/{}/copyright"
+TYPES = {"AUDIO": "music", "AUDIOVISUAL": "clip", "VISUAL": "clip"}  # Studio's match types
+POLICIES = ("BLOCK", "MONETIZE", "TRACK")                             # Studio's, worst first
+CSV_FIELDS = ("video_id", "type", "title", "artist", "label", "start", "dur", "policy")
+
+
+def folder(cfg: dict) -> Path:
+    return Path(cfg["paths"]["claims"])
+
+
+def store_path(cfg: dict) -> Path:
+    return folder(cfg) / "claims.json"
+
+
+def kind(claim: dict) -> str:
+    """music (a song or its composition) or clip (film, TV, a video)."""
+    return TYPES.get(str(claim.get("type", "")).upper(), "clip")
+
+
+def claim_id(claim: dict) -> str:
+    """The same claim across reads: Studio's match type, what was matched, and where it starts
+    (its length can grow when Studio finds more of it)."""
+    return "|".join([str(claim.get("type", "")).upper(), claim.get("title", "") or "",
+                     claim.get("artist", "") or "", claim.get("label", "") or "",
+                     str(int(float(claim.get("start") or 0)))])
+
+
+def _secs(value, what: str) -> float:
+    """Seconds, or M:SS / H:MM:SS as Studio shows times."""
+    text = str(value if value is not None else "").strip()
+    if not text:
+        return 0.0
+    try:
+        parts = [float(x) for x in text.split(":")]
+    except ValueError:
+        raise ClipperError(f"{what}: not a time: {text!r} (seconds, M:SS or H:MM:SS)") from None
+    if len(parts) > 3 or any(p < 0 for p in parts):
+        raise ClipperError(f"{what}: not a time: {text!r} (seconds, M:SS or H:MM:SS)")
+    return float(sum(p * 60 ** i for i, p in enumerate(reversed(parts))))
+
+
+def _claim(raw: dict, what: str) -> dict:
+    policy = str(raw.get("policy") or "").upper()
+    return {"type": str(raw.get("type") or "").upper(), "title": (raw.get("title") or "").strip(),
+            "artist": (raw.get("artist") or "").strip(), "label": (raw.get("label") or "").strip(),
+            "start": _secs(raw.get("start"), what), "dur": _secs(raw.get("dur"), what),
+            "policy": policy}
+
+
+def read_file(path: Path) -> list[dict]:
+    """A claims file as [{video_id, claims: [...], err, (key, stream, kind, title)}]."""
+    if not path.is_file():
+        raise ClipperError(f"no claims file at {path}")
+    if path.suffix.lower() == ".csv":
+        return _read_csv(path)
+    data = jsonstate.load(path)
+    if isinstance(data, dict):
+        data = data.get("videos")
+    if not isinstance(data, list):
+        raise ClipperError(f"{path.name}: expected a list of videos, each {{video_id, claims}}")
+    out = []
+    for i, v in enumerate(data):
+        if not isinstance(v, dict) or not v.get("video_id"):
+            raise ClipperError(f"{path.name}: entry {i + 1} has no video_id")
+        vid = str(v["video_id"])
+        claims = [_claim(c, f"{path.name} {vid}") for c in v.get("claims") or []]
+        out.append({**{k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)},
+                    "video_id": vid, "claims": claims, "err": v.get("err") or None})
+    return out
+
+
+def _read_csv(path: Path) -> list[dict]:
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    if rows and "video_id" not in rows[0]:
+        raise ClipperError(f"{path.name}: the header needs {', '.join(CSV_FIELDS)}")
+    videos: dict[str, dict] = {}
+    for n, row in enumerate(rows, start=2):
+        vid = (row.get("video_id") or "").strip()
+        if not vid:
+            raise ClipperError(f"{path.name} line {n}: no video_id")
+        v = videos.setdefault(vid, {"video_id": vid, "claims": [], "err": None})
+        if (row.get("type") or "").strip():
+            v["claims"].append(_claim(row, f"{path.name} line {n}"))
+    return list(videos.values())
+
+
+def _schedule_index(cfg: dict) -> dict[str, dict]:
+    sched = jsonstate.read_or(Path(cfg["paths"]["schedule"]), {}) or {}
+    return {e["video_id"]: e for e in sched.get("entries", []) if e.get("video_id")}
+
+
+def merge(store: dict, videos: list[dict], index: dict[str, dict], at: str) -> dict:
+    """Fold one file's videos into the store (in place). Returns what changed:
+    {videos, claims, new: [(video_id, claim)], released: [(video_id, claim)], unknown: [ids],
+    errors: [(video_id, err)]}."""
+    known = store.setdefault("videos", {})
+    res: dict = {"videos": 0, "claims": 0, "new": [], "released": [], "unknown": [], "errors": []}
+    for v in videos:
+        vid = v["video_id"]
+        rec = known.setdefault(vid, {"claims": []})
+        e = index.get(vid, {})
+        for k in ("key", "stream", "kind", "title"):
+            if e.get(k) or v.get(k):
+                rec[k] = e.get(k) or v[k]
+        if not rec.get("key"):
+            res["unknown"].append(vid)
+        res["videos"] += 1
+        if v["err"]:  # Studio couldn't read it (a 404: deleted or private): its claims stand
+            rec["err"], rec["err_at"] = str(v["err"]), at
+            res["errors"].append((vid, str(v["err"])))
+            continue
+        rec.pop("err", None)
+        rec.pop("err_at", None)
+        rec["checked_at"] = at
+        old = {claim_id(c): c for c in rec["claims"]}
+        seen = set()
+        for c in v["claims"]:
+            cid = claim_id(c)
+            seen.add(cid)
+            res["claims"] += 1
+            if cid in old:
+                o = old[cid]
+                was_released = o.pop("released_at", None)
+                o.update({**c, "last_seen": at})
+                if was_released:  # back again (a re-claim after a dispute, a reinstated edit)
+                    res["new"].append((vid, o))
+            else:
+                rec["claims"].append(new := {**c, "first_seen": at, "last_seen": at})
+                res["new"].append((vid, new))
+        for cid, c in old.items():
+            if cid not in seen and not c.get("released_at"):
+                c["released_at"] = at
+                res["released"].append((vid, c))
+    return res
+
+
+def import_file(cfg: dict, path: Path) -> dict:
+    """Read a claims file into claims.json, and keep a copy of it beside the store."""
+    videos = read_file(path)
+    at = now_iso()
+    dest = folder(cfg)
+    dest.mkdir(parents=True, exist_ok=True)
+    index = _schedule_index(cfg)
+    with jsonstate.update(store_path(cfg), {}) as store:
+        res = merge(store, videos, index, at)
+        store.setdefault("imports", []).append({
+            "file": path.name, "at": at, "videos": res["videos"], "claims": res["claims"],
+            "new": len(res["new"]), "released": len(res["released"])})
+    if path.resolve().parent != dest.resolve():
+        shutil.copy2(path, dest / f"{Path(path.name).stem}_{at[:10]}{path.suffix}")
+    return res
+
+
+def import_report(res: dict) -> str:
+    lines = [f"{res['videos']} videos read, {res['claims']} claims: "
+             f"{len(res['new'])} new, {len(res['released'])} released"]
+    for vid, c in res["new"]:
+        lines.append(f"  new: {vid} {describe(c)}")
+    for vid, c in res["released"]:
+        lines.append(f"  released: {vid} {describe(c)}")
+    if res["errors"]:
+        lines.append(f"  Studio couldn't read {len(res['errors'])}: "
+                     + ", ".join(f"{v} ({e})" for v, e in res["errors"]))
+    if res["unknown"]:
+        lines.append(f"  not in schedule.json (not one of Clippa's uploads?): {', '.join(res['unknown'])}")
+    return "\n".join(lines)
+
+
+def describe(c: dict) -> str:
+    """`0:42–1:24 "Free Bird (Edit)", Lynyrd Skynyrd (music, MONETIZE)`."""
+    what = f'"{c["title"]}"' if c.get("title") else "unnamed (composition or publisher)"
+    who = f", {c['artist']}" if c.get("artist") else ""
+    return (f"{clock(c['start'])}–{clock(c['start'] + c['dur'])} {what}{who} "
+            f"({kind(c)}, {c.get('policy') or '?'})")
+
+
+def todo(cfg: dict, which: str = "") -> list[dict]:
+    """Uploads still claimed: blocked first, then by claims, then by video. which: music | clip."""
+    store = jsonstate.read_or(store_path(cfg), {}) or {}
+    out = []
+    for vid, rec in (store.get("videos") or {}).items():
+        live = [c for c in rec.get("claims", []) if not c.get("released_at")
+                and (not which or kind(c) == which)]
+        if not live:
+            continue
+        live.sort(key=lambda c: c["start"])
+        worst = min((POLICIES.index(c["policy"]) if c.get("policy") in POLICIES else len(POLICIES))
+                    for c in live)
+        out.append({"video_id": vid, "key": rec.get("key"), "kind": rec.get("kind"),
+                    "title": rec.get("title", ""), "blocked": worst == 0, "claims": live,
+                    "studio": STUDIO.format(vid), "checked_at": rec.get("checked_at")})
+    out.sort(key=lambda r: (not r["blocked"], -len(r["claims"]), r["key"] or r["video_id"]))
+    return out
+
+
+def todo_report(rows: list[dict], show: int | None = None) -> str:
+    """The to-do list as text; show: list only the first this many (the count is of all)."""
+    if not rows:
+        return "No upload has a claim on record (clippa claims import <file> reads them)."
+    blocked = sum(r["blocked"] for r in rows)
+    lines = [f"{len(rows)} uploads claimed" + (f", {blocked} blocked somewhere" if blocked else "")]
+    for r in rows[:show]:
+        lines.append(f"{'BLOCKED ' if r['blocked'] else ''}{r['key'] or r['video_id']}: {r['title'][:80]}")
+        lines += [f"  {describe(c)}" for c in r["claims"]]
+        lines.append(f"  {r['studio']}")
+    if show is not None and len(rows) > show:
+        lines.append(f"+{len(rows) - show} more: clippa claims todo")
+    return "\n".join(lines)
+
+
+def last_import(cfg: dict) -> str | None:
+    """When the last file was imported (ISO), or None."""
+    store = jsonstate.read_or(store_path(cfg), {}) or {}
+    imports = store.get("imports") or []
+    return imports[-1]["at"] if imports else None
+
+
+def new_since(cfg: dict, since: datetime) -> list[tuple[dict, dict]]:
+    """(video record, claim) first seen at or after since: the digest's new claims."""
+    store = jsonstate.read_or(store_path(cfg), {}) or {}
+    out = []
+    for rec in (store.get("videos") or {}).values():
+        for c in rec.get("claims", []):
+            if c.get("first_seen") and datetime.fromisoformat(c["first_seen"]) >= since:
+                out.append((rec, c))
+    return out
+
+
+def digest_lines(cfg: dict, now: datetime, show: int = 5) -> list[str]:
+    """New claims in the last day, and how many uploads are still claimed."""
+    if cfg["music"]["claims_from"] == "off":
+        return []
+    new = new_since(cfg, now.astimezone(UTC) - timedelta(days=1))
+    rows = todo(cfg)
+    if not new and not rows:
+        return []
+    lines = []
+    if new:
+        lines.append(f"New claims on uploads: {len(new)}")
+        lines += [f"  {rec.get('key') or '?'}: {describe(c)}" for rec, c in new[:show]]
+        if len(new) > show:
+            lines.append(f"  +{len(new) - show} more")
+    blocked = sum(r["blocked"] for r in rows)
+    lines.append(f"Uploads still claimed: {len(rows)}" + (f" ({blocked} blocked)" if blocked else "")
+                 + ": clippa claims todo")
+    return lines

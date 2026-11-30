@@ -1,0 +1,162 @@
+"""YouTube claims on the uploads (clippa/claims.py, #396 step 2): import, release, todo, digest."""
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from clippa import catalog, claims, jsonstate
+from clippa.errors import ClipperError
+
+FREE_BIRD = {"type": "AUDIO", "title": "Free Bird (Edit)", "artist": "Lynyrd Skynyrd", "label": "Geffen*",
+             "start": 2625, "dur": 42, "policy": "MONETIZE"}
+KASHMIR = {"type": "AUDIO", "title": "Kashmir", "artist": "Led Zeppelin", "label": "", "start": 295,
+           "dur": 240, "policy": "BLOCK"}
+HELLRAISER = {"type": "AUDIOVISUAL", "title": "Hellraiser III", "artist": "", "label": "", "start": 662,
+              "dur": 117, "policy": "MONETIZE"}
+
+
+@pytest.fixture
+def cfg(defaults, tmp_path):
+    defaults["paths"]["schedule"], defaults["paths"]["claims"] = tmp_path / "schedule.json", tmp_path / "claims"
+    jsonstate.write(defaults["paths"]["schedule"], {"entries": [
+        {"key": "kick-1/s10_quartering", "stream": "kick-1", "kind": "segment", "title": "KINO | The Quartering",
+         "video_id": "vidA"},
+        {"key": "kick-2/s02_h3", "stream": "kick-2", "kind": "segment", "title": "404 | H3", "video_id": "vidB"},
+        {"key": "kick-3/s16_hellraiser", "stream": "kick-3", "kind": "segment", "title": "CHUD | Hellraiser",
+         "video_id": "vidC"}]})
+    return defaults
+
+
+def studio_file(tmp_path, videos, name="studio.json"):
+    p = tmp_path / "in" / name
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(json.dumps(videos), encoding="utf-8")
+    return p
+
+
+def test_import_fills_items_from_the_schedule_and_keeps_a_copy(cfg, tmp_path):
+    f = studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None},
+                               {"video_id": "vidZ", "claims": [], "err": None}])
+    res = claims.import_file(cfg, f)
+    assert res["videos"] == 2 and res["claims"] == 1 and len(res["new"]) == 1
+    assert res["unknown"] == ["vidZ"]
+    store = jsonstate.load(claims.store_path(cfg))
+    a = store["videos"]["vidA"]
+    assert a["key"] == "kick-1/s10_quartering" and a["kind"] == "segment"
+    assert a["claims"][0]["title"] == "Free Bird (Edit)" and a["claims"][0]["first_seen"]
+    assert store["imports"][-1]["new"] == 1
+    assert [p.name for p in claims.folder(cfg).iterdir() if p.name.startswith("studio_")]
+
+
+def test_importing_the_same_file_again_changes_nothing(cfg, tmp_path):
+    f = studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None}])
+    claims.import_file(cfg, f)
+    again = claims.import_file(cfg, f)
+    assert again["new"] == [] and again["released"] == []
+    assert len(jsonstate.load(claims.store_path(cfg))["videos"]["vidA"]["claims"]) == 1
+
+
+def test_a_claim_gone_from_a_video_is_released_and_one_unread_is_kept(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None},
+                                                   {"video_id": "vidB", "claims": [KASHMIR], "err": None}]))
+    # Erase song on vidA; Studio can't read vidB this time; vidC isn't in this file at all.
+    res = claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [], "err": None},
+                                                         {"video_id": "vidB", "claims": [], "err": "ERR 404"}],
+                                              "later.json"))
+    assert [c["title"] for _, c in res["released"]] == ["Free Bird (Edit)"]
+    assert res["errors"] == [("vidB", "ERR 404")]
+    rows = claims.todo(cfg)
+    assert [r["video_id"] for r in rows] == ["vidB"]   # Kashmir still stands
+    # ...and a claim that comes back counts as new again.
+    res = claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None}],
+                                              "again.json"))
+    assert len(res["new"]) == 1 and "released_at" not in res["new"][0][1]
+
+
+def test_a_longer_match_of_the_same_claim_is_the_same_claim(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None}]))
+    res = claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [{**FREE_BIRD, "dur": 60}],
+                                                          "err": None}], "b.json"))
+    assert res["new"] == [] and res["released"] == []
+    assert jsonstate.load(claims.store_path(cfg))["videos"]["vidA"]["claims"][0]["dur"] == 60
+
+
+def test_todo_puts_blocked_first_then_most_claims(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [
+        {"video_id": "vidA", "claims": [FREE_BIRD], "err": None},
+        {"video_id": "vidC", "claims": [HELLRAISER, {**FREE_BIRD, "start": 10}], "err": None},
+        {"video_id": "vidB", "claims": [KASHMIR], "err": None}]))
+    rows = claims.todo(cfg)
+    assert [r["video_id"] for r in rows] == ["vidB", "vidC", "vidA"]
+    assert rows[0]["blocked"] and rows[0]["studio"] == "https://studio.youtube.com/video/vidB/copyright"
+    assert [c["start"] for c in rows[1]["claims"]] == [10, 662]   # in time order
+    assert [r["video_id"] for r in claims.todo(cfg, "clip")] == ["vidC"]
+    text = claims.todo_report(rows, show=1)
+    assert text.startswith("3 uploads claimed, 1 blocked somewhere\nBLOCKED kick-2/s02_h3: 404 | H3")
+    assert '4:55–8:55 "Kashmir", Led Zeppelin (music, BLOCK)' in text and text.endswith("+2 more: clippa claims todo")
+
+
+def test_csv_with_minutes_and_a_video_with_no_claims(cfg, tmp_path):
+    p = tmp_path / "claims.csv"
+    p.write_text("video_id,type,title,artist,label,start,dur,policy\n"
+                 "vidA,AUDIO,Free Bird (Edit),Lynyrd Skynyrd,Geffen*,43:45,0:42,monetize\n"
+                 "vidB,,,,,,,\n", encoding="utf-8")
+    videos = claims.read_file(p)
+    assert videos[0]["claims"][0]["start"] == 2625 and videos[0]["claims"][0]["dur"] == 42
+    assert videos[0]["claims"][0]["policy"] == "MONETIZE"
+    assert videos[1] == {"video_id": "vidB", "claims": [], "err": None}
+
+
+def test_bad_files_are_one_line_errors(cfg, tmp_path):
+    with pytest.raises(ClipperError, match="no claims file"):
+        claims.read_file(tmp_path / "missing.json")
+    with pytest.raises(ClipperError, match="entry 1 has no video_id"):
+        claims.read_file(studio_file(tmp_path, [{"claims": []}]))
+    with pytest.raises(ClipperError, match="not a time"):
+        claims.read_file(studio_file(tmp_path, [{"video_id": "x", "claims": [{**FREE_BIRD, "start": "soon"}]}]))
+    bad = tmp_path / "bad.csv"
+    bad.write_text("id,title\nx,y\n", encoding="utf-8")
+    with pytest.raises(ClipperError, match="header needs"):
+        claims.read_file(bad)
+
+
+def test_kinds_and_description():
+    assert claims.kind(FREE_BIRD) == "music" and claims.kind(HELLRAISER) == "clip"
+    assert claims.kind({"type": "VISUAL"}) == "clip"
+    assert claims.describe({**FREE_BIRD, "title": "", "artist": ""}).startswith(
+        "43:45–44:27 unnamed (composition or publisher)")
+
+
+def test_digest_lists_new_claims_and_the_count_still_claimed(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None},
+                                                   {"video_id": "vidB", "claims": [KASHMIR], "err": None}]))
+    lines = claims.digest_lines(cfg, datetime.now(UTC), show=1)
+    assert lines[0] == "New claims on uploads: 2" and lines[2] == "  +1 more"
+    assert lines[-1] == "Uploads still claimed: 2 (1 blocked): clippa claims todo"
+    later = datetime(2099, 1, 1, tzinfo=UTC)   # nothing new by then; the count stays
+    assert claims.digest_lines(cfg, later) == ["Uploads still claimed: 2 (1 blocked): clippa claims todo"]
+    cfg["music"]["claims_from"] = "off"
+    assert claims.digest_lines(cfg, datetime.now(UTC)) == []
+
+
+def test_nothing_on_record(cfg):
+    assert claims.todo(cfg) == [] and claims.last_import(cfg) is None
+    assert claims.digest_lines(cfg, datetime.now(UTC)) == []
+    assert "No upload has a claim" in catalog.prepare(cfg, "claims", {}).text
+
+
+def test_the_chat_read_lists_claims(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [KASHMIR], "err": None}]))
+    assert "BLOCKED kick-2/s02_h3" in catalog.prepare(cfg, "claims", {"kind": "music"}).text
+    assert "No upload has a claim" in catalog.prepare(cfg, "claims", {"kind": "clip"}).text
+
+
+def test_doctor_warns_when_the_studio_task_has_not_imported_for_a_week(cfg, tmp_path):
+    from clippa import doctor
+
+    assert doctor.collect(doctor.check_claims, cfg)[0][0] == "OK"   # "file": by hand, nothing to check
+    cfg["music"]["claims_from"] = "studio_pane"
+    said = doctor.collect(doctor.check_claims, cfg)[0]
+    assert said[0] == "WARN" and "never" in said[2] and "YouTube-channel" in said[3]
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [], "err": None}]))
+    assert doctor.collect(doctor.check_claims, cfg)[0][0] == "OK"
