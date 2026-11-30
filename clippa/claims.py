@@ -78,6 +78,11 @@ def _policy_rank(policy: str) -> int:
 
 
 def _claim(raw: dict, what: str) -> dict:
+    for k in ("start", "dur"):
+        # A claim always has a place: a blank one read as 0 would release the real claim
+        # (its id holds the start) and file a new one at 0:00.
+        if not str(raw.get(k) if raw.get(k) is not None else "").strip():
+            raise ClipperError(f"{what}: a claim needs a start and a dur (seconds, M:SS or H:MM:SS)")
     policy = str(raw.get("policy") or "").strip().upper()
     return {"type": str(raw.get("type") or "").strip().upper(), "title": (raw.get("title") or "").strip(),
             "artist": (raw.get("artist") or "").strip(), "label": (raw.get("label") or "").strip(),
@@ -211,7 +216,11 @@ def import_file(cfg: dict, path: Path) -> dict:
             "new": len(res["new"]), "released": len(res["released"])})
     if path.resolve().parent != dest.resolve():
         stamp = at[:19].replace(":", "")   # 2026-11-30T073026: two files of one name a day both kept
-        shutil.copy2(path, dest / f"{Path(path.name).stem}_{stamp}{path.suffix}")
+        copy, n = dest / f"{Path(path.name).stem}_{stamp}{path.suffix}", 1
+        while copy.exists():   # two of one name in the same second: keep both
+            n += 1
+            copy = dest / f"{Path(path.name).stem}_{stamp}_{n}{path.suffix}"
+        shutil.copy2(path, copy)
     return res
 
 
@@ -238,9 +247,10 @@ def describe(c: dict) -> str:
             f"({kind(c)}, {c.get('policy') or '?'})")
 
 
-def todo(cfg: dict, which: str = "") -> list[dict]:
-    """Uploads still claimed: blocked first, then by claims, then by video. which: music | clip."""
-    store = _store(cfg)
+def todo(cfg: dict, which: str = "", store: dict | None = None) -> list[dict]:
+    """Uploads still claimed: blocked first, then by claims, then by video. which: music | clip;
+    store: claims.json already read (the digest reads it once for both its lists)."""
+    store = _store(cfg) if store is None else store
     out = []
     for vid, rec in (store.get("videos") or {}).items():
         live = [c for c in rec.get("claims", []) if not c.get("released_at")
@@ -280,10 +290,10 @@ def last_import(cfg: dict) -> str | None:
     return imports[-1]["at"] if imports else None
 
 
-def new_since(cfg: dict, since: datetime) -> list[tuple[dict, dict]]:
+def new_since(cfg: dict, since: datetime, store: dict | None = None) -> list[tuple[dict, dict]]:
     """(video record, claim) first seen, or back after a release, at or after since: the
     digest's new claims. The first import is the baseline: what it finds was there already."""
-    store = _store(cfg)
+    store = _store(cfg) if store is None else store
     out = []
     for vid, rec in (store.get("videos") or {}).items():
         for c in rec.get("claims", []):
@@ -304,8 +314,9 @@ def digest_lines(cfg: dict, now: datetime, show: int = 5) -> list[str]:
     """New claims in the last day, and how many uploads are still claimed."""
     if cfg["music"]["claims_from"] == "off":
         return []
-    new = new_since(cfg, now.astimezone(UTC) - timedelta(days=1))
-    rows = todo(cfg)
+    store = _store(cfg)   # one read: an import landing between two would make the lists disagree
+    new = new_since(cfg, now.astimezone(UTC) - timedelta(days=1), store)
+    rows = todo(cfg, store=store)
     if not new and not rows:
         return []
     lines = []

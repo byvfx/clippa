@@ -290,3 +290,35 @@ def test_an_unread_entry_names_nothing_and_its_claims_are_not_read(cfg, tmp_path
                                                     "err": "timeout"},
                                                    {"video_id": "vidB", "claims": [KASHMIR], "err": None}], "c.json"))
     assert [(v["video_id"], len(v["claims"])) for v in vids] == [("vidA", 0), ("vidB", 1)]
+
+
+def test_a_claim_with_no_start_or_dur_is_refused_not_read_as_0(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None}]))
+    for blank in ({"start": None}, {"dur": ""}):
+        with pytest.raises(ClipperError, match="needs a start and a dur"):
+            claims.read_file(studio_file(tmp_path, [{"video_id": "vidA", "claims": [{**FREE_BIRD, **blank}]}]))
+    p = tmp_path / "blank.csv"
+    p.write_text("video_id,type,title,artist,label,start,dur,policy\n"
+                 "vidA,AUDIO,Free Bird (Edit),Lynyrd Skynyrd,Geffen*,,,BLOCK\n", encoding="utf-8")
+    with pytest.raises(ClipperError, match="line 2: a claim needs a start"):
+        claims.import_file(cfg, p)
+    assert claims.todo(cfg)[0]["claims"][0]["start"] == 2625   # the claim on record stays
+
+
+def test_two_files_of_one_name_in_the_same_second_are_both_kept(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(claims, "now_iso", lambda: "2026-11-30T07:30:26+00:00")
+    for d in ("a", "b"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "studio.json").write_text(json.dumps([{"video_id": "vidA", "claims": [], "err": None}]),
+                                                  encoding="utf-8")
+        claims.import_file(cfg, tmp_path / d / "studio.json")
+    assert sorted(p.name for p in claims.folder(cfg).glob("studio_*")) == [
+        "studio_2026-11-30T073026.json", "studio_2026-11-30T073026_2.json"]
+
+
+def test_the_digest_reads_the_store_once(cfg, tmp_path, monkeypatch):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None}]))
+    reads = []
+    real = claims._store
+    monkeypatch.setattr(claims, "_store", lambda c: reads.append(1) or real(c))
+    assert claims.digest_lines(cfg, datetime.now(UTC)) and len(reads) == 1
