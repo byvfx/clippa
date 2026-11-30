@@ -317,7 +317,8 @@ the callback's OSError), so don't chase it again.
   weekly Studio pane task (`claims_from = "studio_pane"`), both waiting on the user. Step 3a, the `music` stage
   (`clippa/music.py`, `clippa/modal_music.py`: PANNs CNN14 tagger + Demucs on the Modal app `clippa-music` or `run_on = "local"`
   with the `music` extra; music.json spans in #408's shape; off by default), is on `feat/music-detect`: its first paid run
-  (deploy + tag the test stream kick-131151926, ~$0.05) waits on the user's yes. Step 3b: the cut applies the fixes
+  (deploy + tag the test stream kick-131151926, ~$0.05) waits on the user's yes. Turning it on here needs
+  `[music] detector = "tagger"` and `"music"` added to the NAS clipper.toml's own `[worker] stages` (it lists them all). Step 3b: the cut applies the fixes
   (erase/cut/replace in audioedit), strip "off" byte-identical, then this install to `strip = "all"`. The editor moved to v0.6.0 as #408: one reusable Descript-style editor for one video,
   span kinds as plugins, `spans.py`, `/api/edit/<ref>`. Under #401 in build order: #408, #309 (in/out and cut-outs, the first new
   kinds), #403 Find a quote, #402 stream library, #404 custom cut, #405 Ask for a moment and marks, #406 GIFs, #407 paste a link.
