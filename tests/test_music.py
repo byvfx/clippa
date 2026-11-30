@@ -186,3 +186,41 @@ def test_doctor_checks_the_settings_and_the_extra(defaults, monkeypatch):
     monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: None)
     said = doctor.collect(doctor.check_music, defaults)[0]
     assert said[0] == "FAIL" and "panns_inference, demucs" in said[2] and "--extra music" in said[3]
+
+
+def test_a_hand_span_wins_over_any_overlap_and_ids_stay_unique():
+    hand = {**span(100, 110), "state": "hand", "who": "brandon", "fix": "keep"}
+    new = [span(105.6, 140, fix="cut"), span(108, 112, fix="mute"), span(300, 320, fix="mute")]
+    assert [s["start_s"] for s in music.keep_hand(new, [hand])] == [100, 300]   # partly over it: gone too
+    # A found span starting in the same second as a hand span gets an id of its own.
+    hand2 = {**span(105, 106), "state": "hand", "fix": "mute"}
+    got = music.keep_hand([span(105.6, 140, fix="cut"), span(300, 320)], [hand2])
+    assert [s["id"] for s in got] == ["m000105", "m000300"]
+    got = music.keep_hand([{**span(107, 140), "id": "m000105"}], [hand2])
+    assert [s["id"] for s in got] == ["m000105", "m000105_2"]
+    # A hand span without an id gets one; one with a fix that isn't one is an error.
+    [s] = music.keep_hand([], [{"start_s": 50, "end_s": 70, "state": "hand", "fix": "erase"}])
+    assert s["id"] == "m000050"
+    with pytest.raises(ClipperError, match="fix 'mut'"):
+        music.keep_hand([], [{"start_s": 50, "end_s": 70, "state": "hand", "fix": "mut"}])
+
+
+def test_settings_rerun_needs_no_source_and_the_dry_run_counts_the_split(stream, capsys):
+    sdir, cfg, calls = stream
+    music.run(sdir, cfg)
+    (sdir / "source.mp4").unlink()
+    cfg["music"]["under_talk"] = "keep"
+    assert music.run(sdir, cfg)["spans"][0]["fix"] == "keep" and len(calls) == 1
+    capsys.readouterr()
+    cfg["music"].update(under_talk="erase", separator="demucs")
+    music.run(sdir, cfg, dry_run=True)
+    assert "scores cached, no tagger call; split 0:16: here" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_a_window_goes_to_modal_as_48k_opus_and_comes_back_at_the_tagger_rate(tmp_path):
+    wav = tmp_path / "tone.wav"
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=3",
+                    str(wav)], check=True)
+    data = music._encode_span(wav, 0.5, 2, modal_music.TAG_SR, 1, "opus")
+    assert abs(modal_music.decode_bytes(data, modal_music.TAG_SR, 1).shape[1] - 2 * 32000) < 400

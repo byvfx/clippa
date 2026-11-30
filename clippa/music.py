@@ -178,14 +178,31 @@ def _mean_score(windows_: list[list[float]], parts: list[dict], hop: float, a: f
 
 
 def keep_hand(new: list[dict], old: list[dict]) -> list[dict]:
-    """A span set by hand wins: it stays, and found spans mostly over it go."""
+    """A span set by hand wins: it stays, and a found span over any of it goes. Every span
+    then has an id of its own (a hand span may come without one)."""
     hand = [s for s in old if s.get("state") == "hand"]
+    for h in hand:
+        if not isinstance(h.get("start_s"), (int, float)) or not isinstance(h.get("end_s"), (int, float)):
+            raise ClipperError(f"music.json: a hand span has no start_s/end_s: {h}")
+        if h.get("fix") not in FIXES:
+            raise ClipperError(f"music.json: hand span at {clock(h['start_s'])} has fix {h.get('fix')!r}, "
+                               f"not one of {', '.join(FIXES)}")
 
-    def covered(s: dict) -> bool:
-        length = s["end_s"] - s["start_s"]
-        return any(min(s["end_s"], h["end_s"]) - max(s["start_s"], h["start_s"]) > 0.5 * length for h in hand)
+    def overlaps(s: dict) -> bool:
+        return any(min(s["end_s"], h["end_s"]) > max(s["start_s"], h["start_s"]) for h in hand)
 
-    return sorted([s for s in new if not covered(s)] + hand, key=lambda s: s["start_s"])
+    out = sorted([s for s in new if not overlaps(s)] + hand, key=lambda s: s["start_s"])
+    taken = {h["id"] for h in hand if h.get("id")}
+    for s in out:
+        if s.get("state") == "hand" and s.get("id"):
+            continue
+        base, n = s.get("id") or f"m{int(s['start_s']):06d}", 1
+        s["id"] = base
+        while s["id"] in taken:
+            n += 1
+            s["id"] = f"{base}_{n}"
+        taken.add(s["id"])
+    return out
 
 
 def keep_stems(new: list[dict], old: list[dict], sdir: Path) -> None:
@@ -245,11 +262,18 @@ def tag_modal(src: Path, wins: list[list[float]], mc: dict, runs_log: Path | Non
     return {"hop_s": out["hop_s"], "parts": out["parts"], "where": f"modal {out['gpu']}", "modal": cost}
 
 
+def to_split(spans: list[dict], mc: dict) -> list[dict]:
+    """The spans that need voice and music stems (erase, replace) and haven't got them."""
+    if mc["separator"] != "demucs":
+        return []
+    return [s for s in spans if s["fix"] in ("erase", "replace") and not s.get("stems")]
+
+
 def split_spans(src: Path, spans: list[dict], sdir: Path, mc: dict, runs_log: Path | None, stream: str) -> dict | None:
     """Voice and music stems for the spans that need them (erase, replace) and lack them."""
     from . import modal_music as mm
 
-    need = [s for s in spans if s["fix"] in ("erase", "replace") and not s.get("stems")]
+    need = to_split(spans, mc)
     if not need:
         return None
     sdir.mkdir(exist_ok=True)
@@ -295,7 +319,12 @@ def _write_bytes(path: Path, data: bytes) -> None:
 
 
 def _encode_span(src: Path, start: float, dur: float, sr: int, channels: int, fmt: str) -> bytes:
-    codec = ["-c:a", "libopus", "-b:a", "48k", "-f", "ogg"] if fmt == "opus" else ["-c:a", "flac", "-f", "flac"]
+    """A span of the source as opus or flac bytes. Opus is always 48 kHz (libopus has no 32 kHz):
+    the far side resamples to sr as it decodes."""
+    if fmt == "opus":
+        codec, sr = ["-c:a", "libopus", "-b:a", "48k", "-f", "ogg"], 48000
+    else:
+        codec = ["-c:a", "flac", "-f", "flac"]
     return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}",
                            "-protocol_whitelist", "file", "-i", str(src), "-vn", "-ac", str(channels),
                            "-ar", str(sr), *codec, "-"], check=True, capture_output=True).stdout
@@ -350,11 +379,20 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
     cache = jsonstate.read(sdir / "scores.json", {}) or {}
     fresh = not force and cache.get("windows") == wins and cache.get("model") == MODEL
     secs = sum(b - a for a, b in wins)
+    words = load_words(stream_dir) if (stream_dir / "words.jsonl").exists() else []
     if dry_run:
-        print(f"{len(wins)} windows, {length(secs)} of picked audio; "
-              + ("scores cached, no tagger call" if fresh else f"tagger: {estimate(mc, secs, 0)}"))
+        if fresh:
+            spans = keep_hand(spans_from(wins, cache["parts"], cache["hop_s"], words, mc), old.get("spans", []))
+            keep_stems(spans, old.get("spans", []), sdir)
+            split = sum(s["end_s"] - s["start_s"] + 2 * SPLIT_PAD_S for s in to_split(spans, mc))
+            what = "scores cached, no tagger call" + (f"; split {length(split)}: {estimate(mc, 0, split)}"
+                                                      if split else "; nothing to split")
+        else:
+            what = f"tagger: {estimate(mc, secs, 0)}" + (
+                "; then Demucs on what gets erased or replaced" if mc["separator"] == "demucs" else "")
+        print(f"{len(wins)} windows, {length(secs)} of picked audio; {what}")
         return None
-    src = source_file(stream_dir)
+    src = None if fresh else source_file(stream_dir)
     modal_cost = None
     if not fresh:
         print(f"tagging {len(wins)} windows, {length(secs)} ({estimate(mc, secs, 0)})", flush=True)
@@ -367,12 +405,12 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
                  "where": tagged["where"], "at": now_iso()}
         sdir.mkdir(exist_ok=True)
         jsonstate.write(sdir / "scores.json", cache, indent=None)
-    words = load_words(stream_dir) if (stream_dir / "words.jsonl").exists() else []
     spans = keep_hand(spans_from(wins, cache["parts"], cache["hop_s"], words, mc), old.get("spans", []))
     keep_stems(spans, old.get("spans", []), sdir)
     split_cost = None
-    if mc["separator"] == "demucs":
-        split_cost = split_spans(src, spans, sdir, mc, cfg["paths"]["modal_runs"], stream_dir.name)
+    if to_split(spans, mc):
+        split_cost = split_spans(src or source_file(stream_dir), spans, sdir, mc, cfg["paths"]["modal_runs"],
+                                 stream_dir.name)
     data = {"version": VERSION, "detector": mc["detector"], "model": MODEL, "windows": wins,
             "settings": {k: mc[k] for k in ("strip", "under_talk", "music_only", "mute_max_s", *SETTING_KEYS)},
             "spans": spans, "at": now_iso(),
