@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from pathlib import Path
 
-from . import jsonstate
+from . import audioedit, jsonstate
 from .config import for_stream, show_args
 from .errors import ClipperError
 from .media import drop_output_link, source_file
@@ -86,7 +86,7 @@ def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: 
         # Filters see time from the seek point, before the output trim.
         spans = bleeper.intervals(words, start, end, seek)
         if spans:
-            bleeper.filter_script(spans, end - seek, script)
+            audioedit.filter_script(bleeper.edits(spans), end - seek, script, bleeper.tone)
             # inline, not -/filter_complex <file>: the NAS image's ffmpeg 5.1 lacks that (the
             # graph is one short line; the spans are in its .cmd file)
             maps = ["-filter_complex", script.read_text(encoding="utf-8"), "-map", "0:v:0", "-map", "[aout]"]

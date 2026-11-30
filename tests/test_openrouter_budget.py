@@ -296,8 +296,17 @@ def test_a_nan_limit_is_a_clear_error():
         ob.parse_limit(float("nan"))
 
 
+class _Frozen(datetime):
+    """datetime with now() at NOW, for a path that reads the clock itself (the war room's route)."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return NOW if tz else NOW.replace(tzinfo=None)
+
+
 def test_limit_preview_and_confirm_patches_and_records(cfg, monkeypatch):
     seen = _route(monkeypatch, _live(monkeypatch))
+    monkeypatch.setattr(ob, "datetime", _Frozen)  # the next weekly reset depends on the day
     preview = warroom.POST_API["/api/openrouter/limit"](cfg, {"limit": 80, "limit_reset": "weekly"})
     assert "preview" in preview and "level" not in preview
     rows = {r["label"]: r for r in preview["preview"]["rows"]}

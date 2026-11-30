@@ -1,5 +1,6 @@
 """Slur bleeping: find listed words in the WhisperX word timings, cover them in the audio
-with a tone (or silence), and mask them in captions and text.
+with a tone (or silence), and mask them in captions and text. The audio itself is
+changed by clippa/audioedit.py, which the music check (#396) feeds too.
 
 Patterns in [bleep] patterns are regexes matched against whole words, lowercased with
 punctuation stripped ("Retarded," -> "retarded"), so a stem pattern like
@@ -9,7 +10,8 @@ punctuation stripped ("Retarded," -> "retarded"), so a stem pattern like
 from __future__ import annotations
 
 import re
-from pathlib import Path
+
+from .audioedit import Edit, Tone
 
 PUNCT = re.compile(r"[^\w'*@$-]+")
 
@@ -58,26 +60,10 @@ class Bleeper:
                 merged.append([s, e])
         return [tuple(x) for x in merged]
 
-    def filter_script(self, spans: list[tuple], duration: float, path: Path) -> Path:
-        """ffmpeg filtergraph: input audio 0:a -> [aout] with the spans bleeped or muted.
-        The spans go in a command file (<path>.cmd) that asendcmd plays: at each span it
-        mutes the speech (volume@dry) and switches the tone on (volume@tone). One big
-        between()+... expression instead breaks ffmpeg's parser past a few dozen spans."""
-        cmds = []
-        for s, e in spans:
-            acts = ["[enter] volume@dry volume 0", "[leave] volume@dry volume 1"]
-            if self.mode == "bleep":
-                acts += [f"[enter] volume@tone volume {self.level}", "[leave] volume@tone volume 0"]
-            cmds.append(f"{s:.3f}-{e:.3f} " + ", ".join(acts) + ";")
-        cmd = path.with_suffix(".cmd")
-        cmd.write_text("\n".join(cmds) + "\n", encoding="utf-8")
-        esc = cmd.resolve().as_posix().replace(":", "\\:")  # filtergraph-escaped (C\:/...)
-        graph = f"[0:a]asendcmd=f='{esc}',volume@dry=1"
-        if self.mode == "bleep":
-            graph += (f"[dry];sine=frequency={self.freq}:sample_rate=48000:duration={duration + 1:.3f},"
-                      f"aformat=channel_layouts=stereo,volume@tone=0[tone];"
-                      f"[dry][tone]amix=inputs=2:normalize=0:duration=first[aout]")
-        else:
-            graph += "[aout]"
-        path.write_text(graph, encoding="utf-8")
-        return path
+    @property
+    def tone(self) -> Tone:
+        return Tone(self.freq, self.level)
+
+    def edits(self, spans: list[tuple]) -> list[Edit]:
+        """intervals' spans as audio edits, in this bleeper's mode."""
+        return [Edit(s, e, self.mode, "bleep") for s, e in spans]
