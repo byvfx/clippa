@@ -114,6 +114,8 @@ def test_bad_files_are_one_line_errors(cfg, tmp_path):
         claims.read_file(studio_file(tmp_path, [{"claims": []}]))
     with pytest.raises(ClipperError, match="not a time"):
         claims.read_file(studio_file(tmp_path, [{"video_id": "x", "claims": [{**FREE_BIRD, "start": "soon"}]}]))
+    with pytest.raises(ClipperError, match="claims should be a list"):
+        claims.read_file(studio_file(tmp_path, [{"video_id": "x", "claims": "Free Bird"}]))
     bad = tmp_path / "bad.csv"
     bad.write_text("id,title\nx,y\n", encoding="utf-8")
     with pytest.raises(ClipperError, match="header needs"):
@@ -128,15 +130,44 @@ def test_kinds_and_description():
 
 
 def test_digest_lists_new_claims_and_the_count_still_claimed(cfg, tmp_path):
+    # The first import is the baseline: its claims were there already, so they aren't news.
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidC", "claims": [HELLRAISER], "err": None}]))
+    assert claims.digest_lines(cfg, datetime.now(UTC)) == ["Uploads still claimed: 1: clippa claims todo"]
     claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None},
-                                                   {"video_id": "vidB", "claims": [KASHMIR], "err": None}]))
+                                                   {"video_id": "vidB", "claims": [KASHMIR], "err": None}], "b.json"))
     lines = claims.digest_lines(cfg, datetime.now(UTC), show=1)
     assert lines[0] == "New claims on uploads: 2" and lines[2] == "  +1 more"
-    assert lines[-1] == "Uploads still claimed: 2 (1 blocked): clippa claims todo"
+    assert lines[-1] == "Uploads still claimed: 3 (1 blocked): clippa claims todo"
     later = datetime(2099, 1, 1, tzinfo=UTC)   # nothing new by then; the count stays
-    assert claims.digest_lines(cfg, later) == ["Uploads still claimed: 2 (1 blocked): clippa claims todo"]
+    assert claims.digest_lines(cfg, later) == ["Uploads still claimed: 3 (1 blocked): clippa claims todo"]
     cfg["music"]["claims_from"] = "off"
     assert claims.digest_lines(cfg, datetime.now(UTC)) == []
+
+
+def test_a_claim_back_after_its_release_is_news_again(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None}]))
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [], "err": None}], "b.json"))
+    assert claims.new_since(cfg, datetime(2000, 1, 1, tzinfo=UTC)) == []   # the baseline
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None}], "c.json"))
+    [(rec, c)] = claims.new_since(cfg, datetime(2000, 1, 1, tzinfo=UTC))
+    assert rec["key"] == "kick-1/s10_quartering" and c["back_at"]
+
+
+def test_the_same_match_listed_twice_is_one_claim(cfg, tmp_path):
+    res = claims.import_file(cfg, studio_file(tmp_path, [
+        {"video_id": "vidA", "claims": [FREE_BIRD, {**FREE_BIRD, "dur": 50}], "err": None}]))
+    assert res["claims"] == 1 and len(res["new"]) == 1
+    [c] = jsonstate.load(claims.store_path(cfg))["videos"]["vidA"]["claims"]
+    assert c["dur"] == 50   # the longer one
+    res = claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [], "err": None}], "b.json"))
+    assert len(res["released"]) == 1 and claims.todo(cfg) == []
+
+
+def test_a_broken_store_is_an_error_not_an_empty_list(cfg):
+    claims.folder(cfg).mkdir(parents=True)
+    claims.store_path(cfg).write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError):
+        claims.todo(cfg)
 
 
 def test_nothing_on_record(cfg):

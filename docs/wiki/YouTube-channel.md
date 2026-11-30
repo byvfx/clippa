@@ -72,7 +72,9 @@ as a file (#396):
 - `clippa claims todo` lists the uploads still claimed, the ones blocked in some country first,
   each claim with its time in the video, song or clip, policy, and the video's Studio
   copyright page. `--kind music` or `--kind clip`; `--json`. The chat has it as the `claims` read.
-- The daily digest lists claims first seen in the last day and how many uploads are still claimed.
+- The daily digest lists claims first seen (or back after a release) in the last day, and how
+  many uploads are still claimed. The first import is the baseline: its claims were there
+  already, so the digest doesn't list them as new.
 
 For a video that's up, the fix is Studio's own: **Erase song** removes the music and keeps the
 voices (and the video's id and views); film and TV clips need a trim. The next import then

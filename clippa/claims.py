@@ -96,7 +96,10 @@ def read_file(path: Path) -> list[dict]:
         if not isinstance(v, dict) or not v.get("video_id"):
             raise ClipperError(f"{path.name}: entry {i + 1} has no video_id")
         vid = str(v["video_id"])
-        claims = [_claim(c, f"{path.name} {vid}") for c in v.get("claims") or []]
+        raw = v.get("claims") or []
+        if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
+            raise ClipperError(f"{path.name}: {vid}'s claims should be a list of {{type, title, start, ...}}")
+        claims = [_claim(c, f"{path.name} {vid}") for c in raw]
         out.append({**{k: v[k] for k in ("key", "stream", "kind", "title") if v.get(k)},
                     "video_id": vid, "claims": claims, "err": v.get("err") or None})
     return out
@@ -119,7 +122,7 @@ def _read_csv(path: Path) -> list[dict]:
 
 
 def _schedule_index(cfg: dict) -> dict[str, dict]:
-    sched = jsonstate.read_or(Path(cfg["paths"]["schedule"]), {}) or {}
+    sched = jsonstate.read(Path(cfg["paths"]["schedule"]), {}) or {}
     return {e["video_id"]: e for e in sched.get("entries", []) if e.get("video_id")}
 
 
@@ -127,6 +130,7 @@ def merge(store: dict, videos: list[dict], index: dict[str, dict], at: str) -> d
     """Fold one file's videos into the store (in place). Returns what changed:
     {videos, claims, new: [(video_id, claim)], released: [(video_id, claim)], unknown: [ids],
     errors: [(video_id, err)]}."""
+    baseline = not store.get("imports")   # the first import: what it finds was there already
     known = store.setdefault("videos", {})
     res: dict = {"videos": 0, "claims": 0, "new": [], "released": [], "unknown": [], "errors": []}
     for v in videos:
@@ -147,9 +151,13 @@ def merge(store: dict, videos: list[dict], index: dict[str, dict], at: str) -> d
         rec.pop("err_at", None)
         rec["checked_at"] = at
         old = {claim_id(c): c for c in rec["claims"]}
-        seen = set()
+        incoming: dict[str, dict] = {}   # one per id: Studio can list the same match twice
         for c in v["claims"]:
             cid = claim_id(c)
+            if cid not in incoming or c["dur"] > incoming[cid]["dur"]:
+                incoming[cid] = c
+        seen = set()
+        for cid, c in incoming.items():
             seen.add(cid)
             res["claims"] += 1
             if cid in old:
@@ -157,9 +165,10 @@ def merge(store: dict, videos: list[dict], index: dict[str, dict], at: str) -> d
                 was_released = o.pop("released_at", None)
                 o.update({**c, "last_seen": at})
                 if was_released:  # back again (a re-claim after a dispute, a reinstated edit)
+                    o["back_at"] = at
                     res["new"].append((vid, o))
             else:
-                rec["claims"].append(new := {**c, "first_seen": at, "last_seen": at})
+                rec["claims"].append(new := {**c, "first_seen": at, "last_seen": at, **({"baseline": True} if baseline else {})})
                 res["new"].append((vid, new))
         for cid, c in old.items():
             if cid not in seen and not c.get("released_at"):
@@ -181,7 +190,8 @@ def import_file(cfg: dict, path: Path) -> dict:
             "file": path.name, "at": at, "videos": res["videos"], "claims": res["claims"],
             "new": len(res["new"]), "released": len(res["released"])})
     if path.resolve().parent != dest.resolve():
-        shutil.copy2(path, dest / f"{Path(path.name).stem}_{at[:10]}{path.suffix}")
+        stamp = at[:19].replace(":", "")   # 2026-11-30T073026: two files of one name a day both kept
+        shutil.copy2(path, dest / f"{Path(path.name).stem}_{stamp}{path.suffix}")
     return res
 
 
@@ -210,7 +220,7 @@ def describe(c: dict) -> str:
 
 def todo(cfg: dict, which: str = "") -> list[dict]:
     """Uploads still claimed: blocked first, then by claims, then by video. which: music | clip."""
-    store = jsonstate.read_or(store_path(cfg), {}) or {}
+    store = _store(cfg)
     out = []
     for vid, rec in (store.get("videos") or {}).items():
         live = [c for c in rec.get("claims", []) if not c.get("released_at")
@@ -244,20 +254,26 @@ def todo_report(rows: list[dict], show: int | None = None) -> str:
 
 def last_import(cfg: dict) -> str | None:
     """When the last file was imported (ISO), or None."""
-    store = jsonstate.read_or(store_path(cfg), {}) or {}
-    imports = store.get("imports") or []
+    imports = _store(cfg).get("imports") or []
     return imports[-1]["at"] if imports else None
 
 
 def new_since(cfg: dict, since: datetime) -> list[tuple[dict, dict]]:
-    """(video record, claim) first seen at or after since: the digest's new claims."""
-    store = jsonstate.read_or(store_path(cfg), {}) or {}
+    """(video record, claim) first seen, or back after a release, at or after since: the
+    digest's new claims. The first import is the baseline: what it finds was there already."""
+    store = _store(cfg)
     out = []
     for rec in (store.get("videos") or {}).values():
         for c in rec.get("claims", []):
-            if c.get("first_seen") and datetime.fromisoformat(c["first_seen"]) >= since:
+            when = c.get("back_at") or (None if c.get("baseline") else c.get("first_seen"))
+            if when and datetime.fromisoformat(when) >= since:
                 out.append((rec, c))
     return out
+
+
+def _store(cfg: dict) -> dict:
+    """claims.json; {} before the first import. A broken one raises: worth knowing about."""
+    return jsonstate.read(store_path(cfg), {}) or {}
 
 
 def digest_lines(cfg: dict, now: datetime, show: int = 5) -> list[str]:

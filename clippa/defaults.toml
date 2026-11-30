@@ -926,8 +926,8 @@ min_videos = 5                 # a show needs this many uploads with 7-day numbe
 examples = 4                   # this many best and worst shown to Pass B
 
 [music]
-# The music check (#396): copyrighted music in what goes out, and the claims YouTube makes on
-# what is up. Step 2 so far: the claims. The YouTube Data API can't see them; Studio can, signed in.
+# Music in the uploads (#396). For now, the claims YouTube makes on what is up (`clippa claims`):
+# the YouTube Data API can't see them; Studio can, signed in.
 claims_from = "file"           # how claims arrive: file (`clippa claims import <file>`, by hand) |
                                # studio_pane (a weekly browser task reads Studio and imports them;
                                # doctor warns when its last import is over 8 days old) | off (the digest
