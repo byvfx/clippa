@@ -48,7 +48,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import jsonstate, media, wiki, ytdl
+from . import audioedit, jsonstate, media, wiki, ytdl
 from .archive import subject_dir
 from .bleep import Bleeper
 from .config import for_stream
@@ -445,7 +445,7 @@ def clip(cfg: dict, idir: Path, r: dict, src: Path, fonts: tuple[Path, Path], bu
         spans = bleeper.intervals(load_words(idir), r["start"], r["end"], r["start"])
     graph = work / f"{r['id']}.filter.txt"
     if spans:
-        bleeper.filter_script(spans, r["end"] - r["start"], graph)
+        audioedit.filter_script(bleeper.edits(spans), r["end"] - r["start"], graph, bleeper.tone)
         audio = graph.read_text(encoding="utf-8") + f";[aout]{loudnorm(rc)},aresample=48000[a]"
     else:
         audio = f"[0:a]{loudnorm(rc)},aresample=48000[a]"

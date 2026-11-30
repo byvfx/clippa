@@ -308,9 +308,10 @@ the callback's OSError), so don't chase it again.
   on; that bot change is a draft and is not deployed. Do not set 3000 in production `clipper.toml`
   until the segments prompt that goes with it is in.
 
-- **Music and the editor (planned 11-23, build on hold until the user says go):** v0.5.0's key feature is #396 (the music check:
-  `[music] strip = off | all | identified`, default handling per span, claims import, a Music list in the item window; step 1 is
-  `audioedit.py`, bleeps moved onto it). The editor moved to v0.6.0 as #408: one reusable Descript-style editor for one video,
+- **Music and the editor (planned 11-23; build started 11-29, user: "Start #396"):** v0.5.0's key feature is #396 (the music check:
+  `[music] strip = off | all | identified`, default handling per span, claims import, a Music list in the item window). Step 1,
+  `clippa/audioedit.py` with bleeps moved onto it (same graph byte for byte; overlapping edits flattened), is on
+  `feat/music-audioedit`; next is step 2, `claims import` / `claims todo`. The editor moved to v0.6.0 as #408: one reusable Descript-style editor for one video,
   span kinds as plugins, `spans.py`, `/api/edit/<ref>`. Under #401 in build order: #408, #309 (in/out and cut-outs, the first new
   kinds), #403 Find a quote, #402 stream library, #404 custom cut, #405 Ask for a moment and marks, #406 GIFs, #407 paste a link.
   Each action is also a catalog tool (#365's rules: agents propose, a person saves). Every feature gets an Options table with safe

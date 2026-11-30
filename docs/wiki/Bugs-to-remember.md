@@ -637,13 +637,15 @@ too, `cut.py:308`): dozens on the segment that fails, a handful on the ones that
 **Band-aid.** None per segment: the spans are the same in every mode, so a cut of that segment
 fails until the code below is in place.
 
-**Fix.** The spans go to a command file and ffmpeg reads them from it: `Bleeper.filter_script`
-writes one command line per span to a `.cmd` file beside the output (`<key>.bleep.cmd`), and
-the graph is a single `asendcmd=f='<file>',volume@dry=1` with the tone gated by `volume@tone`
-(`bleep.py:61-88`). `ffmpeg_cut` passes that one-line graph inline rather than as
-`-/filter_complex <file>`, because the NAS image's ffmpeg 5.1 lacks it (`cut.py:83-98`); the
+**Fix.** The spans go to a command file and ffmpeg reads them from it: `audioedit.filter_script`
+(fed by `Bleeper.edits`, and by the music check next, #396) writes one command line per span
+to a `.cmd` file beside the output (`<key>.bleep.cmd`), and the graph is a single
+`asendcmd=f='<file>',volume@dry=1` with the tone gated by `volume@tone` (`audioedit.py:62-88`).
+Overlapping edits are flattened first, so one stretch's `[leave]` never switches the sound back
+on inside another. `ffmpeg_cut` passes that one-line graph inline rather than as
+`-/filter_complex <file>`, because the NAS image's ffmpeg 5.1 lacks it (`cut.py:72-107`); the
 spans are always the `.cmd` file's job. `Bleeper.intervals` drops a span that ends before the
-cut point and clamps one that starts before it (`bleep.py:47-59`), so a cut never seeks past its
+cut point and clamps one that starts before it (`bleep.py:49-61`), so a cut never seeks past its
 own bleeps. **Can come back** if someone folds the spans back into one expression: the graph is
 one short line, and that is on purpose (HANDOFF; `docs/log/2026-10.md`, 2026-10-26).
 
