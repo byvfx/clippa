@@ -316,8 +316,10 @@ the callback's OSError), so don't chase it again.
   `claims/studio_2026-11-23.json` on the NAS (tried in a scratch folder: 37 uploads, 4 blocked, as the issue says) and the
   weekly Studio pane task (`claims_from = "studio_pane"`), both waiting on the user. Step 3a, the `music` stage
   (`clippa/music.py`, `clippa/modal_music.py`: PANNs CNN14 tagger + Demucs on the Modal app `clippa-music` or `run_on = "local"`
-  with the `music` extra; music.json spans in #408's shape; off by default), is on `feat/music-detect`: its first paid run
-  (deploy + tag the test stream kick-131151926, ~$0.05) waits on the user's yes. Turning it on here needs
+  with the `music` extra; music.json spans in #408's shape; off by default), is on `feat/music-detect`. The app is
+  deployed (11-30), and the first run on the test stream kick-131151926 (6:57 of picked audio, $0.037 on an L4, 136 s call; 16 min
+  encoding the opus from the laptop over the share) found 43 stretches, 9.6 min, including both Free Bird claims (41 of 42 s,
+  23 of 26 s). Turning it on here needs
   `[music] detector = "tagger"` and `"music"` added to the NAS clipper.toml's own `[worker] stages` (it lists them all). Step 3b: the cut applies the fixes
   (erase/cut/replace in audioedit), strip "off" byte-identical, then this install to `strip = "all"`. The editor moved to v0.6.0 as #408: one reusable Descript-style editor for one video,
   span kinds as plugins, `spans.py`, `/api/edit/<ref>`. Under #401 in build order: #408, #309 (in/out and cut-outs, the first new
