@@ -104,8 +104,8 @@ Music in an upload brings Content ID claims: a song blocks it in some countries 
 money ([claims](YouTube-channel#claims) lists what is up). `clippa music <stream>`, the stage
 after segments, finds the music before the cut (#396):
 
-- It reads only what will go out: the segments to cut and the picks, each `[music] pad_s` (5 s)
-  past its ends, and scores every half second for music with a music tagger (PANNs CNN14).
+- It reads only what will go out: the segments to cut, the picks and their Shorts' windows (as
+  the Shorts grow them, or a retake set them), each `[music] pad_s` (5 s) past its ends, and scores every half second for music with a music tagger (PANNs CNN14).
   Stretches over `threshold` (0.3), joined across gaps under `gap_s` (3 s) and at least `min_s`
   (4 s) long, are music. One with talk over more than `talk_share` (30%) of it is *under talk*.
 - Each stretch gets a fix in `music.json`, from `[music] strip`: `off` (the default) only lists
@@ -157,7 +157,8 @@ recording's stages.
 > Model calls cost money. Check what a rerun of `score`, `segments`, `meta` or `thumbs` costs
 > on a long stream first ([Costs](Costs)).
 
-`score` refuses a rerun without `--force` (`clippa run --from` passes it), `cut` keeps picks
+`score` refuses a rerun without `--force` (`clippa run --from` passes it, to `music` too, which
+otherwise keeps its scores), `cut` keeps picks
 whose in/out points are unchanged, `thumbs` keeps a cover whose cut is unchanged, and
 `weekly --render` never drafts.
 

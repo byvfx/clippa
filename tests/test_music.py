@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from clippa import jsonstate, modal_music, music, stages
+from clippa import jsonstate, modal_music, music, shorts, stages
 from clippa.errors import ClipperError
 
 
@@ -306,3 +306,31 @@ def test_doctor_asks_for_demucs_only_when_the_settings_split(defaults, monkeypat
     defaults["music"]["strip"] = "all"     # under_talk erase: found spans split
     said = doctor.collect(doctor.check_music, defaults)
     assert said[0][0] == "FAIL" and "demucs" in said[0][2]
+
+
+def test_the_shorts_windows_and_a_retakes_override_are_checked_too(tmp_path, defaults):
+    sdir = tmp_path / "kick-1"
+    sdir.mkdir()
+    jsonstate.write(sdir / "candidates.json", {"pass_a": [{"id": "t1", "in_s": 200, "out_s": 210}],
+                                               "pass_b": {"picks": [{"id": "t1", "n": 3}]}})
+    jsonstate.write(sdir / "meta.json", {"duration_s": 3600})
+    [(a, b)] = shorts.windows_of(sdir, defaults)
+    assert a <= 200 and b >= 210
+    jsonstate.write(sdir / "shorts.json", {"v03_t1": {"window_override": [150, 209]}})
+    assert shorts.windows_of(sdir, defaults) == [(150, 209)]
+    assert (150, 209) in music.picked(sdir, defaults) and (200, 210) in music.picked(sdir, defaults)
+
+
+def test_stems_split_for_other_times_are_split_again(tmp_path):
+    (tmp_path / "v.flac").write_bytes(b"v")
+    (tmp_path / "m.flac").write_bytes(b"m")
+    moved = [{**span(10, 60, fix="erase"), "state": "hand",
+              "stems": {"start_s": 9.5, "end_s": 40.5, "voice": "v.flac", "music": "m.flac"}}]
+    music.keep_stems(moved, [], tmp_path)
+    assert moved[0]["stems"] is None
+
+
+def test_a_forced_pipeline_run_forces_the_music_check():
+    wc = {"fast_lane": True, "notify": True}
+    assert stages.argv("music", "kick-1", wc, force=True) == ["music", "kick-1", "--force"]
+    assert stages.argv("music", "kick-1", wc) == ["music", "kick-1"]

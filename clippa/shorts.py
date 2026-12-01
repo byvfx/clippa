@@ -145,6 +145,34 @@ def short_window(c: dict, sc: dict, words: list[dict], segs: list[dict],
     return a, min(b, a + sc["max_s"])
 
 
+def windows_of(stream_dir: Path, cfg: dict) -> list[tuple[float, float]]:
+    """Every pick's Short window as `run` resolves it (short_window, or a retake's saved
+    window_override): the stream time the Shorts publish, for the music check (#396)."""
+    cfg = for_stream(cfg, stream_dir)
+    sc = cfg["shorts"]
+    cand = stream_dir / "candidates.json"
+    if not cand.exists():
+        return []
+    cands = jsonstate.load(cand)
+    segs = []
+    if (stream_dir / "segments.json").exists():
+        segs = jsonstate.load(stream_dir / "segments.json")["segments"]
+    end_of_stream = (jsonstate.read(stream_dir / "meta.json", {}) or {}).get("duration_s") or float("inf")
+    words = load_words(stream_dir) if (stream_dir / "words.jsonl").exists() else []
+    state = jsonstate.read(stream_dir / "shorts.json", {}) or {}
+    by_id = {r["id"]: r for r in cands.get("pass_a", [])}
+    out = []
+    for i, p in numbered_picks((cands.get("pass_b") or {}).get("picks", [])):
+        c = by_id.get(p["id"])
+        if not c or "in_s" not in c:
+            continue
+        a, b = short_window(c, sc, words, segs, end_of_stream)
+        if override := (state.get(f"v{i:02d}_{p['id']}") or {}).get("window_override"):
+            a, b = override
+        out.append((a, b))
+    return out
+
+
 # ---------- layout ----------
 
 def layouts_of(sc: dict) -> dict[str, dict]:

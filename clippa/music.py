@@ -57,8 +57,10 @@ def stem_dir(stream_dir: Path) -> Path:
 
 # ---------- what will be published ----------
 
-def picked(stream_dir: Path) -> list[tuple[float, float]]:
-    """The stream-time spans that will go out: segments to cut, and the picks."""
+def picked(stream_dir: Path, cfg: dict | None = None) -> list[tuple[float, float]]:
+    """The stream-time spans that will go out: segments to cut, and the picks; with cfg, also
+    each pick's Short window as the Shorts resolve it (grown in its topic, or a retake's), which
+    can run well past the pick."""
     out: list[tuple[float, float]] = []
     seg = stream_dir / "segments.json"
     if seg.exists():
@@ -70,6 +72,10 @@ def picked(stream_dir: Path) -> list[tuple[float, float]]:
         for p in (data.get("pass_b") or {}).get("picks", []):
             if (c := by_id.get(p["id"])) and "in_s" in c:
                 out.append((c["in_s"], c["out_s"]))
+    if cfg is not None:
+        from .shorts import windows_of
+
+        out += windows_of(stream_dir, cfg)
     return out
 
 
@@ -223,17 +229,22 @@ def keep_hand(new: list[dict], old: list[dict]) -> list[dict]:
 def keep_stems(new: list[dict], old: list[dict], sdir: Path, *, reuse: bool = True) -> None:
     """A span whose stems were split before (same bounds, files there) keeps them. Stems a span
     already carries (a hand span's, from music.json) stay only if their files are there, so missing
-    ones are split again. reuse False (another source, or --force): none are kept."""
-    def there(st) -> bool:
-        return isinstance(st, dict) and all(isinstance(st.get(k), str) and (sdir / st[k]).exists()
-                                            for k in ("voice", "music"))
+    ones are split again. Either way they must still cover the span and its SPLIT_PAD_S (a hand
+    span moved since was split for other times). reuse False (another source, or --force): none
+    are kept."""
+    def fits(st, s: dict) -> bool:
+        return (isinstance(st, dict)
+                and all(isinstance(st.get(k), str) and (sdir / st[k]).exists() for k in ("voice", "music"))
+                and isinstance(st.get("start_s"), (int, float)) and isinstance(st.get("end_s"), (int, float))
+                and st["start_s"] <= max(0.0, s["start_s"] - SPLIT_PAD_S) + 0.01
+                and st["end_s"] >= s["end_s"] + SPLIT_PAD_S - 0.01)
 
     by_id = {s["id"]: s for s in old if s.get("stems")} if reuse else {}
     for s in new:
-        if s.get("stems") and not (reuse and there(s["stems"])):
+        if s.get("stems") and not (reuse and fits(s["stems"], s)):
             s["stems"] = None
         o = by_id.get(s["id"])
-        if o and o["start_s"] == s["start_s"] and o["end_s"] == s["end_s"] and there(o["stems"]):
+        if o and o["start_s"] == s["start_s"] and o["end_s"] == s["end_s"] and fits(o["stems"], s):
             s["stems"] = o["stems"]
 
 
@@ -422,7 +433,7 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
     for k in ("strip", "under_talk", "music_only", "run_on", "separator"):
         if mc[k] not in ALLOWED[k]:
             raise ClipperError(f"[music] {k} must be one of {', '.join(ALLOWED[k])}, not {mc[k]!r}")
-    wins = windows(picked(stream_dir), mc["pad_s"])
+    wins = windows(picked(stream_dir, cfg), mc["pad_s"])
     if not wins:
         print("nothing picked yet (no segments or picks): no music check")
         return None
