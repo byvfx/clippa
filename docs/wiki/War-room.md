@@ -198,6 +198,11 @@ none goes up with the old sound. A compilation is joined again from its segments
 whose segment over the stretch is up already stays as it is. A video that's on YouTube already
 can't be cut again: its rows link to its claims in Studio, where Erase song keeps the link and views.
 
+Music that isn't a known song and that the check left in also offers **Keep, I listened**: it stays
+as it is, set by hand from then on, so the review check stops warning about it
+([Review](Review#pre-flight-checks)), and nothing is cut again. A known song's way to stay in is
+**Cleared**, below.
+
 The fix menu also teaches the [song library](Pipeline#the-song-library):
 
 - **Cleared** leaves the stretch in, and the song with it in every video from then on: a song the

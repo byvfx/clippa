@@ -7,6 +7,10 @@
 const MUSIC_FIXES = { erase: "Erase (keep the voices)", mute: "Mute (talk too)", cut: "Cut (Shorts drop it; others mute it)", keep: "Keep" };
 const MUSIC_MARKS = { cleared: "Cleared: leave it in, in every video", song: "This is a song: add it to the library" };
 const songLeft = m => m.fix === "keep" && (m.claimed || m.song);   // a song someone may claim, left in
+// Music that's no known song, left in by the check: "Keep, I listened" makes it a hand keep, so the
+// review check stops warning, with nothing to cut again (a song's way out is Cleared)
+const HEARD = "Keep, I listened: no warning";
+const mayHear = m => m.fix === "keep" && !m.hand && !m.song;
 
 function musicBadge(i) {
   const ms = i.music || [];
@@ -25,7 +29,7 @@ function musicSection(i) {
         <b>${esc(m.song || "music")}</b>${m.claimed ? `<span class="mtag bad" title="YouTube claimed this song before">claimed before</span>` : ""}
         <span class="mtag">${m.under_talk ? "under talk" : "music only"}</span></div>
       <div class="mctl">${up ? `<span class="mtag">${esc(m.fix)}</span>`
-        : `<select data-mfix="${esc(m.id)}" aria-label="Fix for ${esc(mmss(m.at))}">${Object.entries({ ...MUSIC_FIXES, ...(m.fix === "replace" ? { replace: "Replace" } : {}) })
+        : `<select data-mfix="${esc(m.id)}" aria-label="Fix for ${esc(mmss(m.at))}">${Object.entries({ ...MUSIC_FIXES, ...(m.fix === "replace" ? { replace: "Replace" } : {}), ...(mayHear(m) ? { heard: HEARD } : {}) })
             .map(([k, v]) => `<option value="${k}" ${k === m.fix ? "selected" : ""}>${esc(v)}</option>`).join("")}
             <optgroup label="Teach the song library">${Object.entries(MUSIC_MARKS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</optgroup></select>`}
         <button class="btn" data-mplay="fixed" title="Play it in this video">${ic("play")}Fixed</button>
@@ -76,10 +80,12 @@ function wireMusic(i) {
   const hint = () => {
     if (!$("#bMusic")) return;
     const f = changed(), n = Object.keys(f).length, taught = Object.values(f).filter(v => v in MUSIC_MARKS).length;
+    const heard = Object.values(f).filter(v => v === "heard").length;
     $("#bMusic").disabled = !n;
     $("#mMusicHint").textContent = !n ? "" : taught
       ? `${n} to save: Cleared and This is a song add to the song library (Clippa knows it in every stream from then on)`
-      : `${n} to cut again: Save cuts this video again`;
+      : heard === n ? `${n} to save: kept as it is, and the review check stops warning (nothing to cut again)`
+      : `${n} to save: Save cuts this video again`;
   };
   box.querySelectorAll("[data-mfix]").forEach(s => s.addEventListener("change", () => {
     box.querySelector(`[data-msong="${CSS.escape(s.dataset.mfix)}"]`).hidden = s.value !== "song";

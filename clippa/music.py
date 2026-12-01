@@ -779,10 +779,12 @@ def _unsplit(s: dict) -> str:
 
 # ---------- by hand, from the war room's Music list (step 5) ----------
 
-def set_fixes(stream_dir: Path, fixes: dict, who: str) -> list[dict]:
+def set_fixes(stream_dir: Path, fixes: dict, who: str, heard: set[str] = frozenset()) -> list[dict]:
     """Fixes chosen by hand for spans music.json has ({span id: fix}): each becomes a hand span
     (state "hand"), so it wins over [music] strip and survives reruns. Returns what changed,
-    [{id, start_s, end_s, label, was, fix}]; a span already on that fix is left as it is."""
+    [{id, start_s, end_s, label, was, fix}]; a span already on that fix is left as it is, except
+    one in heard (Keep, I listened): kept by hand from now on, so the review check's warning
+    goes, with nothing to cut again."""
     if not isinstance(fixes, dict) or not fixes:
         raise ClipperError("no music fixes to set")
     bad = sorted(f"{k}={v!r}" for k, v in fixes.items() if v not in FIXES)
@@ -801,6 +803,8 @@ def set_fixes(stream_dir: Path, fixes: dict, who: str) -> list[dict]:
         for sid, fix in fixes.items():
             s = spans[sid]
             if s.get("fix") == fix:
+                if sid in heard and s.get("state") != "hand":
+                    s.update(id=sid, state="hand", who=who, why=f"keep: listened to by {who}", review=False)
                 continue
             was = s.get("fix")
             s.update(id=sid, state="hand", fix=fix, who=who, why=f"{fix}: set by hand ({who}; was {was})",
