@@ -90,12 +90,22 @@ def started_at(path: Path, given: str = "", tz: str = "") -> str:
 def find(streams: Path, fp: str) -> Path | None:
     """The stream an earlier import of this file made, by its fingerprint."""
     for m in sorted(streams.glob(f"{PREFIX}*/meta.json")):
-        try:
-            if jsonstate.read(m, {}).get("fingerprint") == fp:
-                return m.parent
-        except (OSError, ValueError):  # one unreadable meta.json doesn't hide the others
-            continue
+        if _meta_fp(m.parent) == fp:  # one unreadable meta.json doesn't hide the others
+            return m.parent
     return None
+
+
+def _meta_fp(d: Path) -> str | None:
+    """The fingerprint in d's meta.json: None with no meta.json, "unreadable" for one that can't be
+    read or isn't a JSON object (Grok on #466: `null` or `[]` once crashed every import), and
+    "none" for one without a fingerprint (not an import's, so never taken over)."""
+    try:
+        meta = jsonstate.read(d / "meta.json")
+    except (OSError, ValueError):
+        return "unreadable"
+    if meta is None and not (d / "meta.json").exists():
+        return None
+    return (meta.get("fingerprint") or "none") if isinstance(meta, dict) else "unreadable"
 
 
 def _place(src: Path, dest: Path, how: str, label: str) -> None:
@@ -198,7 +208,12 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
         if not (dest.exists() and not media.link_or_raise(dest, sid) and fingerprint(dest) == fp):
             _place(src, dest, how, sid)
         elif how == "move":  # (src is outside the streams folder: never the stream's own source)
-            src.unlink()
+            try:
+                src.unlink()
+            except OSError as e:  # a file open in a player (Grok on #466): one line, and meta.json waits
+                raise ClipperError(f"{sid}: the video is in the stream folder, but --move couldn't remove "
+                                   f"the original ({e.strerror or e}); close what has it open and fetch "
+                                   f"it again, or drop --move") from None
     if old:  # its video was gone (deleted, or pruned): back now, and its meta.json stays as it was
         print(f"{sid}: video restored; `clippa run {sid}` runs it")
         return d
@@ -246,13 +261,26 @@ def _unfinished(streams: Path, src: Path) -> Path | None:
 
 def _new_folder(streams: Path, src: Path, fp: str) -> Path:
     """streams/local-<slug>-<6 hex> for a file no stream has yet, refused when it is another
-    file's stream (find() didn't match it, so the same short id is someone else's)."""
+    file's stream (find() didn't match it, so the same short id is someone else's), finished or
+    not: a --move stopped before meta.json leaves that file's only copy as the folder's source.*
+    (Grok on #466), which this import must not replace."""
     d = streams / f"{PREFIX}{slug(src.stem)}-{fp[:6]}"
-    try:
-        other = jsonstate.read(d / "meta.json", {}).get("fingerprint")
-    except (OSError, ValueError):
-        other = "unreadable"
-    if other:
+    if media.link_or_raise(d, d.name, "the stream folder"):
+        return d  # nothing read through it: fetch's refuse_link_stream says why it is refused
+    if _meta_fp(d) or any(_not_this_file(p, fp, d.name) for p in d.glob("source.*")
+                          if p.suffix not in (".part", ".ytdl")):
         raise ClipperError(f"{d.name}: that stream is another file's (same name, same short hash); "
                            f"rename this file and fetch it again")
     return d
+
+
+def _not_this_file(p: Path, fp: str, label: str) -> bool:
+    """p (an unfinished import's source.*) holds other bytes than the file fingerprinted fp. A link
+    is nobody's only copy (the import drops it); one that can't be read is one line, not a guess."""
+    if media.link_or_raise(p, label):
+        return False
+    try:
+        return fingerprint(p) != fp
+    except OSError as e:
+        raise ClipperError(f"{label}: couldn't read the {p.name} an earlier import left "
+                           f"({e.strerror or e}); fix its permissions or remove it") from None

@@ -323,15 +323,78 @@ def test_a_linked_source_is_no_source_and_fetching_again_replaces_it(cfg, tmp_pa
     assert other.read_bytes() == b"o" * 10  # what the link named is untouched
 
 
-def test_a_leftover_source_of_the_same_size_but_other_bytes_is_replaced(cfg, tmp_path):
-    # #466 review: same size was taken for same file, and --move then deleted the new one
+def test_another_files_unfinished_import_at_the_same_short_id_is_left_alone(cfg, tmp_path):
+    # #466 review: same size was taken for same file, and --move then deleted the new one. Grok on
+    # #466: a source.* with no meta.json is whole (copies go through .part), so other bytes there are
+    # another file's stopped --move, its only copy: refused, neither replaced nor kept as this one's
     f = video(tmp_path, data=b"x" * 5000)
     fetch(cfg, f)
     (d,) = cfg["paths"]["streams"].iterdir()
     (d / "meta.json").unlink()
     (d / "source.mkv").write_bytes(b"y" * 5000)  # an earlier, different file's bytes at the same size
+    with pytest.raises(ClipperError, match="another file's"):
+        fetch(cfg, f, move=True)
+    assert (d / "source.mkv").read_bytes() == b"y" * 5000 and f.exists()
+    assert not (d / "meta.json").exists()
+
+
+def test_a_meta_json_that_isnt_an_object_hides_nothing(cfg, tmp_path):
+    # Grok on #466: `null` or `[]` in one local-*/meta.json crashed every import with AttributeError
+    junk = cfg["paths"]["streams"] / "local-junk-abcdef"
+    junk.mkdir()
+    (junk / "meta.json").write_text("null")
+    f = video(tmp_path)
+    fetch(cfg, f)
+    d = local.find(cfg["paths"]["streams"], local.fingerprint(f))
+    assert d and d != junk and (d / "source.mkv").exists()
+
+
+def test_a_folder_whose_meta_json_has_no_fingerprint_is_not_taken_over(cfg, tmp_path):
+    f = video(tmp_path)
+    d = cfg["paths"]["streams"] / f"local-{local.slug(f.stem)}-{local.fingerprint(f)[:6]}"
+    d.mkdir()
+    jsonstate.write(d / "meta.json", {"title": "made by hand"})
+    with pytest.raises(ClipperError, match="another file's"):
+        fetch(cfg, f)
+    assert jsonstate.read(d / "meta.json") == {"title": "made by hand"}
+
+
+def test_an_unfinished_source_it_cant_read_is_one_line(cfg, tmp_path, monkeypatch):
+    f = video(tmp_path)
+    fetch(cfg, f)
+    (d,) = cfg["paths"]["streams"].iterdir()
+    (d / "meta.json").unlink()
+    real = local.fingerprint
+
+    def refused(p):
+        if p.parent == d:
+            raise PermissionError(13, "Permission denied")
+        return real(p)
+    monkeypatch.setattr(local, "fingerprint", refused)
+    with pytest.raises(ClipperError, match="couldn't read the source.mkv an earlier import left"):
+        fetch(cfg, f)
+
+
+def test_a_move_whose_original_cant_be_removed_is_one_line(cfg, tmp_path, monkeypatch):
+    # Grok on #466: a kept copy + --move unlinked the original outside _place, so a file open in a
+    # player was a traceback; meta.json waits, so the next fetch finishes it
+    f = video(tmp_path)
+    fetch(cfg, f)
+    (d,) = cfg["paths"]["streams"].iterdir()
+    (d / "meta.json").unlink()
+    real = Path.unlink
+
+    def locked(self, *a, **kw):
+        if self == f:
+            raise PermissionError(13, "Permission denied")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(Path, "unlink", locked)
+    with pytest.raises(ClipperError, match="couldn't remove the original"):
+        fetch(cfg, f, move=True)
+    assert f.exists() and not (d / "meta.json").exists()
+    monkeypatch.setattr(Path, "unlink", real)
     fetch(cfg, f, move=True)
-    assert (d / "source.mkv").read_bytes() == b"x" * 5000 and not f.exists()
+    assert (d / "meta.json").exists() and not f.exists()
 
 
 def test_what_a_file_refuses(cfg, tmp_path):
