@@ -129,7 +129,8 @@ after segments, finds the music before the cut (#396):
   plays its voice stem instead of the sound (muted where there are no stems). Until the cut can
   drop a stretch of video, `cut` mutes it, and `replace` erases until there is a library. Each
   video's sidecar (and a Short's entry in `shorts.json`) lists the fixes in it under `music`, in
-  its own time; a clip or Short whose fixes change is cut again. With `detector = "off"` nothing
+  its own time. The cut doesn't rerun when `music.json` changes: the next `clippa cut` (or
+  `clippa shorts`) cuts again a clip or Short whose fixes changed, and every segment. With `detector = "off"` nothing
   changes the sound, and with `strip = "off"` only stretches set by hand do.
 
 It runs on a Modal GPU (`[music] run_on = "modal"`, an L4: about a cent an hour of picked audio,

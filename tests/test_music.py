@@ -381,6 +381,21 @@ def test_fixes_map_onto_a_cut_window(tmp_path):
         music.Fixes([{"id": "x", "fix": "mute", "start_s": None, "end_s": 3}], sdir)
 
 
+def test_edits_start_at_the_seek_point_and_overlapping_erases_dont_double(tmp_path):
+    sdir = tmp_path / "music"
+    st = stems_at(sdir, "m000010", 9.5, 40.5)
+    # The seek lands 0.15 s past the window's start (copy_cut on an .mkv): nothing before 0.
+    [e] = music.Fixes([{**span(10, 20), "fix": "mute"}], sdir).edits(10.0, 30.0, 10.15)
+    assert (e.start, e.end) == (0.0, pytest.approx(9.85))
+    hand = [{**span(10, 30), "fix": "erase", "stems": st}, {**span(20, 40), "fix": "erase", "stems": st},
+            {**span(22, 28), "fix": "erase", "stems": st}]
+    got = [(e.start, e.end) for e in music.Fixes(hand, sdir).edits(0.0, 60.0, 0.0)]
+    assert got == [(10, 30), (30, 40)]
+    # A span added by hand without an id yet (the stage names it on its next run).
+    [f] = music.Fixes([{"start_s": 50, "end_s": 70, "state": "hand", "fix": "mute"}], sdir).within(0, 100)
+    assert f["id"] == "m000050"
+
+
 def test_fixes_follow_the_settings(tmp_path, defaults):
     sdir = tmp_path / "kick-1"
     sdir.mkdir()

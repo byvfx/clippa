@@ -321,16 +321,25 @@ class Fixes:
     def within(self, start: float, end: float) -> list[dict]:
         """The fixes over [start, end) of the stream, in the item's time (0 = start): what the
         cut of it applies, for its sidecar (and whether it has to be cut again)."""
-        return [{"id": s["id"], "start_s": round(a - start, 3), "end_s": round(b - start, 3),
-                 "fix": s["fix"], "applied": how} for s, a, b, how in self._over(start, end)]
+        # A span set by hand may have no id until `clippa music` runs again: named as it would be.
+        return [{"id": s.get("id") or f"m{int(s['start_s']):06d}", "start_s": round(a - start, 3),
+                 "end_s": round(b - start, 3), "fix": s["fix"], "applied": how}
+                for s, a, b, how in self._over(start, end)]
 
     def edits(self, start: float, end: float, seek: float) -> list:
-        """The audio edits for a cut of [start, end), on a clock where stream time `seek` is 0."""
+        """The audio edits for a cut of [start, end), on a clock where stream time `seek` is 0.
+        The seek can land a hair past `start` (cut.copy_cut's back-off), so nothing starts
+        before it. Erases set by hand may overlap: each stem plays only where no earlier one
+        does, or the voice would double."""
         from .audioedit import Edit
 
-        out = []
-        for s, a, b, how in self._over(start, end):
+        out, erased = [], seek
+        for s, a, b, how in self._over(max(start, seek), end):
             if how == "erase":
+                a = max(a, erased)
+                if b - a < 0.01:
+                    continue
+                erased = b
                 st = s["stems"]
                 out.append(Edit(a - seek, b - seek, "erase", "music", stem=str(self.sdir / st["voice"]),
                                 stem_at=st["start_s"] - seek))
