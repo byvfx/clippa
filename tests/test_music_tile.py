@@ -147,3 +147,50 @@ def test_config_diff_lists_the_tiles_values(cfg):
     settings(cfg, {"kino": {"strip": "all"}, "": {}})
     rows = config.diff(cfg, "kino")
     assert ("music_settings.json, kino (war room)", "music.strip", "off", "all") in rows
+
+
+def test_a_failed_add_leaves_no_reference_behind(cfg, stream, monkeypatch):
+    d, added = stream
+    real = songs.add
+    removed = []
+
+    def add(c, src, start, dur, **kw):
+        if start == 300:
+            raise ClipperError("too little to fingerprint (silence?)")
+        return real(c, src, start, dur, **kw)
+
+    monkeypatch.setattr(songs, "add", add)
+    monkeypatch.setattr(songs, "remove", lambda c, ref_id: removed.append(ref_id))
+    with pytest.raises(ClipperError, match="too little"):
+        music_tile.mark(cfg, d, {"m000200": {"as": "song"}, "m000300": {"as": "song"}}, "x")
+    assert removed == ["r0011"]
+    assert jsonstate.read(music.music_json(d))["spans"][1]["match"] is None
+
+
+def test_the_settings_route_and_the_sample(cfg, stream, monkeypatch):
+    from clippa import actions
+    from clippa.warroom import music as wmusic
+
+    v = wmusic.music_settings_save(cfg, {"show": "kino", "values": {"claimed": "keep"}})
+    assert next(s for s in v["shows"] if s["key"] == "kino")["set"] == {"claimed": "keep"}
+    music_tile.allow(cfg, "kino", add=["r0005"])
+    v = wmusic.music_settings_save(cfg, {"show": "kino", "unallow": ["r0005"]})
+    assert next(s for s in v["shows"] if s["key"] == "kino")["allow"] == []
+    for bad in ({"show": 3, "values": {}}, {"show": "kino", "unallow": "r0005"}, {"show": "kino", "values": None}):
+        with pytest.raises(ClipperError):
+            wmusic.music_settings_save(cfg, bad)
+
+    d, _ = stream
+    clip = d / "clips" / "01_t20.mp4"
+    clip.parent.mkdir()
+    clip.write_bytes(b"x")
+    rows = [{"id": "m1", "applied": "erase", "pending": True, "at": 2, "until": 20},
+            {"id": "m2", "applied": "erase", "pending": False, "at": 2, "until": 4},
+            {"id": "m3", "applied": "erase", "pending": False, "at": 30, "until": 50, "song": "x"}]
+    monkeypatch.setattr(actions, "review_dirs", lambda c: [d])
+    monkeypatch.setattr(actions, "describe", lambda c, s, links=True: {"c01": {"file": clip, "short": "kick-1/c01", "music": rows}})
+    s = wmusic.music_sample(cfg)
+    assert (s["id"], s["length_s"], s["song"]) == ("m3", 10.0, "x")   # not pending, at least 3 s
+    assert s["fixed"].endswith("01_t20.mp4#t=29.0,39.0")
+    monkeypatch.setattr(actions, "describe", lambda c, s, links=True: {"c01": {"file": clip, "music": rows[:2]}})
+    assert wmusic.music_sample(cfg) == {}

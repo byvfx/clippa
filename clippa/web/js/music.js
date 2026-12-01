@@ -202,14 +202,20 @@ async function musicSettingsSave(body) {
   if (MS && msWin(win)) { MS.busy = false; renderMusicSettings(); }
 }
 async function musicSample(which) {
-  const out = $("#msSample"), a = $("#msAudio");
+  const win = MS?.win;
+  const here = () => MS && msWin(win);   // the dialog closed or reopened while this waited: play nothing
   try {
-    MSSAMPLE = MSSAMPLE || await api("/api/music/sample");
-    if (!MSSAMPLE.stream) { out.textContent = "Nothing erased yet: no sample to play."; return; }
-    out.textContent = `${MSSAMPLE.song}, in ${MSSAMPLE.item}`;
-    if (which === "fixed") a.src = MSSAMPLE.fixed;
-    else a.src = (await api(`/api/music/original?stream=${encodeURIComponent(MSSAMPLE.stream)}&id=${encodeURIComponent(MSSAMPLE.id)}`)).url;
-    a.ontimeupdate = which === "fixed" ? null : () => { if (a.currentTime >= MSSAMPLE.length_s) a.pause(); };
+    const sample = MSSAMPLE || await api("/api/music/sample");
+    if (!here()) return;
+    MSSAMPLE = sample;
+    if (!sample.stream) { $("#msSample").textContent = "Nothing erased yet: no sample to play."; return; }
+    $("#msSample").textContent = `${sample.song}, in ${sample.item}`;
+    const src = which === "fixed" ? sample.fixed
+      : (await api(`/api/music/original?stream=${encodeURIComponent(sample.stream)}&id=${encodeURIComponent(sample.id)}`)).url;
+    const a = $("#msAudio");
+    if (!here() || !a) return;
+    a.src = src;
+    a.ontimeupdate = which === "fixed" ? null : () => { if (a.currentTime >= sample.length_s) a.pause(); };
     a.play().catch(e => toast(e.message, true));
   } catch (e) { toast(e.message, true); }
 }
@@ -225,7 +231,8 @@ document.addEventListener("click", e => {
 document.addEventListener("change", e => {
   const t = e.target.closest?.("[data-ms-key]");
   if (!t || !MS) return;
-  const v = t.dataset.msKey === "mute_max_s" ? Number(t.value) : t.value;
+  const v = t.dataset.msKey === "mute_max_s" ? (t.value.trim() === "" ? NaN : Number(t.value)) : t.value;
+  if (Number.isNaN(v)) return renderMusicSettings();   // an emptied number: put the saved one back
   musicSettingsSave({ show: t.dataset.msShow, values: { [t.dataset.msKey]: v } });
 });
 $("#tool").addEventListener("close", () => {

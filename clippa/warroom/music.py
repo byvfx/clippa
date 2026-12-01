@@ -80,8 +80,13 @@ def music_sample(cfg: dict) -> dict:
     """GET /api/music/sample: a stretch a cut erased, newest stream first, to hear what erase
     does: {stream, id, song, item, fixed (the cut's file, at the stretch)}; {} for none yet.
     The page gets Original from /api/music/original."""
-    dirs = [d for d in actions.review_dirs(cfg) if music.music_json(d).exists()]
-    dirs.sort(key=lambda d: music.music_json(d).stat().st_mtime, reverse=True)
+    def mtime(d) -> float:
+        try:
+            return music.music_json(d).stat().st_mtime
+        except OSError:   # none, or being replaced
+            return 0.0
+
+    dirs = sorted((d for d in actions.review_dirs(cfg) if mtime(d)), key=mtime, reverse=True)
     for sdir in dirs[:6]:
         for r in actions.describe(cfg, sdir, links=False).values():
             f = r.get("file")

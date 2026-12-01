@@ -97,6 +97,27 @@ def allow(cfg: dict, show: str, add: list[str] = (), remove: list[str] = (), who
 
 # ---------- the Music list: Cleared, This is a song ----------
 
+def _add_refs(cfg: dict, sdir: Path, spans: dict, marks: dict, who: str, found: dict, cleared: list) -> None:
+    """mark()'s library part: a reference per stretch the library doesn't know yet (into found,
+    as it's made), and what Cleared clears (into cleared)."""
+    from . import songs
+    from .media import source_file
+
+    for sid, m in marks.items():
+        s, title, artist = spans[sid], str(m.get("title") or "").strip(), str(m.get("artist") or "").strip()
+        if s.get("match") and m["as"] == "cleared" and not title:
+            cleared += [x["ref"] for x in songs.songs_in(s["match"])]   # known: every song the stretch holds
+            continue
+        a = s["start_s"]
+        ref = songs.add(cfg, source_file(sdir), a, min(s["end_s"] - a, SONG_MAX_S), title=title, artist=artist,
+                        label="" if title else f"{sdir.name} {clock(a)}", origin="hand",
+                        source={"stream": sdir.name, "span": sid, "start": a, "who": who})
+        found[sid] = {"ref": ref["id"], "title": title, "artist": artist, "label": ref["label"],
+                      "claimed": False, "score": None, "by": who}
+        if m["as"] == "cleared":
+            cleared.append(ref["id"])
+
+
 def mark(cfg: dict, sdir: Path, marks: dict, who: str) -> list[dict]:
     """{span id: {"as": "cleared" | "song", "title", "artist"}} from the Music list. A song gets a
     reference in the library (its stretch, up to SONG_MAX_S, from the stream's source) unless it
@@ -104,7 +125,6 @@ def mark(cfg: dict, sdir: Path, marks: dict, who: str) -> list[dict]:
     then decided again (a hand span keeps its own, but Cleared keeps it). Returns the changes
     in set_fixes' shape, for the retake."""
     from . import music, songs
-    from .media import source_file
 
     spans = {music._sid(s): s for s in (jsonstate.read(music.music_json(sdir), {}) or {}).get("spans") or []}
     gone = sorted(k for k in marks if k not in spans)
@@ -116,20 +136,12 @@ def mark(cfg: dict, sdir: Path, marks: dict, who: str) -> list[dict]:
     show = for_stream(cfg, sdir)["show"]["key"]
     found: dict[str, dict] = {}   # span id: its new match
     cleared: list[str] = []
-    for sid, m in marks.items():
-        s, title, artist = spans[sid], str(m.get("title") or "").strip(), str(m.get("artist") or "").strip()
-        known = s.get("match") and m["as"] == "cleared" and not title
-        if known:   # a song the library has: clear every one the stretch holds
-            cleared += [x["ref"] for x in songs.songs_in(s["match"])]
-            continue
-        a = s["start_s"]
-        ref = songs.add(cfg, source_file(sdir), a, min(s["end_s"] - a, SONG_MAX_S), title=title, artist=artist,
-                        label="" if title else f"{sdir.name} {clock(a)}", origin="hand",
-                        source={"stream": sdir.name, "span": sid, "start": a, "who": who})
-        found[sid] = {"ref": ref["id"], "title": title, "artist": artist, "label": ref["label"],
-                      "claimed": False, "score": None, "by": who}
-        if m["as"] == "cleared":
-            cleared.append(ref["id"])
+    try:
+        _add_refs(cfg, sdir, spans, marks, who, found, cleared)
+    except Exception:
+        for f in found.values():   # none half-made: a Save again would add them twice
+            songs.remove(cfg, f["ref"])
+        raise
     if cleared:
         allow(cfg, show, add=cleared, who=who)
     mc = for_stream(cfg, sdir)["music"]   # with the new allow

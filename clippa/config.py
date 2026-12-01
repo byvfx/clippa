@@ -511,17 +511,19 @@ def tile_value(key: str, value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(a, str) and a.strip() for a in value)
 
 
-def music_settings(cfg: dict) -> tuple[float, dict]:
-    """(the file's mtime, {show key: {key: value}}) of [paths] music_settings, read once per
-    change; values the tile may not set are left out. (0, {}) with no file."""
+def music_settings(cfg: dict) -> tuple[tuple, dict]:
+    """(the file's stamp, {show key: {key: value}}) of [paths] music_settings, read once per
+    change (its mtime in ns and size: two saves inside a share's timestamp step still differ);
+    values the tile may not set are left out. ((), {}) with no file."""
     root = _root(cfg)
     p = root["paths"].get("music_settings")
     try:
-        mtime = Path(p).stat().st_mtime if p else 0.0
+        st = Path(p).stat() if p else None
     except OSError:
-        mtime = 0.0
-    if not mtime:
-        return 0.0, {}
+        st = None
+    if st is None:
+        return (), {}
+    mtime = (st.st_mtime_ns, st.st_size)
     cached = root.get("_music_settings")
     if cached and cached[0] == mtime:
         return cached
