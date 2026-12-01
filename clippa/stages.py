@@ -31,6 +31,7 @@ STAGES = (
     Stage("transcribe", ("transcribe", S, "--force"), ("words.jsonl",), fast=True),  # run only when due
     Stage("score", ("score", S), ("candidates.json",), fast=True),
     Stage("segments", ("segments", S), ("segments.json",), fast=True),
+    Stage("music", ("music", S), ("music.json",), fast=True),   # before any cut: its fixes go into them
     Stage("clips", ("cut", S, "picks"), ("clips/*.json",), fast=True, twin_of="cut"),
     Stage("clips_meta", ("meta", S, "--missing"), ("metadata/clips",), fast=True, twin_of="meta",
           after_cut="clips"),
@@ -60,7 +61,7 @@ FAST_LANE = [s.name for s in STAGES if s.fast]
 FAST_TWIN = {s.twin_of: s.name for s in STAGES if s.twin_of}   # slow stage -> its twin
 
 
-FORCED = {"score": "--force", "cut": "--force", "clips": "--force"}  # stages that keep paid work unless forced
+FORCED = {"score": "--force", "music": "--force", "cut": "--force", "clips": "--force"}  # stages that keep paid work unless forced
 
 
 def argv(name: str, stream: str, wc: dict, force: bool = False) -> list[str]:

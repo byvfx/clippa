@@ -12,6 +12,11 @@ Developing#releases.
 
 ### 2026-11
 
+- 11-30: `clippa music <stream>`, a new stage after segments, finds the music in the segments and
+  picks that will go out (a music tagger, on Modal or this machine) and writes a fix for each
+  stretch to `music.json`: erase it under the voices, mute, cut or keep, from `[music] strip`,
+  `under_talk` and `music_only` (#396). Off by default (`[music] detector`); it changes no sound
+  yet (wiki Pipeline#music).
 - 11-30: `clippa claims import <file>` keeps the YouTube claims on the uploads (Studio's claim data
   as JSON, or a CSV) in `claims/claims.json`, marking a claim released once Studio no longer
   shows it, and `clippa claims todo` lists the uploads still claimed, blocked ones first, with
