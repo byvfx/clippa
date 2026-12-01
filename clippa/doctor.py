@@ -1122,7 +1122,7 @@ def check_music(cfg: dict) -> None:
         fail("music", f"[music] detector = {mc['detector']!r}", 'detector = "tagger" or "off"')
         return
     need = ("modal",) if mc["run_on"] == "modal" else ("panns_inference",) + (
-        ("demucs",) if mc["separator"] == "demucs" else ())
+        ("demucs",) if music.may_split(mc) else ())
     missing = [m for m in need if importlib.util.find_spec(m) is None]
     if missing:
         extra = "modal" if mc["run_on"] == "modal" else "music"
@@ -1131,6 +1131,10 @@ def check_music(cfg: dict) -> None:
         return
     ok("music", f'music check on, run on {mc["run_on"]}, strip = "{mc["strip"]}"'
        + ("" if mc["strip"] != "off" else ": listed in music.json, the sound left as it is"))
+    if (mc["run_on"] == "local" and mc["separator"] == "demucs" and not music.may_split(mc)
+            and importlib.util.find_spec("demucs") is None):
+        warn("music", "demucs isn't installed: these settings never split, but a stretch set to erase or "
+                      "replace by hand would", f"uv sync --extra music ({wiki.page('Pipeline', 'music')})")
 
 
 def online_music(cfg: dict) -> None:

@@ -149,6 +149,13 @@ def decide(span: dict, mc: dict) -> tuple[str, str]:
     return fix, why
 
 
+def may_split(mc: dict) -> bool:
+    """Whether the settings can give a found span erase or replace, so Demucs runs. A span set
+    by hand can still ask for one (and the stage then says what's missing)."""
+    return (mc["separator"] == "demucs" and mc["strip"] == "all"
+            and (mc["under_talk"] in ("erase", "replace") or mc["music_only"] in ("erase", "replace")))
+
+
 def spans_from(windows_: list[list[float]], parts: list[dict], hop: float, words: list[dict], mc: dict) -> list[dict]:
     """The music spans of every window's scores, each with its fix."""
     found: list[list[float]] = []
@@ -188,6 +195,13 @@ def keep_hand(new: list[dict], old: list[dict]) -> list[dict]:
         if h.get("fix") not in FIXES:
             raise ClipperError(f"music.json: hand span at {clock(h['start_s'])} has fix {h.get('fix')!r}, "
                                f"not one of {', '.join(FIXES)}")
+        # One written by hand may have only start_s, end_s, state and fix: the rest of a span's
+        # shape is filled in, so the report and the cut can read it.
+        for k, v in (("kind", "music"), ("lane", "audio"), ("label", "music (by hand)"), ("who", "hand"),
+                     ("why", f"{h['fix']}: set by hand"), ("review", False), ("match", None), ("stems", None)):
+            h.setdefault(k, v)
+        if not isinstance(h.get("music"), dict):
+            h["music"] = {}
 
     def overlaps(s: dict) -> bool:
         return any(min(s["end_s"], h["end_s"]) > max(s["start_s"], h["start_s"]) for h in hand)

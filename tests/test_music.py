@@ -285,3 +285,24 @@ def test_a_hand_edit_saved_while_the_models_run_is_kept(stream, monkeypatch):
     data = music.run(sdir, cfg, force=True)
     assert [(s["state"], s["fix"]) for s in data["spans"]] == [("hand", "keep")]
     assert jsonstate.load(sdir / "music.json")["spans"] == data["spans"]
+
+
+def test_a_hand_span_with_only_its_times_and_fix_runs_and_reports(stream, capsys):
+    sdir, cfg, calls = stream
+    jsonstate.write(sdir / "music.json", {"spans": [{"start_s": 50, "end_s": 70, "state": "hand", "fix": "mute"}]})
+    data = music.run(sdir, cfg)
+    hand = [s for s in data["spans"] if s["state"] == "hand"]
+    assert hand[0]["label"] == "music (by hand)" and hand[0]["id"] == "m000050"
+    assert "0:50-1:10 music (by hand) -> mute" in capsys.readouterr().out
+
+
+def test_doctor_asks_for_demucs_only_when_the_settings_split(defaults, monkeypatch):
+    from clippa import doctor
+
+    defaults["music"].update(detector="tagger", strip="off", run_on="local", separator="demucs")
+    monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: None if name == "demucs" else object())
+    said = doctor.collect(doctor.check_music, defaults)
+    assert [s[0] for s in said] == ["OK", "WARN"] and "by hand" in said[1][2]
+    defaults["music"]["strip"] = "all"     # under_talk erase: found spans split
+    said = doctor.collect(doctor.check_music, defaults)
+    assert said[0][0] == "FAIL" and "demucs" in said[0][2]
