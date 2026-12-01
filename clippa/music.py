@@ -164,9 +164,11 @@ def may_split(mc: dict) -> bool:
 
 def spans_from(windows_: list[list[float]], parts: list[dict], hop: float, words: list[dict], mc: dict) -> list[dict]:
     """The music spans of every window's scores, each with its fix."""
-    found: list[list[float]] = []
+    # Joined across windows too: music over a short gap between two of them is one stretch.
+    hits: list[list[float]] = []
     for (a, _b), part in zip(windows_, parts):
-        found += join_runs(runs(part["music"], a, hop, mc["threshold"]), mc["gap_s"], mc["min_s"])
+        hits += runs(part["music"], a, hop, mc["threshold"])
+    found = join_runs(hits, mc["gap_s"], mc["min_s"])
     out = []
     for a, b in found:
         sc = _mean_score(windows_, parts, hop, a, b)

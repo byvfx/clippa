@@ -77,6 +77,11 @@ def test_spans_from_scores(mc):
     assert s["fix"] == "erase" and s["state"] == "auto" and s["who"] == "clippa" and not s["review"]
     [s] = music.spans_from([[0.0, 200.0]], [{"music": [0.9] * 400}], hop, [], mc)
     assert s["fix"] == "cut" and s["review"]            # 200 s cut: over cut_review_s, check by ear
+    # Music over the 1 s between two windows is one 20 s stretch (cut), not two 10 s ones (mute).
+    wins = [[0.0, 105.0], [106.0, 205.0]]
+    parts = [{"music": [0.0] * 192 + [0.9] * 18}, {"music": [0.9] * 20 + [0.0] * 378}]
+    [s] = music.spans_from(wins, parts, hop, [], {**mc, "gap_s": 3, "min_s": 4, "mute_max_s": 10})
+    assert (s["start_s"], s["end_s"], s["fix"]) == (96.0, 116.0, "cut")
 
 
 def test_a_span_set_by_hand_wins():
