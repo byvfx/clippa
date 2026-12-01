@@ -330,11 +330,14 @@ class Fixes:
                  "fix": s["fix"], "applied": how}
                 for s, a, b, how in self._over(start, end, drops)]
 
-    def drops(self, start: float, end: float, words: list[dict], fps: float = 30) -> list[dict]:
+    def drops(self, start: float, end: float, words: list[dict], fps: float = 30,
+              keep_s: float = 0.0) -> list[dict]:
         """The cut fixes over a Short's window [start, end) as stretches to take out, in its
         time, the shape tighten.cuts gives a pause ({"from", "to"}, plus "music": the span's id).
         An edge inside a word moves out of it, so no word is cut in two (one wholly inside goes:
-        that's music with little talk), then in onto whole frames of fps, as a pause's do."""
+        that's music with little talk), then in onto whole frames of fps, as a pause's do.
+        keep_s: a Short must keep this much ([shorts] min_s); drops that would leave less are
+        none, and those stretches are muted instead."""
         out = []
         near = [w for w in words if w.get("end", 0) > start and w.get("start", end) < end]
         for s, a, b, _ in self._over(start, end):
@@ -349,6 +352,8 @@ class Fixes:
             y = math.floor((b - start) * fps + 1e-6) / fps
             if y - x >= MIN_DROP_S:
                 out.append({"from": round(x, 3), "to": round(y, 3), "music": _sid(s)})
+        if end - start - sum(d["to"] - d["from"] for d in out) < keep_s:
+            return []
         return out
 
     def edits(self, start: float, end: float, seek: float) -> list:

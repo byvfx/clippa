@@ -128,7 +128,8 @@ after segments, finds the music before the cut (#396):
   Shorts (compilations are joined from the segments): `mute` silences the stretch, and `erase`
   plays its voice stem instead of the sound (muted where there are no stems). A Short drops a
   `cut` stretch, as it drops a pause (an edge inside a word moves out of it, onto whole frames;
-  the review card's Tightened line says "music, 14.0 s"); segments and clips mute it until they
+  lyrics inside it leave the captions; the review card's Tightened line says "music, 14.0 s"),
+  unless that would leave it under `[shorts] min_s` (then it's muted); segments and clips mute it until they
   can drop time (#309). `replace` erases until there is a library. Each
   video's sidecar (and a Short's entry in `shorts.json`) lists the fixes in it under `music`, in
   its own time. The cut doesn't rerun when `music.json` changes: the next `clippa cut` (or

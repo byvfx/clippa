@@ -480,3 +480,6 @@ def test_a_short_drops_a_cut_stretch_off_the_words_and_on_whole_frames(tmp_path)
     assert [f["applied"] for f in fx.within(100, 200, dropped)] == ["cut", "mute", "mute"]   # 0.4 s: muted
     assert [f["applied"] for f in fx.within(100, 200)] == ["mute", "mute", "mute"]
     assert music.applied_note(fx.within(100, 200, dropped)) == ", 3 music fixes (2 muted, 1 cut out)"
+    # Dropping 19.4 s of a 30 s window would leave it under a 15 s min_s: nothing is dropped (muted).
+    assert fx.drops(100, 130, words, 30, keep_s=15) == []
+    assert fx.drops(100, 130, words, 30, keep_s=10)

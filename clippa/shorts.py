@@ -697,7 +697,7 @@ def cut_and_render(stream_dir: Path, cfg: dict, src: Path, words: list[dict], bl
                           bleep=(audio_bleeper, words), fixes=fixes)
     # The music check's cut stretches go, with or without tightening; the pauses then have what's
     # left of the room over min_s.
-    dropped = fixes.drops(a, b, words, sc["fps"]) if fixes else []
+    dropped = fixes.drops(a, b, words, sc["fps"], sc["min_s"]) if fixes else []
     gone = sum(d["to"] - d["from"] for d in dropped)
     pauses = tighten.cuts(words, a, b, tighten.quiet_spans(cut, edit), edit,
                           audio_bleeper.pad if audio_bleeper.on else 0.0,
@@ -708,7 +708,9 @@ def cut_and_render(stream_dir: Path, cfg: dict, src: Path, words: list[dict], bl
         faces = faces or [{}] * len(scenes)
         kept = [(s, f) for s, f in zip(tl.scenes(scenes), faces) if s[1] > s[0]]
         scenes, faces = [s for s, _ in kept], [f for _, f in kept]
-        words = tl.words([w for w in words if a - 1 <= w["start"] <= b + 1], a)
+        # A word inside a dropped stretch (sung lyrics) goes with it, not into the captions.
+        words = tl.words([w for w in words if a - 1 <= w["start"] <= b + 1
+                          and not any(d["from"] <= w["start"] - a and w["end"] - a <= d["to"] for d in dropped)], a)
     W, H = media.size(cut)
     parts = [(s, e, panel_crops(layouts[n], W, H, sc["width"], sc["height"], (faces or [{}] * len(scenes))[j]))
              for j, (s, e, n) in enumerate(scenes)]
@@ -864,7 +866,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
         t = time.time()
         in_scenes = scene_faces(layouts, scenes, faces, a)
         # In the window's time, before any cuts; the stretches it drops (as cut_and_render will).
-        fixed = fx.within(a, b, {d["music"] for d in fx.drops(a, b, words, sc["fps"])}) if fx else []
+        fixed = fx.within(a, b, {d["music"] for d in fx.drops(a, b, words, sc["fps"], sc["min_s"])}) if fx else []
         cut_tight = cfg["edit"]["tighten"] and prev.get("tighten") is not False  # --no-tighten
         sig = short_signature(sc, codec, a, b, scenes, layouts, in_scenes,
                               {**{k: cfg["edit"][k] for k in tighten.KEYS}, "min_s": sc["min_s"],
