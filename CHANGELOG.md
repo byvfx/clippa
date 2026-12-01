@@ -12,6 +12,11 @@ Developing#releases.
 
 ### 2026-11
 
+- 11-30: `clippa claims import <file>` keeps the YouTube claims on the uploads (Studio's claim data
+  as JSON, or a CSV) in `claims/claims.json`, marking a claim released once Studio no longer
+  shows it, and `clippa claims todo` lists the uploads still claimed, blocked ones first, with
+  each claim's time and the video's Studio link (#396). The daily digest lists new claims, the
+  chat can read the list, and `[music] claims_from` says how they arrive (wiki YouTube-channel#claims).
 - 11-27: `clippa fetch <path>` takes a video file you already have and makes it a stream
   (`local-<name>-<hash>`), copied by default or with `--link`/`--move`, and `--title`, `--started`
   and `clippa --show <key>` set its details (#434). Fetching the same file again does nothing. Without

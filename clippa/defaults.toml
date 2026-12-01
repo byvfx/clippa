@@ -11,6 +11,7 @@
 streams = "streams"
 prompts = ""                # a folder of your own prompt files, read before the ones that ship with the code (clippa/prompts/); "" = none
 schedule = "schedule.json"
+claims = "claims"             # YouTube claims on the uploads: claims.json and each imported file (`clippa claims`)
 youtube_client_secret = "secrets/youtube_client_secret.json"
 youtube_token = "secrets/youtube_token.json"   # written by clippa upload --sign-in
 youtube_quota = "logs/youtube_quota.json"      # YouTube Data API units spent per Pacific day
@@ -923,6 +924,14 @@ upload_units = 600             # kept back per upload still allowed today; link 
 auto_hours = 24                # `clippa serve` refreshes it this often (once there are uploads); 0 = off
 min_videos = 5                 # a show needs this many uploads with 7-day numbers first
 examples = 4                   # this many best and worst shown to Pass B
+
+[music]
+# Music in the uploads (#396). For now, the claims YouTube makes on what is up (`clippa claims`):
+# the YouTube Data API can't see them; Studio can, signed in.
+claims_from = "file"           # how claims arrive: file (`clippa claims import <file>`, by hand) |
+                               # studio_pane (a weekly browser task reads Studio and imports them;
+                               # doctor warns when its last import is over 8 days old) | off (the digest
+                               # leaves claims out)
 
 [rumble]
 # `clippa rumble <stream>`: Rumble has no upload API and its terms forbid automating the

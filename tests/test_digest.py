@@ -17,6 +17,7 @@ def test_digest_counts_today_tomorrow_the_queue_and_stuck_streams(defaults, monk
         "streams": [{"id": "kick-1", "run_status": "failed"}, {"id": "kick-2", "run_status": "done"}]}
     monkeypatch.setattr(warroom, "overview", lambda cfg: overview)
     monkeypatch.setattr(digest, "related_lines", lambda cfg, now: ["Shorts to link: 2"])
+    monkeypatch.setattr(digest, "claims_lines", lambda cfg, now: [])
     text = digest.text(defaults, now)
     assert text.startswith("Daily digest, Sun Nov 08")
     assert "Out today: 1 of 2 (Kino 1)" in text
