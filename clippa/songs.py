@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -95,21 +96,36 @@ def add(cfg: dict, src: Path, start: float, dur: float, *, title: str = "", arti
         raise ClipperError(f"no file at {src}")
     d = folder(cfg)
     d.mkdir(parents=True, exist_ok=True)
-    with jsonstate.update(store_path(cfg), {}) as store:
-        rs = store.setdefault("refs", [])
-        store.setdefault("version", 1)
-        n = max((int(r["id"][1:]) for r in rs if r.get("id", "")[1:].isdigit()), default=0) + 1
-        ref = {"id": f"r{n:04d}", "title": title, "artist": artist, "label": label, "kind": "music",
-               "dur": round(dur, 2), "origin": origin, "from": source or {"file": str(src), "start": start},
-               "added_at": now_iso()}
-        _clip(src, start, dur, d / f"{ref['id']}.flac")
-        pr = prints_of(cfg, ref)
-        if pr is None or len(pr) < 20:
-            (d / f"{ref['id']}.flac").unlink(missing_ok=True)
-            _print_path(cfg, ref).unlink(missing_ok=True)
+    # The slow part (reading src, perhaps over the share) under a name of its own, outside
+    # refs.json's lock: only taking an id and filing it is done under it.
+    tmp = d / f"new-{uuid.uuid4().hex[:12]}"
+    clip, npy = tmp.with_suffix(".flac"), tmp.with_suffix(".npy")
+    try:
+        try:
+            _clip(src, start, dur, clip)
+        except subprocess.CalledProcessError:
+            raise ClipperError(f"ffmpeg couldn't read {src.name} at {clock(start)}") from None
+        pr = fp.prints(fp.decode(clip))
+        if len(pr) < 20:
             raise ClipperError(f"{src.name} {clock(start)}: too little to fingerprint (silence?)")
-        ref["prints"] = len(pr)
-        rs.append(ref)
+        np.save(npy, pr)
+        with jsonstate.update(store_path(cfg), {}) as store:
+            rs = store.setdefault("refs", [])
+            store.setdefault("version", 1)
+            # Ids are never used twice, a removed one's included: a stream's cached matches name
+            # the library by its ids (stamp).
+            n = max([store.get("next", 1),
+                     *(int(r["id"][1:]) + 1 for r in rs if r.get("id", "")[1:].isdigit())])
+            store["next"] = n + 1
+            ref = {"id": f"r{n:04d}", "title": title, "artist": artist, "label": label, "kind": "music",
+                   "dur": round(dur, 2), "origin": origin, "from": source or {"file": str(src), "start": start},
+                   "added_at": now_iso(), "prints": len(pr)}
+            clip.replace(d / f"{ref['id']}.flac")
+            npy.replace(_print_path(cfg, ref))
+            rs.append(ref)
+    finally:
+        clip.unlink(missing_ok=True)
+        npy.unlink(missing_ok=True)
     return ref
 
 
@@ -169,8 +185,8 @@ def learn(cfg: dict, dry_run: bool = False) -> dict:
                           label=c.get("label", ""), origin="claim",
                           source={"claim": cid, "video_id": vid, "key": rec.get("key"), "file": f,
                                   "start": c["start"], "dur": c["dur"]})
-            except (ClipperError, subprocess.CalledProcessError) as e:
-                res["skipped"].append((vid, c, str(e).splitlines()[0] if str(e) else type(e).__name__))
+            except ClipperError as e:
+                res["skipped"].append((vid, c, str(e)))
                 continue
             res["added"].append(ref)
             have.add(cid)
@@ -203,6 +219,13 @@ def list_report(rs: list[dict]) -> str:
 
 # ---------- matching ----------
 
+def stamp(rs: list[dict]) -> str:
+    """Which library a match was made with: its references (by id and when each was added)
+    and the fingerprint VERSION."""
+    key = "|".join(f"{r['id']}@{r.get('added_at', '')}" for r in rs) + f"|v{fp.VERSION}"
+    return hashlib.sha1(key.encode()).hexdigest()[:12]
+
+
 class Library:
     """The references and their prints, loaded once for a stream's spans."""
 
@@ -217,8 +240,7 @@ class Library:
             self.refs.append(r)
             prints.append(pr)
         self.index = fp.Index(prints)
-        self.stamp = hashlib.sha1(
-            ("|".join(r["id"] for r in self.refs) + f"|v{fp.VERSION}").encode()).hexdigest()[:12]
+        self.stamp = stamp(self.refs)
 
     def __len__(self) -> int:
         return len(self.refs)

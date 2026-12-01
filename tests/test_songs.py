@@ -44,6 +44,11 @@ def talk(seed: int, secs: float, sr: int = SR) -> np.ndarray:
     return (0.25 * voice + rng.normal(0, 0.05, n)).astype(np.float32)
 
 
+def write_bytes(path, data: bytes):
+    path.write_bytes(data)
+    return path
+
+
 def write_wav(path, x: np.ndarray, sr: int = SR):
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as w:
@@ -127,7 +132,9 @@ def test_add_and_remove_by_hand(lib, tmp_path):
         songs.add(lib, f, 0, 2)
     with pytest.raises(ClipperError, match="too little"):
         songs.add(lib, write_wav(tmp_path / "quiet.wav", np.zeros(SR * 5, dtype=np.float32)), 0, 5)
-    assert songs.refs(lib) == []   # nothing left behind by the failed one
+    with pytest.raises(ClipperError, match="ffmpeg couldn't read"):
+        songs.add(lib, write_bytes(tmp_path / "broken.wav", b"not audio"), 0, 5)
+    assert songs.refs(lib) == [] and not list(lib["paths"]["music_refs"].glob("new-*"))   # nothing left behind
     r = songs.add(lib, f, 2, 15, title="Jingle")
     assert r["origin"] == "hand" and r["prints"] > 100
     (lib["paths"]["music_refs"] / f"r0001.fp{fp.VERSION}.npy").unlink()   # a new VERSION: made again from the clip
@@ -136,6 +143,8 @@ def test_add_and_remove_by_hand(lib, tmp_path):
     assert songs.refs(lib) == [] and not list(lib["paths"]["music_refs"].glob("r0001.*"))
     with pytest.raises(ClipperError, match="no reference"):
         songs.remove(lib, "r0001")
+    again = songs.add(lib, f, 2, 15, title="Jingle")
+    assert again["id"] == "r0002"   # never r0001 again: a stream's cached matches name the library by its ids
 
 
 def test_the_music_check_names_a_stretch_and_caches_the_match(lib, tmp_path, capsys):
@@ -195,3 +204,28 @@ def test_allow_matches_ids_and_titles_loosely():
     assert songs.allowed(m, ["Free Bird (Edit) — Lynyrd Skynyrd"])
     assert songs.allowed(m, ["R0003"])
     assert not songs.allowed(m, ["Free Bird"]) and not songs.allowed(None, ["x"]) and not songs.allowed(m, [""])
+
+
+def test_an_unreadable_stretch_is_left_unmatched_and_a_dry_run_reads_nothing(lib, tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    s = song(1, 60)
+    sdir = lib["paths"]["streams"] / "kick-3"
+    write_wav(sdir / "source.wav", s)
+    ref = songs.add(lib, write_wav(tmp_path / "c.wav", s), 10, 30, title="Song")
+    cfg = {**lib, "music": {**lib["music"], "detector": "tagger"}}
+    found = [[12.0, 30.0], [40.0, 55.0]]
+    real = fp.decode
+
+    def decode(src, a=0.0, dur=None):
+        if a == 40.0:
+            raise subprocess.CalledProcessError(1, ["ffmpeg"])
+        return real(src, a, dur)
+
+    monkeypatch.setattr(fp, "decode", decode)
+    got = music.match_runs(sdir, found, cfg, None)
+    assert list(got) == ["12.000-30.000"] and "couldn't read 1 stretches" in capsys.readouterr().out
+    assert "40.000-55.000" not in jsonstate.read(sdir / "music" / "matches.json")["spans"]   # tried again next run
+    (lib["paths"]["music_refs"] / f"{ref['id']}.fp{fp.VERSION}.npy").unlink()
+    assert music.match_runs(sdir, found, cfg, None, cached_only=True) == got
+    assert not (lib["paths"]["music_refs"] / f"{ref['id']}.fp{fp.VERSION}.npy").exists()   # the dry run made none

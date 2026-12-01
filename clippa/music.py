@@ -201,7 +201,8 @@ def spans_from(windows_: list[list[float]], parts: list[dict], hop: float, words
                 "music": {"under_talk": share >= mc["talk_share"], "talk_share": share, "score": sc},
                 "match": match, "stems": None}
         span["fix"], span["why"] = decide(span, mc)
-        span["label"] = (song_name(match) + " " if match else "music ") +             ("under talk" if span["music"]["under_talk"] else "only")
+        kind = "under talk" if span["music"]["under_talk"] else "only"
+        span["label"] = f"{song_name(match)} {kind}" if match else f"music {kind}"
         span["review"] = span["fix"] == "cut" and b - a > mc["cut_review_s"]
         out.append(span)
     return out
@@ -225,17 +226,19 @@ def match_runs(stream_dir: Path, found: list[list[float]], cfg: dict, src_id: di
     music/matches.json for the library and source they were made with, so a rerun reads the
     source only for stretches it hasn't matched. cached_only: none read (a dry run)."""
     from .media import source_file
-    from .songs import Library
+    from .songs import Library, folder, refs, stamp
 
     mc = cfg["music"]
     if mc["matcher"] != "local" or not found:
         return {}
-    lib = Library(cfg)
-    if not len(lib):
+    # The library named from refs.json alone (the references whose clips are there, as Library
+    # loads them), so a dry run reads and writes no clip or print.
+    rs = [r for r in refs(cfg) if (folder(cfg) / f"{r['id']}.flac").exists()]
+    if not rs:
         return {}
     path = stem_dir(stream_dir) / "matches.json"
     cache = jsonstate.read(path, {}) or {}
-    if not (cache.get("stamp") == lib.stamp and cache.get("min") == mc["match_min"]
+    if not (cache.get("stamp") == stamp(rs) and cache.get("min") == mc["match_min"]
             and same_source(cache.get("source"), src_id)):
         cache = {}
     known = dict(cache.get("spans") or {})
@@ -248,10 +251,18 @@ def match_runs(stream_dir: Path, found: list[list[float]], cfg: dict, src_id: di
         except ClipperError as e:
             print(f"song library: can't read the source to match ({e}); left unmatched", flush=True)
             return {k: v for k, v in known.items() if v}
+        lib = Library(cfg)
         t0 = time.time()
+        failed = 0
         for a, b in todo:
-            known[run_key(a, b)] = lib.identify(decode(src, a, b - a), mc["match_min"])
-        hits = sum(1 for a, b in todo if known[run_key(a, b)])
+            try:
+                known[run_key(a, b)] = lib.identify(decode(src, a, b - a), mc["match_min"])
+            except subprocess.CalledProcessError:   # unread: unmatched, and tried again next run
+                failed += 1
+        if failed:
+            print(f"song library: ffmpeg couldn't read {failed} stretches of {src.name}; left unmatched",
+                  flush=True)
+        hits = sum(1 for a, b in todo if known.get(run_key(a, b)))
         print(f"song library ({len(lib)} references): matched {hits} of {len(todo)} stretches "
               f"in {time.time() - t0:.0f}s", flush=True)
         stem_dir(stream_dir).mkdir(exist_ok=True)
