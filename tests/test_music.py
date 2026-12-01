@@ -466,3 +466,17 @@ def test_the_cut_plays_the_voice_stem_over_an_erase_and_silences_a_mute(tmp_path
     assert 2300 < crossings(dst, 2.5, 3.5) < 2500          # the stem's 1200 Hz, the source gone
     assert crossings(dst, 4.7, 5.3) == 0.0                 # muted
     assert not list(tmp_path.glob("out.audio*"))           # the graph's files are cleaned up
+
+
+def test_a_short_drops_a_cut_stretch_off_the_words_and_on_whole_frames(tmp_path):
+    sdir = tmp_path / "music"
+    fx = music.Fixes([{**span(110, 130), "fix": "cut"}, {**span(140, 150), "fix": "mute"},
+                      {**span(160, 160.4), "fix": "cut"}], sdir)
+    words = [{"word": "so", "start": 109.5, "end": 110.52}, {"word": "la", "start": 120, "end": 121},
+             {"word": "anyway", "start": 129.9, "end": 130.6}]
+    # 110-130 in a window from 100: off "so" (to 110.52) and "anyway" (from 129.9), onto 30 fps.
+    assert fx.drops(100, 200, words, 30) == [{"from": 10.533, "to": 29.9, "music": "m000110"}]
+    dropped = {d["music"] for d in fx.drops(100, 200, words, 30)}
+    assert [f["applied"] for f in fx.within(100, 200, dropped)] == ["cut", "mute", "mute"]   # 0.4 s: muted
+    assert [f["applied"] for f in fx.within(100, 200)] == ["mute", "mute", "mute"]
+    assert music.applied_note(fx.within(100, 200, dropped)) == ", 3 music fixes (2 muted, 1 cut out)"

@@ -134,3 +134,14 @@ def test_quiet_spans_parses_silencedetect(monkeypatch, ec, tmp_path):
         stderr = log
     monkeypatch.setattr(tighten.subprocess, "run", lambda *a, **k: R())
     assert tighten.quiet_spans(tmp_path / "x.mp4", ec) == [(0.0, 1.2), (8.5, math.inf)]
+
+
+def test_music_drops_merge_with_the_pauses_and_label_apart():
+    pauses = [{"from": 1.0, "to": 2.0, "before": "a", "after": "b"}, {"from": 9.5, "to": 10.5, "before": "c", "after": "d"}]
+    drops = [{"from": 10.0, "to": 20.0, "music": "m000110"}, {"from": 30.0, "to": 31.0, "music": "m000130"}]
+    got = tighten.merge(pauses + drops)
+    assert [(c["from"], c["to"], c.get("music")) for c in got] == [(1.0, 2.0, None), (9.5, 20.0, "m000110"),
+                                                                     (30.0, 31.0, "m000130")]
+    assert got[1]["before"] == "c"
+    assert tighten.label(got) == "1 pause, 1.0 s; music, 11.5 s"
+    assert tighten.label(drops) == "music, 11.0 s"

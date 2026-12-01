@@ -20,12 +20,13 @@ a span set by hand (state "hand") wins and survives reruns. Erase and replace ne
 voice stem: Demucs splits those spans only, cached in music/<id>.voice.flac and .music.flac.
 The scores are cached too (music/scores.json), so a change of settings re-reads them
 without a model call; --force scores again. Nothing here changes the sound: the cut applies
-the fixes (Fixes, below: mute, and erase with the voice stem; cut and replace for now as mute
-and erase), in the audio pass clippa/audioedit.py builds with the bleeps.
+the fixes (Fixes, below: mute, and erase with the voice stem; a Short drops a cut stretch, the
+rest mute it; replace erases for now), in the audio pass clippa/audioedit.py builds with the bleeps.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import time
@@ -286,9 +287,11 @@ def _hand(spans) -> list[dict]:
 
 # ---------- the cut applies them (step 3b) ----------
 
-# What the cut does for each fix. replace erases until there's a library to lay under it (step 4);
-# cut mutes until the cut can drop a stretch of video (step 3c). An erase with no stems mutes.
+# What the cut does for each fix. replace erases until there's a library to lay under it (step 4).
+# cut: a Short drops the stretch (Fixes.drops); segments and clips can't drop time yet (#309), so
+# they mute it. An erase with no stems mutes.
 APPLIED = {"mute": "mute", "cut": "mute", "erase": "erase", "replace": "erase"}
+MIN_DROP_S = 0.5    # a cut stretch shorter than this, once off the words, is left muted
 
 
 class Fixes:
@@ -308,23 +311,45 @@ class Fixes:
     def __bool__(self) -> bool:
         return bool(self.spans)
 
-    def _over(self, start: float, end: float):
+    def _over(self, start: float, end: float, drops=frozenset()):
         for s in self.spans:
             a, b = max(start, s["start_s"]), min(end, s["end_s"])
             if b - a < 0.01:
                 continue
-            how = APPLIED[s["fix"]]
+            how = "cut" if s["fix"] == "cut" and _sid(s) in drops else APPLIED[s["fix"]]
             if how == "erase" and not stems_fit(s.get("stems"), s, self.sdir):
                 how = "mute"
             yield s, a, b, how
 
-    def within(self, start: float, end: float) -> list[dict]:
+    def within(self, start: float, end: float, drops=frozenset()) -> list[dict]:
         """The fixes over [start, end) of the stream, in the item's time (0 = start): what the
-        cut of it applies, for its sidecar (and whether it has to be cut again)."""
+        cut of it applies, for its sidecar (and whether it has to be cut again). drops: the ids
+        of the cut fixes a Short drops (Fixes.drops); the rest are muted."""
         # A span set by hand may have no id until `clippa music` runs again: named as it would be.
-        return [{"id": s.get("id") or f"m{int(s['start_s']):06d}", "start_s": round(a - start, 3),
-                 "end_s": round(b - start, 3), "fix": s["fix"], "applied": how}
-                for s, a, b, how in self._over(start, end)]
+        return [{"id": _sid(s), "start_s": round(a - start, 3), "end_s": round(b - start, 3),
+                 "fix": s["fix"], "applied": how}
+                for s, a, b, how in self._over(start, end, drops)]
+
+    def drops(self, start: float, end: float, words: list[dict], fps: float = 30) -> list[dict]:
+        """The cut fixes over a Short's window [start, end) as stretches to take out, in its
+        time, the shape tighten.cuts gives a pause ({"from", "to"}, plus "music": the span's id).
+        An edge inside a word moves out of it, so no word is cut in two (one wholly inside goes:
+        that's music with little talk), then in onto whole frames of fps, as a pause's do."""
+        out = []
+        near = [w for w in words if w.get("end", 0) > start and w.get("start", end) < end]
+        for s, a, b, _ in self._over(start, end):
+            if s["fix"] != "cut":
+                continue
+            for w in near:
+                if w["start"] < a < w["end"]:
+                    a = w["end"]
+                if w["start"] < b < w["end"]:
+                    b = w["start"]
+            x = math.ceil((a - start) * fps - 1e-6) / fps
+            y = math.floor((b - start) * fps + 1e-6) / fps
+            if y - x >= MIN_DROP_S:
+                out.append({"from": round(x, 3), "to": round(y, 3), "music": _sid(s)})
+        return out
 
     def edits(self, start: float, end: float, seek: float) -> list:
         """The audio edits for a cut of [start, end), on a clock where stream time `seek` is 0.
@@ -348,6 +373,10 @@ class Fixes:
         return out
 
 
+def _sid(s: dict) -> str:
+    return s.get("id") or f"m{int(s['start_s']):06d}"
+
+
 def fixes(stream_dir: Path, cfg: dict) -> Fixes | None:
     """What the cut applies from music.json (cfg resolved for the stream), or None: the check is
     off, or there's nothing to change. [music] strip = "off" applies only what was set by hand."""
@@ -364,10 +393,10 @@ def applied_note(found: list[dict]) -> str:
     """`, 2 music fixes (1 erased, 1 muted)` for a cut's line, or nothing."""
     if not found:
         return ""
-    n = {"erase": 0, "mute": 0}
+    n = {"erase": 0, "mute": 0, "cut": 0}
     for f in found:
         n[f["applied"]] += 1
-    parts = [f"{n['erase']} erased"] * bool(n["erase"]) + [f"{n['mute']} muted"] * bool(n["mute"])
+    parts = [f"{n[k]} {w}" for k, w in (("erase", "erased"), ("mute", "muted"), ("cut", "cut out")) if n[k]]
     return f", {len(found)} music fix{'es' if len(found) > 1 else ''} ({', '.join(parts)})"
 
 

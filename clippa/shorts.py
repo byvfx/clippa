@@ -695,9 +695,14 @@ def cut_and_render(stream_dir: Path, cfg: dict, src: Path, words: list[dict], bl
     n_bleeps = ffmpeg_cut(src, cut, a, b, sc["cut_codec"] or cfg["cut"]["clip_codec"], sc["cut_crf"],
                           keyframe=keyframe_before(stream_dir, src, a),
                           bleep=(audio_bleeper, words), fixes=fixes)
+    # The music check's cut stretches go, with or without tightening; the pauses then have what's
+    # left of the room over min_s.
+    dropped = fixes.drops(a, b, words, sc["fps"]) if fixes else []
+    gone = sum(d["to"] - d["from"] for d in dropped)
     pauses = tighten.cuts(words, a, b, tighten.quiet_spans(cut, edit), edit,
                           audio_bleeper.pad if audio_bleeper.on else 0.0,
-                          max(0.0, dur - sc["min_s"]), sc["fps"]) if tight else []
+                          max(0.0, dur - sc["min_s"] - gone), sc["fps"]) if tight else []
+    pauses = tighten.merge(pauses + dropped)
     tl = tighten.Timeline(pauses, dur)
     if pauses:  # the scenes and captions move onto the tightened clock; a scene that was all pause goes
         faces = faces or [{}] * len(scenes)
@@ -858,7 +863,8 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
             continue
         t = time.time()
         in_scenes = scene_faces(layouts, scenes, faces, a)
-        fixed = fx.within(a, b) if fx else []   # in the window's time, before any tightening
+        # In the window's time, before any cuts; the stretches it drops (as cut_and_render will).
+        fixed = fx.within(a, b, {d["music"] for d in fx.drops(a, b, words, sc["fps"])}) if fx else []
         cut_tight = cfg["edit"]["tighten"] and prev.get("tighten") is not False  # --no-tighten
         sig = short_signature(sc, codec, a, b, scenes, layouts, in_scenes,
                               {**{k: cfg["edit"][k] for k in tighten.KEYS}, "min_s": sc["min_s"],
@@ -885,7 +891,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
                 **({"music": fixed} if fixed else {})}
         save_short(stream_dir, state_path, dst, side, clip_video, p, sc, sig)
         done.append(side)
-        tightened = f", {tighten.label(pauses)} cut" if pauses else ""
+        tightened = f", cut {tighten.label(pauses)}" if pauses else ""
         print(f"{key}  {length:5.1f}s  {label:<8} ({how})  {n_caps} captions, {n_bleeps} bleeps"
               f"{music.applied_note(fixed)}{tightened}, "
               f"{loud['input_lufs']:.1f} -> {sc['lufs']} LUFS  -> {dst.name} ({time.time() - t:.0f}s)",
