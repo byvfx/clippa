@@ -65,7 +65,8 @@ as a file (#396):
   "start": 2625, "dur": 42, "policy": "MONETIZE"}], "err": null}]`), or a CSV with the header
   `video_id,type,title,artist,label,start,dur,policy` (all eight, any case or spacing; a file
   missing one is refused, since it would read as no claims), one row per claim (start and dur in
-  seconds or M:SS, as Studio shows them; a row with no type says the video has no claims). A
+  seconds or M:SS, as Studio shows them, and both required; a row with no type says the video has
+  no claims; in JSON, `"claims": []` does, and an entry read without a claims list is refused). A
   video named twice is one video, its claims together (an entry with `err` adds none of its own).
   Times are the video's own. A file speaks for the videos it names: a claim on record that one
   of them no longer has (Erase song, a trim, a dispute won) is marked released, and a video

@@ -96,7 +96,10 @@ def read_file(path: Path) -> list[dict]:
         raise ClipperError(f"no claims file at {path}")
     if path.suffix.lower() == ".csv":
         return _read_csv(path)
-    data = jsonstate.load(path)
+    try:
+        data = jsonstate.load(path)
+    except ValueError as e:   # not JSON (or not UTF-8): one line naming the file, not a traceback
+        raise ClipperError(f"{path.name}: not a JSON file ({e})") from None
     if isinstance(data, dict):
         data = data.get("videos")
     if not isinstance(data, list):
@@ -115,7 +118,9 @@ def read_file(path: Path) -> list[dict]:
             # part of the snapshot, so they aren't even parsed. A video named twice is unread
             # only when no entry for it was read.
             continue
-        raw = v.get("claims") or []
+        # A read entry's claims must be a list ([] = none): a missing or malformed one read as
+        # empty would release every claim on record for the video.
+        raw = v.get("claims")
         if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
             raise ClipperError(f"{path.name}: {vid}'s claims should be a list of {{type, title, start, ...}}")
         prev["claims"] += [_claim(c, f"{path.name} {vid}") for c in raw]

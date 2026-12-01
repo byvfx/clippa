@@ -322,3 +322,15 @@ def test_the_digest_reads_the_store_once(cfg, tmp_path, monkeypatch):
     real = claims._store
     monkeypatch.setattr(claims, "_store", lambda c: reads.append(1) or real(c))
     assert claims.digest_lines(cfg, datetime.now(UTC)) and len(reads) == 1
+
+
+def test_a_read_entry_needs_a_claims_list_and_a_broken_file_is_one_line(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": [FREE_BIRD], "err": None}]))
+    for bad in ({}, {"claims": None}, {"claims": {}}, {"claims": ""}):
+        with pytest.raises(ClipperError, match="vidA's claims should be a list"):
+            claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "err": None, **bad}], "b.json"))
+    assert len(claims.todo(cfg)[0]["claims"]) == 1   # nothing released
+    p = tmp_path / "in" / "cut.json"
+    p.write_text('[{"video_id": "vidA", "claims": [', encoding="utf-8")
+    with pytest.raises(ClipperError, match="cut.json: not a JSON file"):
+        claims.import_file(cfg, p)
