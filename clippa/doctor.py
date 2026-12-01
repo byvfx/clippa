@@ -1135,6 +1135,38 @@ def check_music(cfg: dict) -> None:
             and importlib.util.find_spec("demucs") is None):
         warn("music", "demucs isn't installed: these settings never split, but a stretch set to erase or "
                       "replace by hand would", f"uv sync --extra music ({wiki.page('Pipeline', 'music')})")
+    check_song_library(cfg)
+
+
+def check_song_library(cfg: dict) -> None:
+    """#396 step 4: the song library [music] matcher names stretches from."""
+    from . import songs
+
+    mc = cfg["music"]
+    if mc["matcher"] == "off":
+        if mc["strip"] == "identified":
+            fail("songs", '[music] strip = "identified" with matcher = "off": nothing is ever identified',
+                 'matcher = "local", or strip = "all"')
+        return
+    try:
+        rs = songs.refs(cfg)
+    except ValueError as e:   # refs.json broken: one line, not a traceback
+        fail("songs", f"{songs.store_path(cfg)} can't be read ({e})", "fix or remove the file")
+        return
+    missing = [r["id"] for r in rs if not (songs.folder(cfg) / f"{r['id']}.flac").exists()]
+    if missing:
+        warn("songs", f"{len(missing)} references have no clip and are left out: {', '.join(missing[:5])}",
+             "clippa songs remove <id>, or learn them again")
+    if not rs:
+        line = f"the song library is empty ({songs.folder(cfg)})"
+        if mc["strip"] == "identified":
+            warn("songs", line + ': strip = "identified" strips nothing until it has songs',
+                 "clippa songs learn (from imported claims), or clippa songs add")
+        else:
+            ok("songs", line + ": stretches stay unnamed; clippa songs learn fills it from claims")
+        return
+    titles = {songs.name(r) for r in rs}
+    ok("songs", f"song library: {len(titles)} songs, {len(rs)} references ({songs.folder(cfg)})")
 
 
 def online_music(cfg: dict) -> None:

@@ -108,9 +108,15 @@ after segments, finds the music before the cut (#396):
   the Shorts grow them, or a retake set them), each `[music] pad_s` (5 s) past its ends, and scores every half second for music with a music tagger (PANNs CNN14).
   Stretches over `threshold` (0.3), joined across gaps under `gap_s` (3 s) and at least `min_s`
   (4 s) long, are music. One with talk over more than `talk_share` (30%) of it is *under talk*.
+- Each stretch is looked up in the [song library](Pipeline#the-song-library) (`[music] matcher =
+  "local"`), and named when it's a song it knows.
 - Each stretch gets a fix in `music.json`, from `[music] strip`: `off` (the default) only lists
-  them; `all` gives every stretch its fix; `identified` only songs the check knows, which is
-  none until there is a library (later). With `all`, music under talk gets `under_talk` (`erase`:
+  them; `all` gives every stretch its fix; `identified` only the songs the library named, the
+  rest left in. A song the library learned from a claim gets `claimed` (`erase`; or `mute`,
+  `replace`, `keep`), whatever else is set. Music in `[music] allow` (a library id like `"r0007"`,
+  a title, or `"title - artist"`) is always left in. A stretch can hold several songs (a
+  break's playlist): the stretch is what gets the fix, so one claimed song in it makes it `claimed`,
+  and `allow` leaves it in only when every song in it is cleared. Otherwise music under talk gets `under_talk` (`erase`:
   keep the voices and drop the music, with Demucs splitting the two; or `mute`, `replace`,
   `keep`) and music alone gets `music_only` (`auto`: muted up to `mute_max_s`, 10 s, cut out when
   longer; or `cut`, `mute`, `replace`, `keep`). A cut over `cut_review_s` (60 s) is flagged to
@@ -130,11 +136,39 @@ after segments, finds the music before the cut (#396):
   `cut` stretch, as it drops a pause (an edge inside a word moves out of it, onto whole frames;
   lyrics inside it leave the captions; the review card's Tightened line says "music, 14.0 s"),
   unless that would leave it under `[shorts] min_s` (then it's muted); segments and clips mute it until they
-  can drop time (#309). `replace` erases until there is a library. Each
+  can drop time (#309). `replace` erases until there is cleared music to lay under it (`[music] library`, later). Each
   video's sidecar (and a Short's entry in `shorts.json`) lists the fixes in it under `music`, in
   its own time. The cut doesn't rerun when `music.json` changes: the next `clippa cut` (or
   `clippa shorts`) cuts again a clip or Short whose fixes changed, and every segment. With `detector = "off"` nothing
   changes the sound, and with `strip = "off"` only stretches set by hand do.
+
+### The song library
+
+The music check names a stretch when it's a song Clippa has heard before (#396). The library is
+`[paths] music_refs` (`music_refs/`, beside `claims/`, every show's): a short clip of each song
+(`<id>.flac`) and what it is, in `refs.json`.
+
+- `clippa songs learn` adds a reference for each music claim imported with
+  [`clippa claims import`](YouTube-channel#claims), read from the uploaded video's own file at the
+  claim's times (Studio gives them in the video's time). Each claim is learned once; released ones
+  too, since a song once claimed is still a song. A claim whose video Clippa didn't upload, or
+  whose file is gone, is skipped and listed. Studio's "composition" (a publisher's claim with no
+  song title) becomes an unnamed song, one per claim. `--dry-run` lists what it would learn.
+- `clippa songs add <file or stream> --start 1:02:03 --end 1:02:45 --title ... --artist ...` adds
+  one by hand (a stream reads its source video). `clippa songs list` (`--json`) and
+  `clippa songs remove r0007`.
+- Matching is audio fingerprints on this machine's CPU, at no cost: the loudest points of the
+  sound, in pairs, found again under talk and in another stream. A stretch matches when
+  `[music] match_min` (20) of them line up; on the claims of 2026-11-23, two different songs
+  scored under 10 and the same song from another stream 25 and up. It knows only the part of a
+  song a reference holds (a claim covers 20 s to a few minutes of it), so each claim learned
+  covers more. The matches are kept in `music/matches.json` and read the source again only for
+  new stretches, or when the library changes.
+
+`clippa doctor` says how many songs the library has, and warns when `strip = "identified"` would
+find nothing to strip.
+
+### Where it runs
 
 It runs on a Modal GPU (`[music] run_on = "modal"`, an L4: about a cent an hour of picked audio,
 plus a cold start; deploy once with `clippa music --deploy`), or on this machine

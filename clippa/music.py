@@ -46,7 +46,8 @@ SETTING_KEYS = ("threshold", "min_s", "gap_s", "pad_s", "talk_share")   # what t
 MODEL = "panns-cnn14-sed"
 ALLOWED = {"strip": ("off", "all", "identified"), "under_talk": ("erase", "mute", "replace", "keep"),
            "music_only": ("auto", "cut", "mute", "replace", "keep"), "run_on": ("modal", "local"),
-           "separator": ("demucs", "none")}
+           "separator": ("demucs", "none"), "matcher": ("local", "off"),
+           "claimed": ("erase", "mute", "replace", "keep")}
 
 
 def music_json(stream_dir: Path) -> Path:
@@ -135,14 +136,24 @@ def talk_share(words: list[dict], a: float, b: float) -> float:
 
 
 def decide(span: dict, mc: dict) -> tuple[str, str]:
-    """(fix, why) for a span from [music] strip and the default handling."""
+    """(fix, why) for a span from [music] strip, allow and the default handling; a song the
+    library knows from a claim gets [music] claimed."""
+    from .songs import allowed, songs_in
+
     under = span["music"]["under_talk"]
     where = "under talk" if under else "music only"
+    match = span.get("match")
+    if allowed(match, mc["allow"]):
+        return "keep", f"{where}, cleared: left in ([music] allow)"
     if mc["strip"] == "off":
         return "keep", "strip off: found, left in"
-    if mc["strip"] == "identified":   # nothing to match against until the library (step 4)
+    if mc["strip"] == "identified" and not match:
         return "keep", f"{where}, not a known song: left in ([music] strip = identified)"
-    if under:
+    # The stretch is the unit the cut fixes: with several songs in it, a claimed one makes it claimed.
+    if any(m.get("claimed") for m in songs_in(match)):
+        fix, key = mc["claimed"], "claimed"
+        where += ", a song claimed before"
+    elif under:
         fix, key = mc["under_talk"], "under_talk"
     elif mc["music_only"] == "auto":
         long = span["end_s"] - span["start_s"] > mc["mute_max_s"]
@@ -160,30 +171,106 @@ def decide(span: dict, mc: dict) -> tuple[str, str]:
 def may_split(mc: dict) -> bool:
     """Whether the settings can give a found span erase or replace, so Demucs runs. A span set
     by hand can still ask for one (and the stage then says what's missing)."""
-    return (mc["separator"] == "demucs" and mc["strip"] == "all"
-            and (mc["under_talk"] in ("erase", "replace") or mc["music_only"] in ("erase", "replace")))
+    return (mc["separator"] == "demucs" and mc["strip"] in ("all", "identified")
+            and any(mc[k] in ("erase", "replace") for k in ("under_talk", "music_only", "claimed")))
 
 
-def spans_from(windows_: list[list[float]], parts: list[dict], hop: float, words: list[dict], mc: dict) -> list[dict]:
-    """The music spans of every window's scores, each with its fix."""
+def found_runs(windows_: list[list[float]], parts: list[dict], hop: float, mc: dict) -> list[list[float]]:
+    """[start, end] of each stretch of music in the windows' scores."""
     # Joined across windows too: music over a short gap between two of them is one stretch.
     hits: list[list[float]] = []
     for (a, _b), part in zip(windows_, parts):
         hits += runs(part["music"], a, hop, mc["threshold"])
-    found = join_runs(hits, mc["gap_s"], mc["min_s"])
+    return join_runs(hits, mc["gap_s"], mc["min_s"])
+
+
+def run_key(a: float, b: float) -> str:
+    return f"{a:.3f}-{b:.3f}"
+
+
+def spans_from(windows_: list[list[float]], parts: list[dict], hop: float, words: list[dict], mc: dict,
+               matches: dict | None = None) -> list[dict]:
+    """The music spans of every window's scores, each with its fix. matches: the song library's
+    match for a stretch, by run_key (match_runs)."""
     out = []
-    for a, b in found:
+    for a, b in found_runs(windows_, parts, hop, mc):
+        match = (matches or {}).get(run_key(a, b))
         sc = _mean_score(windows_, parts, hop, a, b)
         share = talk_share(words, a, b)
         span = {"id": f"m{int(a):06d}", "kind": "music", "lane": "audio", "start_s": a, "end_s": b,
                 "label": "", "state": "auto", "who": "clippa",
                 "music": {"under_talk": share >= mc["talk_share"], "talk_share": share, "score": sc},
-                "match": None, "stems": None}
+                "match": match, "stems": None}
         span["fix"], span["why"] = decide(span, mc)
-        span["label"] = f"music {'under talk' if span['music']['under_talk'] else 'only'}"
+        kind = "under talk" if span["music"]["under_talk"] else "only"
+        more = f" and {len(match['also'])} more" if match and match.get("also") else ""
+        span["label"] = f"{song_name(match)}{more} {kind}" if match else f"music {kind}"
         span["review"] = span["fix"] == "cut" and b - a > mc["cut_review_s"]
         out.append(span)
     return out
+
+
+def songs_refs(cfg: dict) -> list[dict]:
+    from .songs import refs
+
+    return refs(cfg)
+
+
+def song_name(match: dict) -> str:
+    from .songs import name
+
+    return name(match)
+
+
+def match_runs(stream_dir: Path, found: list[list[float]], cfg: dict, src_id: dict | None, *,
+               cached_only: bool = False) -> dict:
+    """The song library's match for each stretch, by run_key: {key: match or None}. Cached in
+    music/matches.json for the library and source they were made with, so a rerun reads the
+    source only for stretches it hasn't matched. cached_only: none read (a dry run)."""
+    from .media import source_file
+    from .songs import Library, folder, refs, stamp
+
+    mc = cfg["music"]
+    if mc["matcher"] != "local" or not found:
+        return {}
+    # The library named from refs.json alone (the references whose clips are there, as Library
+    # loads them), so a dry run reads and writes no clip or print.
+    rs = [r for r in refs(cfg) if (folder(cfg) / f"{r['id']}.flac").exists()]
+    if not rs:
+        return {}
+    path = stem_dir(stream_dir) / "matches.json"
+    cache = jsonstate.read(path, {}) or {}
+    if not (cache.get("stamp") == stamp(rs) and cache.get("min") == mc["match_min"]
+            and same_source(cache.get("source"), src_id)):
+        cache = {}
+    known = dict(cache.get("spans") or {})
+    todo = [(a, b) for a, b in found if run_key(a, b) not in known]
+    if todo and not cached_only:
+        from .fingerprint import decode
+
+        try:
+            src = source_file(stream_dir)
+        except ClipperError as e:
+            print(f"song library: can't read the source to match ({e}); left unmatched", flush=True)
+            return {k: v for k, v in known.items() if v}
+        lib = Library(cfg)
+        t0 = time.time()
+        failed = 0
+        for a, b in todo:
+            try:
+                known[run_key(a, b)] = lib.identify(decode(src, a, b - a), mc["match_min"])
+            except subprocess.CalledProcessError:   # unread: unmatched, and tried again next run
+                failed += 1
+        if failed:
+            print(f"song library: ffmpeg couldn't read {failed} stretches of {src.name}; left unmatched",
+                  flush=True)
+        hits = sum(1 for a, b in todo if known.get(run_key(a, b)))
+        print(f"song library ({len(lib)} references): matched {hits} of {len(todo)} stretches "
+              f"in {time.time() - t0:.0f}s", flush=True)
+        stem_dir(stream_dir).mkdir(exist_ok=True)
+        jsonstate.write(path, {"stamp": lib.stamp, "min": mc["match_min"], "source": src_id,
+                               "spans": known, "at": now_iso()}, indent=None)
+    return {k: v for k, v in known.items() if v}
 
 
 def _mean_score(windows_: list[list[float]], parts: list[dict], hop: float, a: float, b: float) -> float:
@@ -569,7 +656,7 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
         return None
     if mc["detector"] != "tagger":
         raise ClipperError(f"[music] detector must be \"tagger\" or \"off\", not {mc['detector']!r}")
-    for k in ("strip", "under_talk", "music_only", "run_on", "separator"):
+    for k in ALLOWED:
         if mc[k] not in ALLOWED[k]:
             raise ClipperError(f"[music] {k} must be one of {', '.join(ALLOWED[k])}, not {mc[k]!r}")
     wins = windows(picked(stream_dir, cfg), mc["pad_s"])
@@ -589,7 +676,10 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
     words = load_words(stream_dir) if (stream_dir / "words.jsonl").exists() else []
     if dry_run:
         if fresh:
-            spans = keep_hand(spans_from(wins, cache["parts"], cache["hop_s"], words, mc), old.get("spans", []))
+            found = found_runs(wins, cache["parts"], cache["hop_s"], mc)
+            matches = match_runs(stream_dir, found, cfg, src_id, cached_only=True)
+            spans = keep_hand(spans_from(wins, cache["parts"], cache["hop_s"], words, mc, matches),
+                              old.get("spans", []))
             keep_stems(spans, old.get("spans", []), sdir, reuse=reuse_stems)
             split = sum(s["end_s"] - s["start_s"] + 2 * SPLIT_PAD_S for s in to_split(spans, mc))
             what = "scores cached, no tagger call" + (f"; split {length(split)}: {estimate(mc, 0, split)}"
@@ -597,6 +687,8 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
         else:
             what = f"tagger: {estimate(mc, secs, 0)}" + (
                 "; then Demucs on what gets erased or replaced" if mc["separator"] == "demucs" else "")
+        if mc["matcher"] == "local" and (n := len(songs_refs(cfg))):
+            what += f"; matched against {n} songs' references on this CPU (no cost)"
         print(f"{len(wins)} windows, {length(secs)} of picked audio; {what}")
         return None
     src = None if fresh else source_file(stream_dir)
@@ -612,7 +704,8 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
                  "where": tagged["where"], "source": src_id, "at": now_iso()}
         sdir.mkdir(exist_ok=True)
         jsonstate.write(sdir / "scores.json", cache, indent=None)
-    found = spans_from(wins, cache["parts"], cache["hop_s"], words, mc)
+    matches = match_runs(stream_dir, found_runs(wins, cache["parts"], cache["hop_s"], mc), cfg, src_id)
+    found = spans_from(wins, cache["parts"], cache["hop_s"], words, mc, matches)
     split_cost, split_done = None, []
     # Hand edits saved while the models ran must not be lost: the spans are built from the hand
     # spans read last, and written only if music.json still has those (checked under its lock).
@@ -629,7 +722,8 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
             split_cost = _add_cost(split_cost, cost)
             split_done = [s for s in spans if s.get("stems")]
         data = {"version": VERSION, "detector": mc["detector"], "model": MODEL, "windows": wins, "source": src_id,
-                "settings": {k: mc[k] for k in ("strip", "under_talk", "music_only", "mute_max_s", *SETTING_KEYS)},
+                "settings": {k: mc[k] for k in ("strip", "under_talk", "music_only", "mute_max_s", "claimed",
+                                                "matcher", "match_min", "allow", *SETTING_KEYS)},
                 "spans": spans, "at": now_iso(),
                 **({"modal": {"tag": modal_cost, "split": split_cost}} if modal_cost or split_cost else {})}
         with jsonstate.update(path, {}) as cur:

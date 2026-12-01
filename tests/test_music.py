@@ -14,6 +14,10 @@ def mc(defaults):
     return {**defaults["music"], "detector": "tagger", "strip": "all"}
 
 
+SONG = {"ref": "r0001", "title": "Jingle", "artist": "", "claimed": False, "score": 40}
+CLAIMED = {"ref": "r0002", "title": "Free Bird (Edit)", "artist": "Lynyrd Skynyrd", "claimed": True, "score": 90}
+
+
 def span(a, b, under=False, **kw):
     return {"id": f"m{int(a):06d}", "start_s": a, "end_s": b, "music": {"under_talk": under}, **kw}
 
@@ -60,6 +64,17 @@ def test_talk_share_leaves_out_sung_words():
     ({}, span(0, 8), "mute", "music_only auto"),
     ({}, span(0, 80), "cut", "music_only auto"),
     ({"music_only": "keep"}, span(0, 80), "keep", "music_only"),
+    # step 4: the song library's match
+    ({"strip": "identified"}, span(0, 30, under=True, match=SONG), "erase", "under talk, [music] under_talk"),
+    ({"strip": "identified"}, span(0, 8, match=SONG), "mute", "music_only auto"),
+    ({}, span(0, 30, under=True, match=CLAIMED), "erase", "a song claimed before, [music] claimed"),
+    ({"claimed": "mute"}, span(0, 30, under=True, match=CLAIMED), "mute", "[music] claimed"),
+    ({"claimed": "replace"}, span(0, 30, match=CLAIMED), "erase", "replace needs [music] library"),
+    ({"strip": "identified", "claimed": "keep"}, span(0, 80, match=CLAIMED), "keep", "[music] claimed"),
+    ({"allow": ["Free Bird (Edit)"]}, span(0, 30, under=True, match=CLAIMED), "keep", "cleared"),
+    ({"allow": ["free bird (edit) – lynyrd skynyrd"]}, span(0, 30, match=CLAIMED), "keep", "cleared"),
+    ({"allow": ["r0002"]}, span(0, 30, match=CLAIMED), "keep", "cleared"),
+    ({"allow": ["Something else"]}, span(0, 30, match=CLAIMED), "erase", "[music] claimed"),
 ])
 def test_the_fix_follows_the_settings(mc, change, s, fix, why):
     got, said = music.decide(s, {**mc, **change})
@@ -318,7 +333,7 @@ def test_doctor_asks_for_demucs_only_when_the_settings_split(defaults, monkeypat
 
     defaults["music"].update(detector="tagger", strip="off", run_on="local", separator="demucs")
     monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: None if name == "demucs" else object())
-    said = doctor.collect(doctor.check_music, defaults)
+    said = [s for s in doctor.collect(doctor.check_music, defaults) if s[1] == "music"]
     assert [s[0] for s in said] == ["OK", "WARN"] and "by hand" in said[1][2]
     defaults["music"]["strip"] = "all"     # under_talk erase: found spans split
     said = doctor.collect(doctor.check_music, defaults)
