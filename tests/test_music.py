@@ -351,3 +351,103 @@ def test_a_forced_pipeline_run_forces_the_music_check():
     wc = {"fast_lane": True, "notify": True}
     assert stages.argv("music", "kick-1", wc, force=True) == ["music", "kick-1", "--force"]
     assert stages.argv("music", "kick-1", wc) == ["music", "kick-1"]
+
+
+# ---------- step 3b: the cut applies the fixes ----------
+
+def stems_at(sdir, sid, a, b):
+    """Stem files for span sid, split for stream time a..b."""
+    sdir.mkdir(exist_ok=True)
+    for k in ("voice", "music"):
+        (sdir / f"{sid}.{k}.flac").write_bytes(b"x")
+    return {"start_s": a, "end_s": b, "voice": f"{sid}.voice.flac", "music": f"{sid}.music.flac"}
+
+
+def test_fixes_map_onto_a_cut_window(tmp_path):
+    sdir = tmp_path / "music"
+    spans = [{**span(10, 20), "fix": "erase", "stems": stems_at(sdir, "m000010", 9.5, 20.5)},
+             {**span(30, 40), "fix": "erase", "stems": None},           # no stems: muted
+             {**span(50, 60), "fix": "cut"},                             # muted until the cut can drop it
+             {**span(70, 80), "fix": "replace", "stems": stems_at(sdir, "m000070", 69.5, 80.5)},
+             {**span(90, 95), "fix": "keep"}]
+    fx = music.Fixes(spans, sdir)
+    assert [(f["start_s"], f["end_s"], f["applied"]) for f in fx.within(15, 100)] == [
+        (0.0, 5.0, "erase"), (15.0, 25.0, "mute"), (35.0, 45.0, "mute"), (55.0, 65.0, "erase")]
+    [e] = fx.edits(15, 25, 14.0)                         # seek on the keyframe 1 s before the window
+    assert (e.start, e.end, e.action, e.stem_at) == (1.0, 6.0, "erase", -4.5)
+    assert e.stem.endswith("m000010.voice.flac")
+    assert music.Fixes([{**span(90, 95), "fix": "keep"}], sdir).within(0, 100) == [] and not music.Fixes([], sdir)
+    with pytest.raises(ClipperError, match="no start_s"):
+        music.Fixes([{"id": "x", "fix": "mute", "start_s": None, "end_s": 3}], sdir)
+
+
+def test_fixes_follow_the_settings(tmp_path, defaults):
+    sdir = tmp_path / "kick-1"
+    sdir.mkdir()
+    jsonstate.write(sdir / "music.json", {"spans": [{**span(10, 20), "fix": "mute", "state": "auto"},
+                                                    {**span(30, 40), "fix": "mute", "state": "hand"}]})
+    cfg = {**defaults, "music": {**defaults["music"], "detector": "off", "strip": "all"}}
+    assert music.fixes(sdir, cfg) is None                             # the check off: the sound as it was
+    cfg["music"]["detector"] = "tagger"
+    assert [s["start_s"] for s in music.fixes(sdir, cfg).spans] == [10, 30]
+    cfg["music"]["strip"] = "off"                                    # only a hand edit still applies
+    assert [s["start_s"] for s in music.fixes(sdir, cfg).spans] == [30]
+    (sdir / "music.json").unlink()
+    assert music.fixes(sdir, cfg) is None
+    assert music.applied_note([]) == ""
+    assert music.applied_note([{"applied": "erase"}, {"applied": "mute"}]) == ", 2 music fixes (1 erased, 1 muted)"
+
+
+def test_a_clip_is_cut_again_when_its_fixes_change(tmp_path):
+    from clippa import cut
+
+    dst = tmp_path / "01_t1_x.mp4"
+    dst.write_bytes(b"v")
+    p, c = {"id": "t1"}, {"in_s": 10, "out_s": 40}
+    jsonstate.write(dst.with_suffix(".json"), {"id": "t1", "in_s": 10, "out_s": 40})
+    assert cut.unchanged_pick(dst, p, c) and cut.unchanged_pick(dst, p, c, [])
+    fixed = [{"id": "m000012", "start_s": 2.0, "end_s": 5.0, "fix": "mute", "applied": "mute"}]
+    assert not cut.unchanged_pick(dst, p, c, fixed)
+    jsonstate.write(dst.with_suffix(".json"), {"id": "t1", "in_s": 10, "out_s": 40, "music": fixed})
+    assert cut.unchanged_pick(dst, p, c, fixed) and not cut.unchanged_pick(dst, p, c)
+
+
+def test_a_shorts_signature_changes_only_with_fixes(defaults):
+    sc = defaults["shorts"]
+    layouts = {"full": {"panels": []}}
+    args = (sc, "libx264", 10.0, 40.0, [[0.0, 30.0, "full"]], layouts)
+    assert shorts.short_signature(*args) == shorts.short_signature(*args, music=[])
+    assert shorts.short_signature(*args) != shorts.short_signature(*args, music=[{"id": "m1", "applied": "mute"}])
+
+
+def crossings(path, a, b, rate=8000):
+    """Sign changes per second of path's audio over a..b: twice its pitch, near 0 when silent."""
+    raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file",
+                          "-i", str(path), "-ss", str(a), "-t", str(b - a), "-ac", "1", "-ar", str(rate),
+                          "-f", "s16le", "-"], check=True, capture_output=True).stdout
+    vals = [int.from_bytes(raw[i:i + 2], "little", signed=True) for i in range(0, len(raw) - 1, 2)]
+    loud = [v for v in vals if abs(v) > 300]
+    if len(loud) < len(vals) / 4:
+        return 0.0
+    return sum((x < 0) != (y < 0) for x, y in zip(loud, loud[1:])) / (b - a)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_the_cut_plays_the_voice_stem_over_an_erase_and_silences_a_mute(tmp_path):
+    from clippa import cut
+
+    ff = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    src, sdir = tmp_path / "source.mp4", tmp_path / "music"
+    subprocess.run([*ff, "-f", "lavfi", "-i", "testsrc=size=64x64:rate=10:d=6", "-f", "lavfi", "-i",
+                    "sine=f=440:d=6:sample_rate=48000", "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(src)],
+                   check=True)
+    st = stems_at(sdir, "m000002", 1.5, 4.5)
+    subprocess.run([*ff, "-f", "lavfi", "-i", "sine=f=1200:d=3:sample_rate=44100", "-ac", "2",
+                    str(sdir / st["voice"])], check=True)
+    fx = music.Fixes([{**span(2, 4), "fix": "erase", "stems": st}, {**span(4.5, 5.5), "fix": "mute"}], sdir)
+    dst = tmp_path / "out.mp4"
+    cut.ffmpeg_cut(src, dst, 0.0, 6.0, "copy", 0, fixes=fx)
+    assert 800 < crossings(dst, 0.5, 1.5) < 960            # the source's 440 Hz
+    assert 2300 < crossings(dst, 2.5, 3.5) < 2500          # the stem's 1200 Hz, the source gone
+    assert crossings(dst, 4.7, 5.3) == 0.0                 # muted
+    assert not list(tmp_path.glob("out.audio*"))           # the graph's files are cleaned up

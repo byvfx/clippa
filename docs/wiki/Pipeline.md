@@ -124,7 +124,13 @@ after segments, finds the music before the cut (#396):
   replace stretches get voice and music stems in `music/` (`<id>.voice.flac`, `<id>.music.flac`),
   split again when their files go missing. Gaps in a recording's timestamps are read as silence,
   so the times line up with the transcript.
-- Nothing changes the sound yet: the cut applying the fixes comes next.
+- The cut applies the fixes, in the same pass as the `[bleep]` words, to segments, clips and
+  Shorts (compilations are joined from the segments): `mute` silences the stretch, and `erase`
+  plays its voice stem instead of the sound (muted where there are no stems). Until the cut can
+  drop a stretch of video, `cut` mutes it, and `replace` erases until there is a library. Each
+  video's sidecar (and a Short's entry in `shorts.json`) lists the fixes in it under `music`, in
+  its own time; a clip or Short whose fixes change is cut again. With `detector = "off"` nothing
+  changes the sound, and with `strip = "off"` only stretches set by hand do.
 
 It runs on a Modal GPU (`[music] run_on = "modal"`, an L4: about a cent an hour of picked audio,
 plus a cold start; deploy once with `clippa music --deploy`), or on this machine

@@ -12,6 +12,11 @@ Developing#releases.
 
 ### 2026-11
 
+- 11-30: The cut applies the music check's fixes (#396): segments, clips and Shorts come out with
+  each stretch in `music.json` muted, or erased under the voices with its Demucs voice stem, in
+  the same audio pass as the bleeps. `cut` mutes until the cut can drop a stretch, and `replace`
+  erases until there is a library. A clip or Short whose fixes change is cut again. Nothing
+  changes while `[music] detector` is off (wiki Pipeline#music).
 - 11-30: `clippa music <stream>`, a new stage after segments, finds the music in the segments and
   picks that will go out (a music tagger, on Modal or this machine) and writes a fix for each
   stretch to `music.json`: erase it under the voices, mute, cut or keep, from `[music] strip`,

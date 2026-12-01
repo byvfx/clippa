@@ -20,7 +20,8 @@ a span set by hand (state "hand") wins and survives reruns. Erase and replace ne
 voice stem: Demucs splits those spans only, cached in music/<id>.voice.flac and .music.flac.
 The scores are cached too (music/scores.json), so a change of settings re-reads them
 without a model call; --force scores again. Nothing here changes the sound: the cut applies
-the fixes (step 3b).
+the fixes (Fixes, below: mute, and erase with the voice stem; cut and replace for now as mute
+and erase), in the audio pass clippa/audioedit.py builds with the bleeps.
 """
 from __future__ import annotations
 
@@ -235,11 +236,7 @@ def keep_stems(new: list[dict], old: list[dict], sdir: Path, *, reuse: bool = Tr
     span moved since was split for other times). reuse False (another source, or --force): none
     are kept."""
     def fits(st, s: dict) -> bool:
-        return (isinstance(st, dict)
-                and all(isinstance(st.get(k), str) and (sdir / st[k]).exists() for k in ("voice", "music"))
-                and isinstance(st.get("start_s"), (int, float)) and isinstance(st.get("end_s"), (int, float))
-                and st["start_s"] <= max(0.0, s["start_s"] - SPLIT_PAD_S) + 0.01
-                and st["end_s"] >= s["end_s"] + SPLIT_PAD_S - 0.01)
+        return stems_fit(st, s, sdir)
 
     by_id = {s["id"]: s for s in old if s.get("stems")} if reuse else {}
     for s in new:
@@ -248,6 +245,15 @@ def keep_stems(new: list[dict], old: list[dict], sdir: Path, *, reuse: bool = Tr
         o = by_id.get(s["id"])
         if o and o["start_s"] == s["start_s"] and o["end_s"] == s["end_s"] and fits(o["stems"], s):
             s["stems"] = o["stems"]
+
+
+def stems_fit(st, s: dict, sdir: Path) -> bool:
+    """Whether stems `st` are there and cover span `s` and its SPLIT_PAD_S."""
+    return (isinstance(st, dict)
+            and all(isinstance(st.get(k), str) and (sdir / st[k]).exists() for k in ("voice", "music"))
+            and isinstance(st.get("start_s"), (int, float)) and isinstance(st.get("end_s"), (int, float))
+            and st["start_s"] <= max(0.0, s["start_s"] - SPLIT_PAD_S) + 0.01
+            and st["end_s"] >= s["end_s"] + SPLIT_PAD_S - 0.01)
 
 
 def source_id(stream_dir: Path) -> dict | None:
@@ -276,6 +282,84 @@ def same_source(was, now: dict | None) -> bool:
 
 def _hand(spans) -> list[dict]:
     return [s for s in spans or [] if isinstance(s, dict) and s.get("state") == "hand"]
+
+
+# ---------- the cut applies them (step 3b) ----------
+
+# What the cut does for each fix. replace erases until there's a library to lay under it (step 4);
+# cut mutes until the cut can drop a stretch of video (step 3c). An erase with no stems mutes.
+APPLIED = {"mute": "mute", "cut": "mute", "erase": "erase", "replace": "erase"}
+
+
+class Fixes:
+    """music.json's fixes as the cut applies them, to any stretch of the stream."""
+
+    def __init__(self, spans: list[dict], sdir: Path):
+        self.sdir = sdir
+        self.spans = []
+        for s in spans:
+            if s.get("fix") not in APPLIED:
+                continue
+            if not (isinstance(s.get("start_s"), (int, float)) and isinstance(s.get("end_s"), (int, float))):
+                raise ClipperError(f"music.json: a span to {s['fix']} has no start_s/end_s: {s}")
+            self.spans.append(s)
+        self.spans.sort(key=lambda s: s["start_s"])
+
+    def __bool__(self) -> bool:
+        return bool(self.spans)
+
+    def _over(self, start: float, end: float):
+        for s in self.spans:
+            a, b = max(start, s["start_s"]), min(end, s["end_s"])
+            if b - a < 0.01:
+                continue
+            how = APPLIED[s["fix"]]
+            if how == "erase" and not stems_fit(s.get("stems"), s, self.sdir):
+                how = "mute"
+            yield s, a, b, how
+
+    def within(self, start: float, end: float) -> list[dict]:
+        """The fixes over [start, end) of the stream, in the item's time (0 = start): what the
+        cut of it applies, for its sidecar (and whether it has to be cut again)."""
+        return [{"id": s["id"], "start_s": round(a - start, 3), "end_s": round(b - start, 3),
+                 "fix": s["fix"], "applied": how} for s, a, b, how in self._over(start, end)]
+
+    def edits(self, start: float, end: float, seek: float) -> list:
+        """The audio edits for a cut of [start, end), on a clock where stream time `seek` is 0."""
+        from .audioedit import Edit
+
+        out = []
+        for s, a, b, how in self._over(start, end):
+            if how == "erase":
+                st = s["stems"]
+                out.append(Edit(a - seek, b - seek, "erase", "music", stem=str(self.sdir / st["voice"]),
+                                stem_at=st["start_s"] - seek))
+            else:
+                out.append(Edit(a - seek, b - seek, "mute", "music"))
+        return out
+
+
+def fixes(stream_dir: Path, cfg: dict) -> Fixes | None:
+    """What the cut applies from music.json (cfg resolved for the stream), or None: the check is
+    off, or there's nothing to change. [music] strip = "off" applies only what was set by hand."""
+    mc = cfg["music"]
+    if mc["detector"] == "off":
+        return None
+    spans = (jsonstate.read(music_json(stream_dir), {}) or {}).get("spans") or []
+    if mc["strip"] == "off":
+        spans = _hand(spans)
+    return Fixes(spans, stem_dir(stream_dir)) or None
+
+
+def applied_note(found: list[dict]) -> str:
+    """`, 2 music fixes (1 erased, 1 muted)` for a cut's line, or nothing."""
+    if not found:
+        return ""
+    n = {"erase": 0, "mute": 0}
+    for f in found:
+        n[f["applied"]] += 1
+    parts = [f"{n['erase']} erased"] * bool(n["erase"]) + [f"{n['mute']} muted"] * bool(n["mute"])
+    return f", {len(found)} music fix{'es' if len(found) > 1 else ''} ({', '.join(parts)})"
 
 
 # ---------- the models ----------

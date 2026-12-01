@@ -101,7 +101,8 @@ def three_shorts(tmp_path, monkeypatch, defaults):
     monkeypatch.setattr(shorts, "with_examples", lambda layouts, c: layouts)
     seen = {}
 
-    def render(stream_dir, cfg, src, words, bl, layouts, scenes, a, b, work, key, dst, codec, faces, tight):
+    def render(stream_dir, cfg, src, words, bl, layouts, scenes, a, b, work, key, dst, codec, faces, tight,
+               fixes=None):
         seen[key] = tight
         dst.write_bytes(b"x")
         return 0, 0, {"input_lufs": -20.0}, [], round(b - a, 3)
