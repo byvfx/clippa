@@ -280,6 +280,14 @@ def cut_before(stage: str, wc: dict) -> tuple[str, tuple[str, ...]] | None:
     return stages.cut_before(stage, wc)
 
 
+def review_due(cfg: dict, stream_dir: Path) -> bool:
+    """A review stage was skipped for want of Kitsu, which is set up now: `clippa run` would send
+    it, though waiting() reads the skip as done (#434)."""
+    stages = jsonstate.read_or(stream_dir / "run.json", {}).get("stages") or {}
+    return (any(stages.get(s, {}).get("note") == NO_KITSU for s in REVIEW_STAGES)
+            and kitsu_on(cfg, stream_dir))
+
+
 def waiting(cfg: dict, stream_dir: Path, lane: str | None = None) -> bool:
     """Has this stream stages left to run (in that lane)?"""
     run = Run(stream_dir, cfg["worker"])

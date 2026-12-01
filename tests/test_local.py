@@ -435,7 +435,7 @@ def test_one_bad_file_doesnt_stop_the_others(cfg, tmp_path, monkeypatch, capsys)
             raise ClipperError("bad.mkv: no video stream")
         return 1920, 1080
     monkeypatch.setattr(media, "size", size)
-    with pytest.raises(ClipperError, match=r"1 file not imported \(bad.mkv\); the rest are in"):
+    with pytest.raises(ClipperError, match=r"1 not imported \(bad.mkv\); the rest are in"):
         fetch(cfg, [str(bad), str(good)])
     assert "bad.mkv: not imported" in capsys.readouterr().out
     (d,) = cfg["paths"]["streams"].iterdir()
@@ -452,7 +452,7 @@ def test_an_unreadable_file_doesnt_stop_the_others(cfg, tmp_path, monkeypatch, c
             raise PermissionError(13, "Permission denied")
         return real(p)
     monkeypatch.setattr(local, "fingerprint", fingerprint)
-    with pytest.raises(ClipperError, match=r"1 file not imported \(bad.mkv\)"):
+    with pytest.raises(ClipperError, match=r"1 not imported \(bad.mkv\)"):
         fetch(cfg, [str(bad), str(good)])
     assert "bad.mkv: not imported: Permission denied" in capsys.readouterr().out
     (d,) = cfg["paths"]["streams"].iterdir()
@@ -523,6 +523,52 @@ def test_one_streams_error_doesnt_stop_the_other_runs(cfg, tmp_path, runs, monke
         fetch(cfg, [str(video(tmp_path, "a.mkv", b"a" * 5000)), str(video(tmp_path, "b.mkv", b"b" * 5000))],
               run=True, yes=True)
     assert len(runs) == 2
+
+
+def test_an_empty_folder_doesnt_stop_the_files_beside_it(cfg, tmp_path, capsys):
+    # Copilot on #476: a folder with no videos is one failure, not the whole fetch
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(ClipperError, match=r"1 not imported \(empty\); the rest are in"):
+        fetch(cfg, [str(video(tmp_path)), str(empty)])
+    assert "empty: not imported: empty: no video files" in capsys.readouterr().out
+    assert len(list(cfg["paths"]["streams"].iterdir())) == 1
+    with pytest.raises(ClipperError, match="no video files in that folder"):  # on its own: as before
+        fetch(cfg, empty)
+
+
+@pytest.mark.parametrize("error", [ClipperError("broken"), ValueError("bad toml"), OSError(5, "I/O error")])
+def test_any_streams_run_error_leaves_the_others(cfg, tmp_path, runs, monkeypatch, error):
+    # Copilot on #476: a broken stream config.toml is a ValueError (TOMLDecodeError)
+    from clippa import worker
+
+    def run_stream(c, d, *a, **kw):
+        runs.append(d.name)
+        if len(runs) == 1:
+            raise error
+        return True
+    monkeypatch.setattr(worker, "run_stream", run_stream)
+    with pytest.raises(ClipperError, match="stopped"):
+        fetch(cfg, [str(video(tmp_path, "a.mkv", b"a" * 5000)), str(video(tmp_path, "b.mkv", b"b" * 5000))],
+              run=True, yes=True)
+    assert len(runs) == 2
+
+
+def test_run_sends_a_no_kitsu_stream_to_review_once_kitsu_is_set_up(cfg, tmp_path, runs, monkeypatch, capsys):
+    # Copilot on #476: waiting() reads the no-Kitsu skip as done; `clippa run` would still send it
+    from clippa import worker
+    fetch(cfg, video(tmp_path))
+    (d,) = cfg["paths"]["streams"].iterdir()
+    jsonstate.write(d / "run.json", {"status": "done", "stages": {"review": {"status": "skipped",
+                                                                             "note": worker.NO_KITSU}}})
+    monkeypatch.setattr(worker, "waiting", lambda c, d, lane=None: False)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
+    monkeypatch.setattr(worker, "kitsu_on", lambda c, d: False)
+    fetch(cfg, video(tmp_path), run=True)
+    assert runs == [] and "nothing left to run" in capsys.readouterr().out
+    monkeypatch.setattr(worker, "kitsu_on", lambda c, d: True)  # [review] host set now
+    fetch(cfg, video(tmp_path), run=True)  # nothing to spend: no question, no --yes needed
+    assert runs == [d.name] and "to send to review" in capsys.readouterr().out
 
 
 def test_yes_goes_with_run(cfg, tmp_path, runs):

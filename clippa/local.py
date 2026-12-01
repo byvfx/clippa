@@ -246,12 +246,17 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
     return d
 
 
-def videos(paths: list[str]) -> list[Path]:
+def videos(paths: list[str]) -> tuple[list[Path], list[str]]:
     """The files `clippa fetch <path>...` imports: each file as given, and every video file
-    directly in each folder (not its subfolders), by name; each file once."""
+    directly in each folder (not its subfolders), by name; each file once. And the folders that
+    gave none (empty, or unlistable), said and passed over so the rest still go in; a lone one raises."""
     out: list[Path] = []
+    failed: list[str] = []
     for p in map(Path, paths):
-        if p.is_dir():
+        if not p.is_dir():
+            out.append(p)
+            continue
+        try:
             try:
                 found = sorted(f for f in p.iterdir() if f.suffix.lower() in VIDEO_EXTS
                                and not f.name.startswith(".") and f.is_file())
@@ -259,9 +264,13 @@ def videos(paths: list[str]) -> list[Path]:
                 raise ClipperError(f"{p.name}: couldn't list that folder ({e.strerror or e})") from None
             if not found:
                 raise ClipperError(f"{p.name}: no video files in that folder ({', '.join(VIDEO_EXTS)})")
-            out += found
-        else:
-            out.append(p)
+        except ClipperError as e:
+            if len(paths) == 1:
+                raise
+            print(f"{p.name}: not imported: {e}")
+            failed.append(p.name)
+            continue
+        out += found
     seen: set[Path] = set()
     unique = []
     for f in out:
@@ -269,22 +278,23 @@ def videos(paths: list[str]) -> list[Path]:
         if key not in seen:
             seen.add(key)
             unique.append(f)
-    return unique
+    return unique, failed
 
 
 def fetch_all(cfg: dict, paths: list[str], how: str = "copy", title: str = "",
               started: str = "") -> tuple[list[Path], list[str]]:
     """Import every file `paths` names (videos()): (their stream folders, the names of the files
-    that failed). One failure is reported and the rest still imported; a single file's raises."""
-    files = videos(paths)
+    and folders that failed). One failure is reported and the rest still imported; a single
+    file's raises."""
+    files, failed = videos(paths)
     if len(files) > 1 and (title or started):
         raise ClipperError("--title and --started are for one file; fetch the others on their own")
-    done, failed = [], []
+    done = []
     for f in files:
         try:
             d = fetch(cfg, str(f), how, title, started)
         except (ClipperError, OSError) as e:  # a locked or unreadable file: the others still go in
-            if len(files) == 1:
+            if len(files) == 1 and not failed:
                 if isinstance(e, OSError):
                     raise ClipperError(f"{f.name}: couldn't read it ({e.strerror or e})") from None
                 raise

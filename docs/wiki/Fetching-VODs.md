@@ -18,7 +18,7 @@ is already there.
 mpg, wmv) and makes it a stream: `local-<file name>-<hash>`, with the video as `source.<ext>`
 and a `meta.json`. There's no chat, so picks lean on the transcript and the audio. Give several
 files, or a folder (every video directly in it, not its subfolders), and each becomes a stream of
-its own; one that fails is reported and the others are still imported.
+its own; one that fails (or a folder with no videos) is reported and the others are still imported.
 
 ```bash
 clippa --show kino fetch "D:/vods/Kino Night 12.mkv" --started 2026-11-24T20:00
@@ -33,7 +33,7 @@ clippa --show kino fetch D:/vods/november --run   # every video in the folder, t
 | `--link` / `--move` | hardlink or move the file into the stream folder instead of copying it. A hardlink needs the same drive as the streams folder |
 | `--title` | the title (default: the file name); one file only |
 | `--started` | when it was streamed, an ISO date or time, in the show's `[schedule] timezone` unless it says otherwise (default: the video's own creation date, else the file's); one file only |
-| `--run` | then `clippa run` each stream with stages left, once you say yes to the estimate: the hours of video times what the last 15 streams cost an hour (`costs.jsonl`) |
+| `--run` | then `clippa run` each stream with stages left, once you say yes to the estimate: the hours of video times what the last 15 streams cost an hour (`costs.jsonl`). A stream run without Kitsu, now that it's set up, is sent to review without asking: that costs nothing |
 | `--yes` | with `--run`: run without asking (needed where nothing can answer, like a scheduled task) |
 
 Without `--started`, the import says which date it took and where from. A video's creation date

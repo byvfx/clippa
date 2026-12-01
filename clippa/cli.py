@@ -204,7 +204,7 @@ def _fetch_file(cfg: dict, args: argparse.Namespace) -> bool:
     if run and dirs:
         _run_imported(cfg, args, dirs, yes)
     if failed:
-        raise ClipperError(f"{len(failed)} file{'s' * (len(failed) > 1)} not imported ({', '.join(failed)}); "
+        raise ClipperError(f"{len(failed)} not imported ({', '.join(failed)}); "
                            + ("the rest are in" if dirs else "none were"))
     return True
 
@@ -214,17 +214,24 @@ def _run_imported(cfg: dict, args: argparse.Namespace, dirs: list[Path], yes: bo
     estimate is shown and said yes to (--yes says it)."""
     from . import costs, worker
 
-    todo = [d for d in dirs if worker.waiting(cfg, d)]
+    paid = [d for d in dirs if worker.waiting(cfg, d)]
+    # done without Kitsu, which is set up now: only the review is left, and it costs nothing
+    review = [d for d in dirs if d not in paid and worker.review_due(cfg, d)]
+    todo = [d for d in dirs if d in paid or d in review]
     if not todo:
         print("nothing left to run: every stage of these is done")
         return
-    hours = sum(jsonstate.read_or(d / "meta.json", {}).get("duration_s") or 0 for d in todo) / 3600
-    rate = costs.usd_per_hour(cfg)
-    what = f"{len(todo)} stream{'s' * (len(todo) > 1)}, {hours:.1f} h of video"
-    print(f"run {what}: " + (f"about ${rate[0] * hours:.2f} (${rate[0]:.2f} an hour, the last "
-                             f"{rate[1]} streams' average)" if rate else
-                             "no cost history to estimate from yet; the model calls and transcription cost money"))
-    if not yes:
+    if review:
+        print(f"{len(review)} to send to review (Kitsu is set up now): {', '.join(d.name for d in review)}")
+    if paid:
+        hours = sum(jsonstate.read_or(d / "meta.json", {}).get("duration_s") or 0 for d in paid) / 3600
+        rate = costs.usd_per_hour(cfg)
+        what = f"{len(paid)} stream{'s' * (len(paid) > 1)}, {hours:.1f} h of video"
+        print(f"run {what}: " + (f"about ${rate[0] * hours:.2f} (${rate[0]:.2f} an hour, the last "
+                                 f"{rate[1]} streams' average)" if rate else
+                                 "no cost history to estimate from yet; the model calls and transcription "
+                                 "cost money"))
+    if paid and not yes:
         if not sys.stdin.isatty():
             raise ClipperError("--run asks before spending; add --yes to run without asking")
         if input("run them? [y/N]: ").strip().lower() not in ("y", "yes"):
@@ -236,7 +243,8 @@ def _run_imported(cfg: dict, args: argparse.Namespace, dirs: list[Path], yes: bo
         try:
             if not worker.run_stream(cfg, d, config_path(args)):
                 failed.append(d.name)
-        except (worker.Busy, ClipperError) as e:  # one stream's trouble doesn't stop the others
+        except (worker.Busy, ClipperError, OSError, ValueError) as e:  # (a broken config.toml is a
+            # ValueError): one stream's trouble doesn't stop the others
             print(f"{d.name}: {e}")
             failed.append(d.name)
     if failed:
