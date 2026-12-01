@@ -154,7 +154,7 @@ can be undone from their toast for 10 s or from "Undo…" under **⋯** (the las
 Kitsu too, and an item already on YouTube keeps its live text (change it in Studio), except its
 title: undoing a title change made while it was up renames the video back on YouTube (one made
 before the upload is undone in Kitsu alone). Not on
-the list: the cover editor, faces, cast, and a retake already started (undo puts the item's
+the list: the cover editor, faces, cast, the [Music list](#music), and a retake already started (undo puts the item's
 status back; the retake still runs).
 
 What costs money says so first. A retake note says what a retake costs (the average of the
@@ -170,6 +170,31 @@ Titles, descriptions, hashtags and cover words are checked as you type ("hosts",
 swearing, YouTube's length limits with the show prefix), and cards with a problem carry a ⚠
 badge. The badge counts the [pre-flight checks](Review#pre-flight-checks)' findings too (a face cut
 off, the wrong person on the cover), and the item's window lists them under **Checks**.
+
+## Music
+
+Once the [music check](Pipeline#music) has run on a stream, a card with music in it carries a music-note
+badge with the number of stretches: red when a song the library knows, or one YouTube claimed before,
+is left in; "…" when a change is saved but not cut again yet. Hover it for the list. The
+**Music** status filter (under **Filters**) shows every item with music, across streams.
+
+The item window lists the stretches under **Music**, one row each: where it plays in this video
+(hover for the stream's time), the song (or "music"), whether someone talks over it, its fix and
+why. **Fixed** plays it in the video as it was cut; **Original** plays the stream's own audio for
+it, a second either side (made once into `music/listen/` and kept). On a phone, start the video
+first and Fixed jumps to the stretch.
+
+Change a row's fix (erase keeps the voices, mute silences talk too, cut drops it from a Short and
+mutes it elsewhere until segments and clips can drop time, keep leaves it) and **Save music fixes**:
+the change goes into `music.json` as set by hand, so a rerun keeps it, and `clippa retake` cuts
+again every video over that stretch that isn't up yet. No model calls: only a new erase splits its
+stems first, and reads the stream's picked audio again if the picks changed since the check ran
+(Modal, cents). A stretch saved but not cut again (that run failed) shows so, and Save cuts it again. Each video comes back for review as a new Kitsu revision with a
+"[clippa] Retake applied: muted 1:40-2:10 ... (was erase)" note, and on the Retakes tab. Until
+then `clippa schedule` leaves those videos out ("a music fix not cut yet"), even approved ones, so
+none goes up with the old sound. A compilation is joined again from its segments' new files; one
+whose segment over the stretch is up already stays as it is. A video that's on YouTube already
+can't be cut again: its rows link to its claims in Studio, where Erase song keeps the link and views.
 
 ## Cover editor
 

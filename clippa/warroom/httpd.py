@@ -36,6 +36,7 @@ from .investigations import investigations_get
 from .keys import keys_check, keys_get
 from .logview import log_tail
 from .lowres import _lowres_prewarm, _lowres_worker, lowres_status
+from .music import music_original, music_save
 from .news import news_context, news_dismiss, news_get, news_search
 from .review import (
     _check,
@@ -130,6 +131,7 @@ GET_API = {
     "/api/chat/buddies": lambda cfg, qs: chat_buddies(cfg),
     "/api/chat/themes": lambda cfg, qs: chat_themes(cfg),
     "/api/keys": lambda cfg, qs: keys_get(cfg),
+    "/api/music/original": lambda cfg, qs: music_original(cfg, _q(qs, "stream"), _q(qs, "id")),
 }
 
 POST_API = {
@@ -160,6 +162,7 @@ POST_API = {
     "/api/chat/card": chat_card,
     "/api/chat/pick": chat_pick,
     "/api/keys/check": keys_check,
+    "/api/music": music_save,
     "/api/openrouter/refresh": lambda cfg, body: openrouter_budget.status(cfg, fresh=True),
     "/api/openrouter/warn": lambda cfg, body: openrouter_budget.set_warn(cfg, body.get("pct")),
     "/api/openrouter/limit": lambda cfg, body: openrouter_budget.apply_limit(
@@ -358,10 +361,11 @@ class Handler(BaseHTTPRequestHandler):
     def send_media(self, rel: str):
         path = (self.streams_root / rel).resolve()
         if self.streams_root not in path.parents or not path.is_file() \
-                or path.suffix.lower() not in (".mp4", ".jpg", ".png", ".srt"):
+                or path.suffix.lower() not in (".mp4", ".jpg", ".png", ".srt", ".m4a"):
             return self.send_json({"error": "not found"}, 404)
         size = path.stat().st_size
-        ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        ctype = ("audio/mp4" if path.suffix.lower() == ".m4a"   # not in every platform's mimetypes
+                 else mimetypes.guess_type(path.name)[0] or "application/octet-stream")
         start, end, partial = 0, size - 1, False
         rng = self.headers.get("Range")
         if rng and rng.startswith("bytes="):

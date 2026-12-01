@@ -4,7 +4,7 @@ One stream in, a reviewed set of videos out:
 flowchart TB
   subgraph find ["1. Find the moments"]
     direction LR
-    rec["fetch / record"] --> sig["signals"] --> tr["transcribe"] --> sc["score"] --> seg["segments"]
+    rec["fetch / record"] --> sig["signals"] --> tr["transcribe"] --> sc["score"] --> seg["segments"] --> mu["music"]
   end
   subgraph make ["2. Make the videos"]
     direction LR
@@ -56,6 +56,8 @@ A shorter stream keeps the numbers as set. This is the same scaling the
   log) instead of being dropped for length. With `[segments] score = true` (off by default) one
   more call scores each cut segment 1-10 as its own upload, from the segment and the show's
   record per topic; see [Segment scores](Pipeline#segment-scores).
+- **music**: finds the music in what will go out and picks a fix for each stretch, before
+  anything is cut (`music.json`; off by default, see [Music](Pipeline#music)).
 - **faces**: who is on screen, by face, over every keyframe (CPU, `clippa faces`): groups named
   against known faces kept for every show ([Faces](Faces)). The worker runs it after the fast
   lane, before the slow cut.
@@ -96,6 +98,88 @@ land. To put one Short's pauses back:
 `clippa review publish <stream> --only shorts`. Tried on the test stream on 2026-11-09: about
 1.5 s out of a 30-40 s Short at these settings.
 
+## Music
+
+Music in an upload brings Content ID claims: a song blocks it in some countries or takes its
+money ([claims](YouTube-channel#claims) lists what is up). `clippa music <stream>`, the stage
+after segments, finds the music before the cut (#396):
+
+- It reads only what will go out: the segments to cut, the picks and their Shorts' windows (as
+  the Shorts grow them, or a retake set them), each `[music] pad_s` (5 s) past its ends, and scores every half second for music with a music tagger (PANNs CNN14).
+  Stretches over `threshold` (0.3), joined across gaps under `gap_s` (3 s) and at least `min_s`
+  (4 s) long, are music. One with talk over more than `talk_share` (30%) of it is *under talk*.
+- Each stretch is looked up in the [song library](Pipeline#the-song-library) (`[music] matcher =
+  "local"`), and named when it's a song it knows.
+- Each stretch gets a fix in `music.json`, from `[music] strip`: `off` (the default) only lists
+  them; `all` gives every stretch its fix; `identified` only the songs the library named, the
+  rest left in. A song the library learned from a claim gets `claimed` (`erase`; or `mute`,
+  `replace`, `keep`), whatever else is set. Music in `[music] allow` (a library id like `"r0007"`,
+  a title, or `"title - artist"`) is always left in. A stretch can hold several songs (a
+  break's playlist): the stretch is what gets the fix, so one claimed song in it makes it `claimed`,
+  and `allow` leaves it in only when every song in it is cleared. Otherwise music under talk gets `under_talk` (`erase`:
+  keep the voices and drop the music, with Demucs splitting the two; or `mute`, `replace`,
+  `keep`) and music alone gets `music_only` (`auto`: muted up to `mute_max_s`, 10 s, cut out when
+  longer; or `cut`, `mute`, `replace`, `keep`). A cut over `cut_review_s` (60 s) is flagged to
+  check by ear. Erase and replace need `separator = "demucs"` (else they mute); replace needs a
+  `library` (else it erases).
+- A stretch set by hand (`"state": "hand"` in `music.json`) wins: a rerun keeps it and drops
+  what it found over it, even one saved while the stage runs. One set to erase or replace while
+  `separator = "none"` gets no stems, and the report says so. The scores are kept in
+  `music/scores.json`, so changing a setting and running again costs nothing (the source can be
+  gone by then); `--force`, or a new source (a re-download, a `--fixup`), scores again. Erase and
+  replace stretches get voice and music stems in `music/` (`<id>.voice.flac`, `<id>.music.flac`),
+  split again when their files go missing. Gaps in a recording's timestamps are read as silence,
+  so the times line up with the transcript.
+- The cut applies the fixes, in the same pass as the `[bleep]` words, to segments, clips and
+  Shorts (compilations are joined from the segments): `mute` silences the stretch, and `erase`
+  plays its voice stem instead of the sound (muted where there are no stems). A Short drops a
+  `cut` stretch, as it drops a pause (an edge inside a word moves out of it, onto whole frames;
+  lyrics inside it leave the captions; the review card's Tightened line says "music, 14.0 s"),
+  unless that would leave it under `[shorts] min_s` (then it's muted); segments and clips mute it until they
+  can drop time (#309). `replace` erases until there is cleared music to lay under it (`[music] library`, later). Each
+  video's sidecar (and a Short's entry in `shorts.json`) lists the fixes in it under `music`, in
+  its own time. The cut doesn't rerun when `music.json` changes: the next `clippa cut` (or
+  `clippa shorts`) cuts again a clip or Short whose fixes changed, and every segment. With `detector = "off"` nothing
+  changes the sound, and with `strip = "off"` only stretches set by hand do.
+- The war room shows each item's stretches, plays them fixed and as the stream had them, and
+  sets a fix by hand, which cuts that video again ([War room](War-room#music)).
+
+### The song library
+
+The music check names a stretch when it's a song Clippa has heard before (#396). The library is
+`[paths] music_refs` (`music_refs/`, beside `claims/`, every show's): a short clip of each song
+(`<id>.flac`) and what it is, in `refs.json`.
+
+- `clippa songs learn` adds a reference for each music claim imported with
+  [`clippa claims import`](YouTube-channel#claims), read from the uploaded video's own file at the
+  claim's times (Studio gives them in the video's time). Each claim is learned once; released ones
+  too, since a song once claimed is still a song. A claim whose video Clippa didn't upload, or
+  whose file is gone, is skipped and listed. Studio's "composition" (a publisher's claim with no
+  song title) becomes an unnamed song, one per claim. `--dry-run` lists what it would learn.
+- `clippa songs add <file or stream> --start 1:02:03 --end 1:02:45 --title ... --artist ...` adds
+  one by hand (a stream reads its source video). `clippa songs list` (`--json`) and
+  `clippa songs remove r0007`.
+- Matching is audio fingerprints on this machine's CPU, at no cost: the loudest points of the
+  sound, in pairs, found again under talk and in another stream. A stretch matches when
+  `[music] match_min` (20) of them line up; on the claims of 2026-11-23, two different songs
+  scored under 10 and the same song from another stream 25 and up. It knows only the part of a
+  song a reference holds (a claim covers 20 s to a few minutes of it), so each claim learned
+  covers more. The matches are kept in `music/matches.json` and read the source again only for
+  new stretches, or when the library changes.
+
+`clippa doctor` says how many songs the library has, and warns when `strip = "identified"` would
+find nothing to strip.
+
+### Where it runs
+
+It runs on a Modal GPU (`[music] run_on = "modal"`, an L4: about a cent an hour of picked audio,
+plus a cold start; deploy once with `clippa music --deploy`), or on this machine
+(`run_on = "local"`: `uv sync --extra music`, CUDA if there is one, else the CPU, much slower).
+`[music] detector = "tagger"` turns it on (the worker runs it on every stream when `music` is in
+`[worker] stages`, as it is by default); `clippa music <stream> --dry-run` says how much audio it
+would read and what that costs. `clippa doctor` checks the settings and what `run_on` needs here,
+and online that the Modal app is deployed.
+
 ## Shorts from a stretch you name
 
 `clippa pick` is for when you watched the show and know where the good bits are:
@@ -120,7 +204,8 @@ recording's stages.
 > Model calls cost money. Check what a rerun of `score`, `segments`, `meta` or `thumbs` costs
 > on a long stream first ([Costs](Costs)).
 
-`score` refuses a rerun without `--force` (`clippa run --from` passes it), `cut` keeps picks
+`score` refuses a rerun without `--force` (`clippa run --from` passes it, to `music` too, which
+otherwise keeps its scores), `cut` keeps picks
 whose in/out points are unchanged, `thumbs` keeps a cover whose cut is unchanged, and
 `weekly --render` never drafts.
 

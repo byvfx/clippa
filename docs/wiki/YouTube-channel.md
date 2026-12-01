@@ -79,6 +79,9 @@ as a file (#396):
   many uploads are still claimed. The first import is the baseline: its claims were there
   already, so the digest doesn't list them as new.
 
+`clippa songs learn` then adds each music claim's song to the
+[song library](Pipeline#the-song-library), so the music check knows it in the next stream.
+
 For a video that's up, the fix is Studio's own: **Erase song** removes the music and keeps the
 voices (and the video's id and views); film and TV clips need a trim. The next import then
 marks the claim released.

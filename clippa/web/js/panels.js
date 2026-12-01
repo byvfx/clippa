@@ -455,11 +455,11 @@ function renderCloud() {
     ${m.links?.[m.app] ? `<div><a href="${esc(m.links[m.app])}" target="_blank" rel="noopener">Open ${esc(m.app)} on modal.com ${ic("external")}</a></div>` : ""}`;
 }
 
-function closeModal(force) { if (!force && !discardOk()) return; OPEN = null; SWAPS = 0; const v = $("#modal video"); if (v) v.pause(); $("#modal").close(); }
+function closeModal(force) { if (!force && !discardOk()) return; OPEN = null; SWAPS = 0; const v = $("#modal video"); if (v) v.pause(); $("#mAudio")?.pause(); $("#modal").close(); }
 $("#modal").addEventListener("close", () => {
   if (SWAPS) { SWAPS--; return; }  // placeModal's own close, to reopen it the other way
   if ($("#modal").open) return;  // closed and opened again before this event came: still open
-  OPEN = null; const v = $("#modal video"); if (v) v.pause();
+  OPEN = null; const v = $("#modal video"); if (v) v.pause(); $("#mAudio")?.pause();
 });
 
 // ---------- #206 the serve and bot logs: what "details in the serve log" points at ----------

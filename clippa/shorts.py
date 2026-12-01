@@ -36,7 +36,7 @@ import time
 from itertools import pairwise
 from pathlib import Path
 
-from . import jsonstate, media, tighten
+from . import jsonstate, media, music, tighten
 from .bleep import Bleeper
 from .config import for_stream
 from .cut import encode_args, ffmpeg_cut, keyframe_before
@@ -143,6 +143,34 @@ def short_window(c: dict, sc: dict, words: list[dict], segs: list[dict],
                             max(hi, b), sc["end_pause_s"])
     a, b = snap_window(words, a, b, sc["pad_s"])
     return a, min(b, a + sc["max_s"])
+
+
+def windows_of(stream_dir: Path, cfg: dict) -> list[tuple[float, float]]:
+    """Every pick's Short window as `run` resolves it (short_window, or a retake's saved
+    window_override): the stream time the Shorts publish, for the music check (#396)."""
+    cfg = for_stream(cfg, stream_dir)
+    sc = cfg["shorts"]
+    cand = stream_dir / "candidates.json"
+    if not cand.exists():
+        return []
+    cands = jsonstate.load(cand)
+    segs = []
+    if (stream_dir / "segments.json").exists():
+        segs = jsonstate.load(stream_dir / "segments.json")["segments"]
+    end_of_stream = (jsonstate.read(stream_dir / "meta.json", {}) or {}).get("duration_s") or float("inf")
+    words = load_words(stream_dir) if (stream_dir / "words.jsonl").exists() else []
+    state = jsonstate.read(stream_dir / "shorts.json", {}) or {}
+    by_id = {r["id"]: r for r in cands.get("pass_a", [])}
+    out = []
+    for i, p in numbered_picks((cands.get("pass_b") or {}).get("picks", [])):
+        c = by_id.get(p["id"])
+        if not c or "in_s" not in c:
+            continue
+        a, b = short_window(c, sc, words, segs, end_of_stream)
+        if override := (state.get(f"v{i:02d}_{p['id']}") or {}).get("window_override"):
+            a, b = override
+        out.append((a, b))
+    return out
 
 
 # ---------- layout ----------
@@ -443,11 +471,13 @@ def choose_layout(layout: str | None, rv: dict, prev: dict, layouts: dict, a: fl
 
 
 def short_signature(sc: dict, codec: str, a: float, b: float, scenes: list[list],
-                    layouts: dict, faces: list[dict] | None = None, tight: dict | None = None) -> str:
+                    layouts: dict, faces: list[dict] | None = None, tight: dict | None = None,
+                    music: list[dict] | None = None) -> str:
     """What a Short is made from; the file is rendered again when it changes. faces: per
     scene, the face centres its crop follows (scene_faces); left out when there are none,
     so Shorts made before face framing keep their signature. tight: the [edit] tighten
-    settings when its pauses are cut, likewise left out when they aren't."""
+    settings when its pauses are cut, likewise left out when they aren't. music: the music
+    check's fixes over it (music.Fixes.within), left out when there are none."""
     sig_base = {"a": a, "b": b, "captions": sc["captions"], "codec": codec,
                 "style": {k: v for k, v in sc.items() if k.startswith("caption_")},
                 "lufs": sc["lufs"], "w": sc["width"], "h": sc["height"]}
@@ -455,6 +485,8 @@ def short_signature(sc: dict, codec: str, a: float, b: float, scenes: list[list]
         sig_base["faces"] = [{str(i): list(c) for i, c in f.items()} for f in faces]
     if tight:
         sig_base["tighten"] = tight
+    if music:
+        sig_base["music"] = music
     # A panel's `cam` mark is for the review checks (#259), not the picture: left out, so
     # marking a layout's webcams doesn't render every Short again.
     def drawn(lay: dict) -> dict:
@@ -645,15 +677,28 @@ def render(src_cut: Path, dst: Path, parts: list[tuple], ass: Path | None, dur: 
     return {"input_lufs": float(loud["input_i"]), "lufs": sc["lufs"]}
 
 
+def on_short(fixed: list[dict], tl) -> list[dict]:
+    """A Short's music fixes (in its window's time) as the rendered Short plays them: moved past
+    the pauses taken out. One the Short dropped (applied "cut") stays, at the point it was cut
+    out; any other that fell wholly in a pause isn't in the Short, so goes."""
+    out = []
+    for f in fixed:
+        a, b = tl(f["start_s"]), tl(f["end_s"])
+        if b > a or f["applied"] == "cut":
+            out.append({**f, "start_s": a, "end_s": b})
+    return out
+
+
 def cut_and_render(stream_dir: Path, cfg: dict, src: Path, words: list[dict], bleepers: tuple,
                    layouts: dict, scenes: list[list], a: float, b: float, work: Path,
                    key: str, dst: Path, codec: str,
                    faces: list[dict] | None = None,
-                   tight: bool = False) -> tuple[int, int, dict, list[dict], float]:
-    """Cut a..b from the source (audio bleeped), crop each scene to its layout (its face
-    panels framed on the face: faces, per scene, from scene_faces), burn in the captions
-    and render dst. bleepers: (audio, captions). tight: cut the dead air out ([edit]
-    tighten). Returns (bleeps, captions, loudness, the pauses cut, the Short's length)."""
+                   tight: bool = False, fixes=None) -> tuple[int, int, dict, list[dict], float]:
+    """Cut a..b from the source (audio bleeped, and the music check's fixes applied: fixes,
+    a music.Fixes), crop each scene to its layout (its face panels framed on the face: faces,
+    per scene, from scene_faces), burn in the captions and render dst. bleepers: (audio,
+    captions). tight: cut the dead air out ([edit] tighten). Returns (bleeps, captions,
+    loudness, the pauses cut, the Short's length)."""
     sc, edit = cfg["shorts"], cfg["edit"]
     audio_bleeper, bleeper = bleepers
     dur = round(b - a, 3)
@@ -661,16 +706,23 @@ def cut_and_render(stream_dir: Path, cfg: dict, src: Path, words: list[dict], bl
     cut = work / f"{key}.cut.mp4"
     n_bleeps = ffmpeg_cut(src, cut, a, b, sc["cut_codec"] or cfg["cut"]["clip_codec"], sc["cut_crf"],
                           keyframe=keyframe_before(stream_dir, src, a),
-                          bleep=(audio_bleeper, words))
+                          bleep=(audio_bleeper, words), fixes=fixes)
+    # The music check's cut stretches go, with or without tightening; the pauses then have what's
+    # left of the room over min_s.
+    dropped = fixes.drops(a, b, words, sc["fps"], sc["min_s"]) if fixes else []
+    gone = sum(d["to"] - d["from"] for d in dropped)
     pauses = tighten.cuts(words, a, b, tighten.quiet_spans(cut, edit), edit,
                           audio_bleeper.pad if audio_bleeper.on else 0.0,
-                          max(0.0, dur - sc["min_s"]), sc["fps"]) if tight else []
+                          max(0.0, dur - sc["min_s"] - gone), sc["fps"]) if tight else []
+    pauses = tighten.merge(pauses + dropped)
     tl = tighten.Timeline(pauses, dur)
     if pauses:  # the scenes and captions move onto the tightened clock; a scene that was all pause goes
         faces = faces or [{}] * len(scenes)
         kept = [(s, f) for s, f in zip(tl.scenes(scenes), faces) if s[1] > s[0]]
         scenes, faces = [s for s, _ in kept], [f for _, f in kept]
-        words = tl.words([w for w in words if a - 1 <= w["start"] <= b + 1], a)
+        # A word inside a dropped stretch (sung lyrics) goes with it, not into the captions.
+        words = tl.words([w for w in words if a - 1 <= w["start"] <= b + 1
+                          and not any(d["from"] <= w["start"] - a and w["end"] - a <= d["to"] for d in dropped)], a)
     W, H = media.size(cut)
     parts = [(s, e, panel_crops(layouts[n], W, H, sc["width"], sc["height"], (faces or [{}] * len(scenes))[j]))
              for j, (s, e, n) in enumerate(scenes)]
@@ -763,6 +815,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
     bleeper = Bleeper({**cfg["bleep"], "patterns": cfg["bleep"]["patterns"]
                        if cfg["bleep"]["mode"] != "off" else []})
     audio_bleeper = Bleeper(cfg["bleep"])
+    fx = music.fixes(stream_dir, cfg)
     # shorts.json is re-read per Short and changed under its lock: a retake can set a
     # window_override while this runs, and a whole-file write would drop it.
     state_path = stream_dir / "shorts.json"
@@ -824,18 +877,20 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
             continue
         t = time.time()
         in_scenes = scene_faces(layouts, scenes, faces, a)
+        # In the window's time, before any cuts; the stretches it drops (as cut_and_render will).
+        fixed = fx.within(a, b, {d["music"] for d in fx.drops(a, b, words, sc["fps"], sc["min_s"])}) if fx else []
         cut_tight = cfg["edit"]["tighten"] and prev.get("tighten") is not False  # --no-tighten
         sig = short_signature(sc, codec, a, b, scenes, layouts, in_scenes,
                               {**{k: cfg["edit"][k] for k in tighten.KEYS}, "min_s": sc["min_s"],
                                "fps": sc["fps"], "bleep_pad": audio_bleeper.pad if audio_bleeper.on else 0.0}
-                              if cut_tight else None)
+                              if cut_tight else None, fixed)
         if not force and dst.exists() and prev.get("sig") == sig:
             continue
         if dur < sc["min_s"]:  # grow_window found no whole lines to add (#77 L16)
             print(f"  {key}: {dur:.1f} s is under [shorts] min_s ({sc['min_s']} s)", flush=True)
         n_bleeps, n_caps, loud, pauses, length = cut_and_render(
             stream_dir, cfg, src, words, (audio_bleeper, bleeper), layouts, scenes,
-            a, b, work, key, dst, codec, in_scenes, cut_tight)
+            a, b, work, key, dst, codec, in_scenes, cut_tight, fx)
         if pauses:  # the review card's scene times as the tightened Short plays them
             label = scenes_label([s for s in tighten.Timeline(pauses, dur).scenes(scenes) if s[1] > s[0]])
         clips = sorted((stream_dir / "clips").glob(f"{i:02d}_{p['id']}_*.mp4"))
@@ -846,11 +901,13 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
                 "category": c.get("category"), "score_a": c.get("score"),
                 "source_audio_s": outside_voice_s(words, a, b, cfg["meta"]["cast"]),
                 "clip": clip_video.name if clip_video != dst else "",
-                **({"tightened": {"removed_s": round(dur - length, 3), "pauses": pauses}} if pauses else {})}
+                **({"tightened": {"removed_s": round(dur - length, 3), "pauses": pauses}} if pauses else {}),
+                **({"music": on_short(fixed, tighten.Timeline(pauses, dur))} if fixed else {})}
         save_short(stream_dir, state_path, dst, side, clip_video, p, sc, sig)
         done.append(side)
-        tightened = f", {tighten.label(pauses)} cut" if pauses else ""
-        print(f"{key}  {length:5.1f}s  {label:<8} ({how})  {n_caps} captions, {n_bleeps} bleeps{tightened}, "
+        tightened = f", cut {tighten.label(pauses)}" if pauses else ""
+        print(f"{key}  {length:5.1f}s  {label:<8} ({how})  {n_caps} captions, {n_bleeps} bleeps"
+              f"{music.applied_note(fixed)}{tightened}, "
               f"{loud['input_lufs']:.1f} -> {sc['lufs']} LUFS  -> {dst.name} ({time.time() - t:.0f}s)",
               flush=True)
     if claude and claude.cost:

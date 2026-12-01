@@ -757,6 +757,20 @@ def cmd_segments(cfg: dict, args: argparse.Namespace) -> None:
     segments.run(stream_dir(cfg, args.stream), cfg, force=args.force, dry_run=args.dry_run, score_now=args.score)
 
 
+def cmd_music(cfg: dict, args: argparse.Namespace) -> None:
+    from . import music
+
+    if args.deploy:
+        if args.stream:
+            raise ClipperError("--deploy deploys the Modal app; run the stream after it")
+        music.deploy()
+        return
+    if not args.stream:
+        raise ClipperError("music: name a stream (or --deploy)")
+    d = stream_dir(cfg, args.stream)
+    music.run(d, config.for_stream(cfg, d), force=args.force, dry_run=args.dry_run)
+
+
 def cmd_cut(cfg: dict, args: argparse.Namespace) -> None:
     from . import cut
 
@@ -1222,6 +1236,31 @@ def cmd_claims(cfg: dict, args: argparse.Namespace) -> None:
     print_json(rows) if args.json else print(claims.todo_report(rows, which=args.kind or ""))
 
 
+def cmd_songs(cfg: dict, args: argparse.Namespace) -> None:
+    from . import songs
+
+    if args.action == "learn":
+        print(songs.learn_report(songs.learn(cfg, dry_run=args.dry_run), dry_run=args.dry_run))
+        return
+    if args.action == "add":
+        if args.end <= args.start:
+            raise ClipperError("songs add: --end must be after --start")
+        src = args.source
+        if not src.is_file():   # a stream: its source video
+            from .media import source_file
+
+            src = source_file(config.stream_dir(cfg, str(args.source)))
+        ref = songs.add(cfg, src, args.start, args.end - args.start, title=args.title, artist=args.artist)
+        print(f"added {ref['id']} {songs.name(ref)}, {ref['dur']:.0f} s ({ref['prints']} prints)")
+        return
+    if args.action == "remove":
+        ref = songs.remove(cfg, args.id)
+        print(f"removed {ref['id']} {songs.name(ref)}")
+        return
+    rs = songs.refs(cfg)
+    print_json(rs) if args.json else print(songs.list_report(rs))
+
+
 def cmd_warroom(cfg: dict, args: argparse.Namespace) -> None:
     from . import warroom
 
@@ -1450,8 +1489,8 @@ def cmd_backup(cfg: dict, args: argparse.Namespace) -> None:
 
 
 COMMAND_GROUPS = [
-    ('Pipeline (in run order)', ['fetch', 'preshow', 'transcribe', 'speakers', 'faces', 'signals', 'score', 'segments', 'cut', 'meta', 'thumbs', 'shorts', 'pick', 'run']),
-    ('Review and publish', ['review', 'retake', 'schedule', 'upload', 'rumble', 'tiktok', 'x', 'analytics', 'claims']),
+    ('Pipeline (in run order)', ['fetch', 'preshow', 'transcribe', 'speakers', 'faces', 'signals', 'score', 'segments', 'music', 'cut', 'meta', 'thumbs', 'shorts', 'pick', 'run']),
+    ('Review and publish', ['review', 'retake', 'schedule', 'upload', 'rumble', 'tiktok', 'x', 'analytics', 'claims', 'songs']),
     ('Services (long-running)', ['services', 'status', 'checkup', 'audit', 'record', 'worker', 'serve', 'bot', 'warroom', 'alert']),
     ('Extras', ['weekly', 'cast', 'broll', 'clipart', 'doc', 'people', 'news', 'blinds', 'receipts', 'archive', 'investigate', 'story', 'narrate', 'perform', 'modal',
                 'costs', 'compare', 'models']),
@@ -1551,6 +1590,14 @@ def add_pipeline(sub) -> None:
     p.add_argument("--dry-run", action="store_true", help="print the estimate (what a run would send, times "
                                                           "[llm] prices); call nothing")
     p.set_defaults(fn=cmd_segments)
+
+    p = sub.add_parser("music", help="find the music in what will be published, and its fix -> music.json (#396)")
+    add_stream(p, optional=True, help="the stream (not with --deploy)")
+    p.add_argument("--force", action="store_true", help="score the music again instead of reusing music/scores.json")
+    p.add_argument("--dry-run", action="store_true", help="say how much audio it would read and what that costs; "
+                                                          "call nothing")
+    p.add_argument("--deploy", action="store_true", help="deploy (or update) the clippa-music Modal app")
+    p.set_defaults(fn=cmd_music)
 
     p = sub.add_parser("cut", help="cut segments, topic compilations and Pass B picks")
     add_stream(p)
@@ -1829,6 +1876,23 @@ def add_review(sub) -> None:
     r = rsub.add_parser("todo", help="uploads still claimed, blocked first, each claim's time and its Studio link")
     r.add_argument("--kind", choices=["music", "clip"], help="only music, or only film/TV/video clips")
     r.add_argument("--json", action="store_true", help="print JSON")
+
+    p = sub.add_parser("songs", help="the song library the music check names songs from: learn from claims, add by hand")
+    rsub = p.add_subparsers(dest="action", required=True, metavar="<action>")
+    p.set_defaults(fn=cmd_songs)
+    r = rsub.add_parser("list", help="the songs and their references")
+    r.add_argument("--json", action="store_true", help="print JSON")
+    r = rsub.add_parser("learn", help="a reference from each music claim on record (clippa claims import), read "
+                                      "from the uploaded video at the claim's times")
+    r.add_argument("--dry-run", action="store_true", help="say what would be learned, read nothing")
+    r = rsub.add_parser("add", help="keep a stretch of a file or a stream as a song")
+    r.add_argument("source", type=Path, help="an audio or video file, or a stream id (its source video)")
+    r.add_argument("--start", type=time_arg, required=True, help="where the music starts (H:MM:SS or seconds)")
+    r.add_argument("--end", type=time_arg, required=True, help="where it ends")
+    r.add_argument("--title", default="", help="the song")
+    r.add_argument("--artist", default="", help="who it's by")
+    r = rsub.add_parser("remove", help="drop a reference by its id (r0007)")
+    r.add_argument("id", help="the reference's id, from clippa songs list")
 
 
 def add_services(sub) -> None:

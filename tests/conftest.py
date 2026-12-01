@@ -1,6 +1,7 @@
 """Shared fixtures. Tests are offline: no network, ffmpeg, GPU or model calls."""
 from __future__ import annotations
 
+import asyncio
 import errno
 import os
 from pathlib import Path
@@ -10,6 +11,9 @@ import pytest
 from clippa import config
 
 ROOT = Path(__file__).resolve().parent.parent
+# Importing modal (clippa/modal_music.py does, where the modal extra is installed) switches
+# Windows to the selector event loop, which can't run subprocesses: serve's tests need this one.
+_LOOP_POLICY = asyncio.get_event_loop_policy()
 
 
 @pytest.fixture(autouse=True)
@@ -19,6 +23,7 @@ def clean_env(monkeypatch):
     for name in list(os.environ):
         if name.startswith(("CLIPPER_", "CLIPPA_")):
             monkeypatch.delenv(name)
+    asyncio.set_event_loop_policy(_LOOP_POLICY)
     config._CHANNELS.clear()
     monkeypatch.setattr(config, "_registry", lambda name: "")   # nor this user's saved Windows variables
     # OpenRouter's public model list stays unfetched: tests are offline.

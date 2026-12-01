@@ -180,7 +180,8 @@ the callback's OSError), so don't chase it again.
   news/, weekly/, archive/, layouts/, people.json, fonts/. The laptop's old copies: `backups/laptop-state-2026-11-05/`.
   The laptop's scheduled tasks are disabled, not removed (rollback: wiki NAS-hub).
 - **NAS** (192.168.0.155) also runs the recorder container (`deploy/record`, `clippa-record`, redeployed 11-22 at 6ac5d37,
-  watching kinocasinogaming + donflurgundy; chudlogic off since 11-10, user: catch up on Kino and Don), Kitsu :8090, the cut container, the streams and photos
+  watching kinocasinogaming only: donflurgundy paused after the 11-29 show (`enabled = false`, user; back on = drop it and
+  restart the recorder), chudlogic off since 11-10), Kitsu :8090, the cut container, the streams and photos
   shares. `kick-138291641-2` is Kino 11-17 after the show ended early (Andy playing a game): recorded only, held
   from the worker by `run.json` `{"status": "skip"}`; delete it whenever you like. The `claude` container (`deploy/claude`, wiki Claude-on-the-NAS) drives Clippa from the phone. **Its role is in `AGENTS.md` since #424 (11-24): investigate, test and file tickets, not fix code** — no fix branches or PRs unless asked, cheap tests with the cost stated first and the user's yes, band-aids (a stream's `config.toml`) when asked; a ticket must stand alone (evidence, cause, checklist, scope). Asked what it can do, it gives the answer written there word for word. Its `gh` token creates issues but can't comment on or edit them.
 - **Mac `lofn`** (Apple Silicon, setup's `control` role, 11-07): a dev/control station that runs nothing
@@ -193,8 +194,10 @@ the callback's OSError), so don't chase it again.
   remuxed out on 11-26 and it was transcribed again (33833 s, 78,623 words); nothing else run on it yet. dsp and blade are config-only tests;
   `trish` is a placeholder for the 2026-10-27 one-off; trish and blade are off the war room (`[warroom] hide_shows`).
 - **Schedule** (October check-in, 11-02): `stream_budget = { segment = 10, short = 10, compilation = 0 }` per
-  8 h, Channel 404 `segment = 9` (6 until the 11-22 check-in; Chud stays off); slots a day: 9 Shorts (09/11/13/15/16/18/19/20/21), 6 segments
-  (08/10/12/14/17/22), compilation 23:00 for big-story nights only (`docs/big-story.toml` into the stream's
+  8 h, Channel 404 `segment = 9` (6 until the 11-22 check-in; Chud stays off); slots a day since the 11-29 check-in: 4 Shorts
+  (11/15/18/20, the 4-a-day test since 11-19; 9 before: 09/11/13/15/16/18/19/20/21) and 9 segments (08/10/12/13/14/17/19/21/22;
+  13/19/21 added 11-29 when 20 approved Kino segments went stale with no free slot), `stale_days = 4` (3 before;
+  backup `backups/clipper.toml.before_segment_slots_2026-11-29`). Back to 9 Shorts means taking 13/19/21 out of segments, compilation 23:00 for big-story nights only (`docs/big-story.toml` into the stream's
   config.toml). If good items keep going stale while streams overlap, try `stale_days = 4`.
 - **Chud overnight test: over (11-20).** All 71 chud segments pinned 23:00-07:00 went out on time with no `uploadLimitExceeded`
   (peak 7,203 units a day); caps back to 15 (`backups/clipper.toml.before_chud_overnight_end_2026-11-20`); more than 15 is the user's
@@ -320,7 +323,14 @@ the callback's OSError), so don't chase it again.
   (PR #467). Step 2, `clippa claims import` / `claims todo` (`clippa/claims.py`, `[paths] claims`, `[music] claims_from`,
   digest lines, the chat's `claims` read), is on `feat/music-claims`. Not yet done: the first real import of
   `claims/studio_2026-11-23.json` on the NAS (tried in a scratch folder: 37 uploads, 4 blocked, as the issue says) and the
-  weekly Studio pane task (`claims_from = "studio_pane"`), both waiting on the user. Next: step 3, the `music` stage. The editor moved to v0.6.0 as #408: one reusable Descript-style editor for one video,
+  weekly Studio pane task (`claims_from = "studio_pane"`), both waiting on the user. Step 3a, the `music` stage
+  (`clippa/music.py`, `clippa/modal_music.py`: PANNs CNN14 tagger + Demucs on the Modal app `clippa-music` or `run_on = "local"`
+  with the `music` extra; music.json spans in #408's shape; off by default), is on `feat/music-detect`. The app is
+  deployed (11-30), and the first run on the test stream kick-131151926 (6:57 of picked audio, $0.037 on an L4, 136 s call; 16 min
+  encoding the opus from the laptop over the share) found 43 stretches, 9.6 min, including both Free Bird claims (41 of 42 s,
+  23 of 26 s). Turning it on here needs
+  `[music] detector = "tagger"` and `"music"` added to the NAS clipper.toml's own `[worker] stages` (it lists them all). Step 3b: the cut applies the fixes
+  (erase/cut/replace in audioedit), strip "off" byte-identical, then this install to `strip = "all"`. The editor moved to v0.6.0 as #408: one reusable Descript-style editor for one video,
   span kinds as plugins, `spans.py`, `/api/edit/<ref>`. Under #401 in build order: #408, #309 (in/out and cut-outs, the first new
   kinds), #403 Find a quote, #402 stream library, #404 custom cut, #405 Ask for a moment and marks, #406 GIFs, #407 paste a link.
   Each action is also a catalog tool (#365's rules: agents propose, a person saves). Every feature gets an Options table with safe

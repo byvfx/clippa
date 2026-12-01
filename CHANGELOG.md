@@ -10,8 +10,31 @@ Developing#releases.
 
 ## Unreleased
 
+### 2026-12
+
+- 12-01: The war room's Music list (#396): a card with music carries a music badge (red for a
+  known or claimed song left in) and the Music filter lists them. The item window lists each
+  stretch with its fix and why, plays it as cut (Fixed) or as the stream had it (Original), and
+  Save sets the fixes by hand and cuts that video again for review, with no model calls (wiki
+  War-room#music).
+
 ### 2026-11
 
+- 11-30: The song library (#396): `clippa songs learn` keeps each claimed song from the imported
+  claims, read from the uploaded video at the claim's times, and the music check names a stretch
+  that is one of them (fingerprints, on the CPU, free). `[music] strip = "identified"` now strips
+  just those, a song YouTube claimed before gets `[music] claimed` (erase), and `[music] allow`
+  leaves cleared music in. `clippa songs add` adds a song by hand (wiki Pipeline#the-song-library).
+- 11-30: The cut applies the music check's fixes (#396): segments, clips and Shorts come out with
+  each stretch in `music.json` muted, or erased under the voices with its Demucs voice stem, in
+  the same audio pass as the bleeps. A Short drops a `cut` stretch as it drops a pause; segments
+  and clips mute it for now, and `replace` erases until there is a library. A clip or Short whose fixes change is cut again. Nothing
+  changes while `[music] detector` is off (wiki Pipeline#music).
+- 11-30: `clippa music <stream>`, a new stage after segments, finds the music in the segments and
+  picks that will go out (a music tagger, on Modal or this machine) and writes a fix for each
+  stretch to `music.json`: erase it under the voices, mute, cut or keep, from `[music] strip`,
+  `under_talk` and `music_only` (#396). Off by default (`[music] detector`); it changes no sound
+  yet (wiki Pipeline#music).
 - 11-30: `clippa claims import <file>` keeps the YouTube claims on the uploads (Studio's claim data
   as JSON, or a CSV) in `claims/claims.json`, marking a claim released once Studio no longer
   shows it, and `clippa claims todo` lists the uploads still claimed, blocked ones first, with

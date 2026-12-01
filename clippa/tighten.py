@@ -112,9 +112,28 @@ class Timeline:
         return [{**w, "start": a + self(w["start"] - a), "end": a + self(w["end"] - a)} for w in words]
 
 
+def merge(cs: list[dict]) -> list[dict]:
+    """Cuts from several sources (the pauses, the music check's drops: music.Fixes.drops) as one
+    list for Timeline: in order, and any that overlap or touch joined into one (it keeps the
+    first one's words, and a "music" id from either)."""
+    out: list[dict] = []
+    for c in sorted(cs, key=lambda c: c["from"]):
+        if out and c["from"] <= out[-1]["to"]:
+            last = out[-1]
+            out[-1] = {**c, **last, "to": max(last["to"], c["to"])}
+        else:
+            out.append(dict(c))
+    return out
+
+
 def label(cs: list[dict]) -> str:
-    """The review card's line: "4 pauses, 3.2 s"."""
-    if not cs:
-        return ""
-    n = len(cs)
-    return f"{n} pause{'s' * (n != 1)}, {sum(c['to'] - c['from'] for c in cs):.1f} s"
+    """The review card's line: "4 pauses, 3.2 s" (and "; music, 14.0 s": the music check's drops)."""
+    pauses = [c for c in cs if not c.get("music")]
+    music = [c for c in cs if c.get("music")]
+    out = []
+    if pauses:
+        n = len(pauses)
+        out.append(f"{n} pause{'s' * (n != 1)}, {sum(c['to'] - c['from'] for c in pauses):.1f} s")
+    if music:
+        out.append(f"music, {sum(c['to'] - c['from'] for c in music):.1f} s")
+    return "; ".join(out)
