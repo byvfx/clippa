@@ -137,7 +137,7 @@ GET_API = {
     "/api/chat/buddies": lambda cfg, qs: chat_buddies(cfg),
     "/api/chat/themes": lambda cfg, qs: chat_themes(cfg),
     "/api/keys": lambda cfg, qs: keys_get(cfg),
-    "/api/music/original": lambda cfg, qs: music_original(cfg, _q(qs, "stream"), _q(qs, "id")),
+    "/api/music/original": lambda cfg, qs: music_original(cfg, _q(qs, "stream"), _q(qs, "id"), _q(qs, "at")),
     "/api/music/settings": lambda cfg, qs: music_settings_get(cfg),
     "/api/music/sample": lambda cfg, qs: music_sample(cfg),
 }

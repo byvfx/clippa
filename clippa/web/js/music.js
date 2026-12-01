@@ -124,7 +124,8 @@ async function playMusic(i, m, which) {
   }
   const req = MUSIC_REQ;
   try {
-    const r = await api(`/api/music/original?stream=${encodeURIComponent(i.stream)}&id=${encodeURIComponent(m.id)}`);
+    const at = m.src_at != null ? `&at=${m.src_at}` : "";   // from where this video has it
+    const r = await api(`/api/music/original?stream=${encodeURIComponent(i.stream)}&id=${encodeURIComponent(m.id)}${at}`);
     const a = $("#mAudio");
     if (!a || OPEN !== i.ref || req !== MUSIC_REQ) return;   // another play since
     $("#modal video")?.pause();
@@ -169,7 +170,7 @@ function renderMusicSettings() {
   const dis = busy ? " disabled" : "";
   const field = (s, [key, label, opts]) => {
     const v = s.values[key], set = key in s.set;
-    const choices = Object.keys(opts).filter(k => (data.choices[key] || []).includes(k) && (k !== "replace" || data.library || v === "replace"));
+    const choices = Object.keys(opts).filter(k => (data.choices[key] || []).includes(k) && (k !== "replace" || s.library || v === "replace"));
     return `<div class="msf"><span class="msl">${esc(label)}</span>
       <select data-ms-show="${esc(s.key)}" data-ms-key="${key}"${dis}>${choices.map(k => `<option value="${k}" ${k === v ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>
       <span class="by">${esc(opts[v] || "")}${set ? ` · set here <button class="lnk" data-ms-reset="${key}" data-ms-show="${esc(s.key)}"${dis}>use clipper.toml's</button>` : ""}</span></div>`;
@@ -211,7 +212,7 @@ async function musicSample(which) {
     if (!sample.stream) { $("#msSample").textContent = "Nothing erased yet: no sample to play."; return; }
     $("#msSample").textContent = `${sample.song}, in ${sample.item}`;
     const src = which === "fixed" ? sample.fixed
-      : (await api(`/api/music/original?stream=${encodeURIComponent(sample.stream)}&id=${encodeURIComponent(sample.id)}`)).url;
+      : (await api(`/api/music/original?stream=${encodeURIComponent(sample.stream)}&id=${encodeURIComponent(sample.id)}&at=${sample.src_at}`)).url;
     const a = $("#msAudio");
     if (!here() || !a) return;
     a.src = src;

@@ -207,6 +207,9 @@ The fix menu also teaches the [song library](Pipeline#the-song-library):
   blank), so the music check knows it in every stream, and gives the stretch the fix a known song
   gets (with `strip = "identified"`, it's now stripped). A stretch set by hand keeps its own fix.
 
+Either way the stretch counts as set by hand from then on, so a rerun of the music check keeps what
+you taught it.
+
 Neither needs a model (the library's fingerprints are made on serve's CPU). When the fix changes,
 Save cuts the video again as above.
 

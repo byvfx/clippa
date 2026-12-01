@@ -855,6 +855,7 @@ def item_rows(spans: list[dict], side: dict) -> list[dict]:
             if until <= at:   # wholly in a pause: not in the Short
                 continue
         out.append({"id": sid, "start_s": s["start_s"], "end_s": s["end_s"], "at": at, "until": until,
+                    "src_at": round(max(s["start_s"], start), 3),   # the stream's time at `at`
                     "label": s.get("label") or "music", "song": song_name(m) if m else "",
                     "claimed": any(x.get("claimed") for x in [m, *(m.get("also") or [])]) if m else False,
                     "under_talk": bool((s.get("music") or {}).get("under_talk")),

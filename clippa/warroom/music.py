@@ -96,14 +96,16 @@ def music_sample(cfg: dict) -> dict:
                 a = max(0.0, m["at"] - 1)
                 b = min(m["until"] + 1, a + SAMPLE_S)
                 return {"stream": sdir.name, "id": m["id"], "song": m.get("song") or "music",
+                        "src_at": round(m["src_at"] + (a - m["at"]), 3),
                         "item": r.get("short") or "", "fixed": f"{media_url(sdir, f)}#t={a:.1f},{b:.1f}",
                         "length_s": round(b - a, 1)}
     return {}
 
 
-def music_original(cfg: dict, stream: str, sid: str) -> dict:
+def music_original(cfg: dict, stream: str, sid: str, at: str = "") -> dict:
     """GET /api/music/original: the stream's own audio for one span (padded a little), made
-    once into music/listen/ and served from there: {"url"}."""
+    once into music/listen/ and served from there: {"url"}. at: start there instead (stream
+    seconds inside the span: where an item that starts in it has it)."""
     if not STREAM.fullmatch(stream or "") or ".." in stream or not STREAM.fullmatch(sid or ""):
         raise ClipperError("not a stream and span")
     sdir = stream_dir(cfg, stream)
@@ -111,7 +113,12 @@ def music_original(cfg: dict, stream: str, sid: str) -> dict:
     s = next((x for x in spans if isinstance(x, dict) and music._sid(x) == sid), None)
     if not s:
         raise ClipperError(f"{stream} has no music span {sid}")
-    a = max(0.0, s["start_s"] - LISTEN_PAD_S)
+    try:
+        t = float(at) if at else s["start_s"]
+    except ValueError:
+        t = s["start_s"]
+    t = min(max(t, s["start_s"]), s["end_s"])   # never outside the span
+    a = max(0.0, t - LISTEN_PAD_S)
     dur = min(s["end_s"] + LISTEN_PAD_S - a, LISTEN_MAX_S)
     out = music.stem_dir(sdir) / "listen" / f"{sid}_{a:.1f}_{dur:.1f}.m4a"
     if not out.exists():

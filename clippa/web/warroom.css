@@ -501,6 +501,7 @@ dialog::backdrop { background: #000b; }
 .music .mwhy { font-size: 12px; color: var(--faint); }
 .music .mline { margin-bottom: 4px; }
 .music .msong { display: flex; flex-wrap: wrap; gap: 6px; }
+.music .msong[hidden] { display: none; }
 .music .msong input { flex: 1 1 140px; min-width: 0; }
 /* the Settings page's Music tile */
 .msettings .msshow { display: grid; gap: 6px; }

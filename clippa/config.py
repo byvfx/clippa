@@ -631,7 +631,8 @@ def explain(cfg: dict, name: str, sdir: Path | None = None) -> dict:
         hint = did_you_mean(name, [f"{s}.{k}" for s, v in DEFAULTS.items() for k in v], 4, 0.75)
         raise ClipperError(f"no setting {name!r}" + (f"; {hint}" if hint else ""))
     root = _root(cfg)
-    resolved = for_stream(cfg, sdir) if sdir else cfg
+    # without a stream: as for_show gives it (with the Music tile's "every show" values)
+    resolved = for_stream(cfg, sdir) if sdir else for_show(cfg, (cfg.get("show") or {}).get("key", ""))
     show = resolved["show"]["key"]
     layers = [("default", DEFAULTS[section][key])]
     if root.get("_file"):

@@ -52,6 +52,7 @@ def view(cfg: dict) -> dict:
             "set": {k: v for k, v in own.items() if k != "allow"},
             "allow": [{"name": a, "song": names.get(a, ""), "tile": a in own.get("allow", [])}
                       for a in c["music"]["allow"]],
+            "library": bool(c["music"]["library"]),   # Replace needs this show's own
         })
     mc = root["music"]
     return {"shows": shows, "choices": {k: list(v) for k, v in MUSIC_TILE.items() if v},
@@ -122,8 +123,9 @@ def mark(cfg: dict, sdir: Path, marks: dict, who: str) -> list[dict]:
     """{span id: {"as": "cleared" | "song", "title", "artist"}} from the Music list. A song gets a
     reference in the library (its stretch, up to SONG_MAX_S, from the stream's source) unless it
     is one already; a cleared one goes on its show's allow too and is kept. Each span's fix is
-    then decided again (a hand span keeps its own, but Cleared keeps it). Returns the changes
-    in set_fixes' shape, for the retake."""
+    then decided again (a hand span keeps its own, but Cleared keeps it), and it becomes a hand
+    span, so a rerun keeps what was taught. Returns the changes in set_fixes' shape, for the
+    retake."""
     from . import music, songs
 
     spans = {music._sid(s): s for s in (jsonstate.read(music.music_json(sdir), {}) or {}).get("spans") or []}
@@ -159,8 +161,11 @@ def mark(cfg: dict, sdir: Path, marks: dict, who: str) -> list[dict]:
             if marks[sid]["as"] == "cleared":
                 s.update(fix="keep", why=f"keep: cleared by {who} ([music] allow)")
             elif s.get("state") != "hand" and s.get("music"):
-                s["fix"], s["why"] = music.decide(s, mc)
-            s["id"] = sid
+                fix, why = music.decide(s, mc)
+                s.update(fix=fix, why=f"{why}; a song, said by {who}")
+            # Set by hand from now on: a rerun (the retake's own, for a new erase) keeps the taught
+            # match and its fix even when the matcher is off or misses it.
+            s.update(id=sid, state="hand", who=who, review=False)
             if s["fix"] != was:
                 out.append({"id": sid, "start_s": s["start_s"], "end_s": s["end_s"],
                             "label": s.get("label") or "music", "was": was, "fix": s["fix"]})

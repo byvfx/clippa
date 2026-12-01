@@ -46,6 +46,8 @@ def test_the_tile_layers_over_the_toml_and_a_show_table(cfg):
     assert kino["music_only"] == "auto"      # a value the tile may not set is left out
     layers = [name for name, _ in config.explain(cfg, "music.claimed", None)["layers"]]
     assert layers == ["default"]             # the base config: kino's own layer isn't its
+    e = config.explain(cfg, "music.strip", None)
+    assert e["value"] == "all" and e["layers"][-1] == ("music_settings.json, every show (war room)", "all")
     settings(cfg, {"kino": {"claimed": "keep"}})   # read again when it changes
     assert config.for_show(cfg, "kino")["music"]["claimed"] == "keep"
     assert config.for_show(cfg, "")["music"]["strip"] == "off"
@@ -74,6 +76,14 @@ def test_save_allow_and_view(cfg):
     assert music_tile.allow(cfg, "kino", remove=["r0002"]) == ["r0003"]
     kino = next(s for s in music_tile.view(cfg)["shows"] if s["key"] == "kino")
     assert kino["allow"] == [{"name": "r0003", "song": "", "tile": True}]
+    assert kino["library"] is False
+
+
+def test_replace_follows_each_shows_own_library(cfg, tmp_path):
+    (tmp_path / "clipper.toml").write_text(TOML + 'library = "cleared"\n', encoding="utf-8")
+    c = config.load(tmp_path / "clipper.toml", use_local=False)
+    shows = {s["key"]: s["library"] for s in music_tile.view(c)["shows"]}
+    assert shows == {"": False, "kino": True}
 
 
 def span(a, b, fix="erase", match=None, under=True, **kw):
@@ -125,6 +135,9 @@ def test_this_is_a_song_teaches_the_library_and_decides_again(cfg, stream):
     spans = {s["id"]: s for s in jsonstate.read(music.music_json(d))["spans"]}
     assert spans["m000200"]["match"]["ref"] == "r0011" and spans["m000200"]["fix"] == "mute"   # kino: under talk = mute
     assert spans["m000300"]["fix"] == "mute" and spans["m000300"]["state"] == "hand"   # a hand span keeps its fix
+    assert spans["m000200"]["state"] == "hand"       # a rerun keeps the taught match, matcher on or off
+    kept = music.keep_hand([], list(spans.values()))
+    assert next(s for s in kept if s["id"] == "m000200")["match"]["ref"] == "r0011"
     assert [c["id"] for c in ch] == ["m000200"]
     with pytest.raises(ClipperError, match="no music span"):
         music_tile.mark(cfg, d, {"m999999": {"as": "song"}}, "x")
@@ -186,11 +199,12 @@ def test_the_settings_route_and_the_sample(cfg, stream, monkeypatch):
     clip.write_bytes(b"x")
     rows = [{"id": "m1", "applied": "erase", "pending": True, "at": 2, "until": 20},
             {"id": "m2", "applied": "erase", "pending": False, "at": 2, "until": 4},
-            {"id": "m3", "applied": "erase", "pending": False, "at": 30, "until": 50, "song": "x"}]
+            {"id": "m3", "applied": "erase", "pending": False, "at": 30, "until": 50, "song": "x", "src_at": 130}]
     monkeypatch.setattr(actions, "review_dirs", lambda c: [d])
     monkeypatch.setattr(actions, "describe", lambda c, s, links=True: {"c01": {"file": clip, "short": "kick-1/c01", "music": rows}})
     s = wmusic.music_sample(cfg)
     assert (s["id"], s["length_s"], s["song"]) == ("m3", 10.0, "x")   # not pending, at least 3 s
+    assert s["src_at"] == 129.0                      # Original starts where Erased does, in the stream
     assert s["fixed"].endswith("01_t20.mp4#t=29.0,39.0")
     monkeypatch.setattr(actions, "describe", lambda c, s, links=True: {"c01": {"file": clip, "music": rows[:2]}})
     assert wmusic.music_sample(cfg) == {}

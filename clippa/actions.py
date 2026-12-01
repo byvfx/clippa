@@ -392,6 +392,12 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | N
     marks = {k: {**((songs or {}).get(k) or {}), "as": "cleared" if v == "cleared" else "song"}
              for k, v in fixes.items() if v in ("cleared", "song")}
     plain = {k: v for k, v in fixes.items() if k not in marks}
+    bad = sorted(f"{k}={v!r}" for k, v in plain.items() if v not in music.FIXES)
+    if bad:
+        raise ClipperError(f"not a music fix: {', '.join(bad)} (one of {', '.join(music.FIXES)})")
+    # The library first: it can fail (a stretch too quiet to fingerprint, the source gone), and
+    # then nothing is saved; set_fixes after it only refuses what mark() checked already.
+    taught_changes = music_tile.mark(cfg, item.stream_dir, marks, who or "war room") if marks else []
     changes = music.set_fixes(item.stream_dir, plain, who or "war room") if plain else []
     # A span sent on the fix it has already was saved before and not cut again (that retake
     # failed): it's cut again, unless a queued retake has it.
@@ -403,7 +409,7 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | N
                 for k in plain if k not in have and k in spans]
     taught = ""
     if marks:
-        changes += music_tile.mark(cfg, item.stream_dir, marks, who or "war room")
+        changes += taught_changes
         n_c, n_s = sum(m["as"] == "cleared" for m in marks.values()), sum(m["as"] == "song" for m in marks.values())
         taught = "; ".join(p for p in (f"{n_c} cleared (left in, in every video)" if n_c else "",
                                        f"{n_s} added to the song library" if n_s else "") if p)
