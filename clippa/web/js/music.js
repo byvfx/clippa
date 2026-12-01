@@ -147,6 +147,7 @@ const MS_KEYS = [
   ["claimed", "A song claimed before", { erase: "Remove it, keep the voices", mute: "Silence the stretch, talk included",
     replace: "Erase, then cleared library music under the voices", keep: "Leave it in (YouTube will likely claim it again)" }],
 ];
+const MS_NUM = ["mute_max_s", "warn_s"];   // seconds, typed in
 let MS = null, MSWIN = 0, MSSAMPLE = null;
 const msWin = win => win === MSWIN && $("#tool").open && $("#tool").dataset.kind === "music";
 
@@ -175,13 +176,22 @@ function renderMusicSettings() {
       <select data-ms-show="${esc(s.key)}" data-ms-key="${key}"${dis}>${choices.map(k => `<option value="${k}" ${k === v ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>
       <span class="by">${esc(opts[v] || "")}${set ? ` · set here <button class="lnk" data-ms-reset="${key}" data-ms-show="${esc(s.key)}"${dis}>use clipper.toml's</button>` : ""}</span></div>`;
   };
+  const reset = (s, key) => key in s.set ? ` · set here <button class="lnk" data-ms-reset="${key}" data-ms-show="${esc(s.key)}"${dis}>use clipper.toml's</button>` : "";
+  const secs = (s, key, label, hint) => `<div class="msf"><span class="msl">${esc(label)}</span><input type="number" min="0" max="600" step="1" value="${esc(s.values[key])}" data-ms-show="${esc(s.key)}" data-ms-key="${key}" aria-label="${esc(label)} (seconds)"${dis}> s
+      <span class="by">${esc(hint)}${reset(s, key)}</span></div>`;
+  const hold = s => { const v = s.values.block_upload ? "true" : "false";
+    const opts = { true: "Hold its upload until it's fixed or cleared", false: "Flag it in the review check; upload anyway" };
+    return `<div class="msf"><span class="msl">A song left in</span>
+      <select data-ms-show="${esc(s.key)}" data-ms-key="block_upload"${dis}>${Object.keys(opts).map(k => `<option value="${k}" ${k === v ? "selected" : ""}>${k === "true" ? "hold" : "upload"}</option>`).join("")}</select>
+      <span class="by">${esc(opts[v])}${reset(s, "block_upload")}</span></div>`; };
   const allow = s => s.allow.length
     ? s.allow.map(a => `<span class="mchip" title="${esc(a.name)}">${esc(a.song || a.name)}${a.tile ? `<button class="lnk" data-ms-unallow="${esc(a.name)}" data-ms-show="${esc(s.key)}" aria-label="Take ${esc(a.song || a.name)} off the list"${dis}>${ic("close")}</button>` : ""}</span>`).join("")
     : `<span class="by">none: mark a stretch Cleared in an item's Music list</span>`;
   const show = s => `<div class="nst msshow"><div class="nh"><b>${esc(s.name)}</b>${s.key ? "" : `<span class="by">a show's own settings below win over these</span>`}</div>
     ${MS_KEYS.map(k => field(s, k)).join("")}
-    <div class="msf"><span class="msl">Mute up to</span><input type="number" min="0" max="600" step="1" value="${esc(s.values.mute_max_s)}" data-ms-show="${esc(s.key)}" data-ms-key="mute_max_s" aria-label="Mute up to (seconds)"${dis}> s
-      <span class="by">music on its own, auto: longer is cut${"mute_max_s" in s.set ? ` · set here <button class="lnk" data-ms-reset="mute_max_s" data-ms-show="${esc(s.key)}"${dis}>use clipper.toml's</button>` : ""}</span></div>
+    ${secs(s, "mute_max_s", "Mute up to", "music on its own, auto: longer is cut")}
+    ${hold(s)}
+    ${secs(s, "warn_s", "Warn past", "other music left in longer than this is a review-check warning")}
     <div class="msf"><span class="msl">Cleared</span><span class="mchips">${allow(s)}</span></div></div>`;
   $("#tool").innerHTML = `<div class="m-head"><b>Music</b><span style="color:var(--faint);font-size:12px">what the music check does on its own, per show · kept in ${esc(data.file)}, over clipper.toml · a stretch fixed by hand in an item always wins</span><button class="x" aria-label="Close" title="Close (Esc)" data-close>${ic("close")}</button></div>
     <div class="news msettings">
@@ -232,7 +242,8 @@ document.addEventListener("click", e => {
 document.addEventListener("change", e => {
   const t = e.target.closest?.("[data-ms-key]");
   if (!t || !MS) return;
-  const v = t.dataset.msKey === "mute_max_s" ? (t.value.trim() === "" ? NaN : Number(t.value)) : t.value;
+  const k = t.dataset.msKey;
+  const v = MS_NUM.includes(k) ? (t.value.trim() === "" ? NaN : Number(t.value)) : k === "block_upload" ? t.value === "true" : t.value;
   if (Number.isNaN(v)) return renderMusicSettings();   // an emptied number: put the saved one back
   musicSettingsSave({ show: t.dataset.msShow, values: { [t.dataset.msKey]: v } });
 });

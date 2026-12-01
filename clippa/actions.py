@@ -420,6 +420,9 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | N
         n_c, n_s = sum(m["as"] == "cleared" for m in marks.values()), sum(m["as"] == "song" for m in marks.values())
         taught = "; ".join(p for p in (f"{n_c} cleared (left in, in every video)" if n_c else "",
                                        f"{n_s} added to the song library" if n_s else "") if p)
+    # The review check's music findings, now: a Cleared song is cleared in every video of the
+    # stream, and a hand keep or Cleared may need no re-cut (a re-cut item is checked again anyway).
+    review_check.refresh_music(item.stream_dir, cfg, list(rows))
     if not changes:
         return {"changes": [], "note": f"Saved: {taught}. Nothing to cut again." if taught else "Nothing changed."}
     line = music.change_line(changes)

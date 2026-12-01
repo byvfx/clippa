@@ -217,8 +217,9 @@ Save cuts the video again as above.
 
 The Settings page's **Music** tile sets what the music check does on its own, per show, so most
 videos need no one to touch them: which music (`strip`), music under talk (`under_talk`), music on
-its own (`music_only` and `mute_max_s`), and a song claimed before (`claimed`), each with a line
-saying what the choice does (`replace` shows once `[music] library` is set). **Every show** is
+its own (`music_only` and `mute_max_s`), a song claimed before (`claimed`), whether a song left
+in holds its video's upload (`block_upload`) and how long other music left in may run before the
+review check warns (`warn_s`), each with a line saying what the choice does (`replace` shows once `[music] library` is set). **Every show** is
 for all of them; a show's own wins over it. **Hear what erase does** plays a stretch a cut erased
 (the newest stream's), as the stream had it and as it was cut. The tile also lists the music
 cleared with **Cleared**, each with a button to take it off.

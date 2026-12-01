@@ -497,16 +497,19 @@ _root = base   # the old name; drop it after a release
 # table's), a show's own wins over its table; allow adds to the list. Local and env still win.
 MUSIC_TILE = {"strip": ("off", "all", "identified"), "under_talk": ("erase", "mute", "replace", "keep"),
               "music_only": ("auto", "cut", "mute", "replace", "keep"),
-              "claimed": ("erase", "mute", "replace", "keep"), "mute_max_s": None, "allow": None}
+              "claimed": ("erase", "mute", "replace", "keep"), "mute_max_s": None, "warn_s": None,
+              "block_upload": (True, False), "allow": None}
 
 
 def tile_value(key: str, value: Any) -> bool:
     """Whether the Music tile may set [music] key to value."""
     if key not in MUSIC_TILE:
         return False
+    if key == "block_upload":
+        return isinstance(value, bool)   # not 1 or 0, which `in (True, False)` would take
     if MUSIC_TILE[key]:
         return value in MUSIC_TILE[key]
-    if key == "mute_max_s":
+    if key in ("mute_max_s", "warn_s"):
         return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 600
     return isinstance(value, list) and all(isinstance(a, str) and a.strip() for a in value)
 

@@ -20,6 +20,10 @@ Each review item (review.items) gets a list of findings, in checkup's finding sh
     subject   people named in the title whom the transcript around the item never names (and
               its segment's topic and figures don't list); a segment or compilation whose
               subject isn't named in its first [review] open_minutes
+    music     what the music check (music.json, #396) left in the item's file: a known song not
+              cleared in [music] allow (bad; with [music] block_upload the schedule holds it too),
+              unidentified music over [music] warn_s (warn). No model, read on every run and
+              after a Save in the war room's Music list, not kept by the signature
 
 The findings go in the stream's checks.json ({key: {sig, at, findings, vision}}), keyed by a
 signature of what was checked: an unchanged item is not checked again (no second vision call)
@@ -875,8 +879,52 @@ def run(sdir: Path, cfg: dict, todo: list[dict] | None = None, keys: list[str] |
         _persist(sdir, cfg, fresh, done, started, save, kitsu, say)
         e.checks_saved = True  # review.add_checks reads checks.json instead of overwriting it
         raise
+    _with_music(sdir, cfg, todo, done, fresh)
     _persist(sdir, cfg, fresh, done, started, save, kitsu, say)
     return {k: v["findings"] for k, v in done.items()}
+
+
+def _with_music(sdir: Path, cfg: dict, todo: list[dict], done: dict, fresh: dict) -> None:
+    """Each entry's music findings as music.json and the cut files have them now. Not in the
+    signature: a Cleared that changes no fix (so no re-cut) would otherwise leave a stale BAD,
+    or recheck the cover (a vision call) for nothing. An entry that changes goes in fresh."""
+    from . import music
+
+    spans = music.spans_of(sdir)
+    rows = music.item_music(sdir, {it["key"]: {"file": it["file"]} for it in todo}, spans) if spans else {}
+    for it in todo:
+        key, entry = it["key"], done.get(it["key"])
+        if not entry or not entry.get("sig"):   # held or failed: checked in full next time
+            continue
+        got = music.findings(rows.get(key, []), spans, cfg["music"])
+        keep = [f for f in entry.get("findings") or [] if f.get("check") != "music"]
+        new = keep + [finding(f"music:{key}:{n}", "music", level, text, stream=sdir.name)
+                      for n, (level, text) in enumerate(got)]
+        if new != (entry.get("findings") or []):
+            done[key] = fresh[key] = {**entry, "findings": new}
+
+
+def refresh_music(sdir: Path, cfg: dict, keys: list[str]) -> None:
+    """After a Music list Save: these items' music findings in checks.json, from music.json as it
+    is now (no model, no Kitsu: the next check run writes its column). Only items checked
+    before; the next publish checks the rest."""
+    have = load(sdir)
+    if not any(k in have for k in keys):
+        return
+    cfg = for_stream(cfg, sdir)
+    todo = [it for it in select(sdir, cfg, None, None) if it["key"] in keys and it["key"] in have]
+    if not todo:
+        return
+    done = {it["key"]: have[it["key"]] for it in todo}
+    fresh: dict[str, dict] = {}
+    _with_music(sdir, cfg, todo, done, fresh)
+    if fresh:
+        with jsonstate.update(path(sdir), {}) as state:
+            for k, v in fresh.items():
+                old = state.get(k) or {}
+                if old.get("sig") == v["sig"]:   # not over a newer check's result
+                    state[k] = {**old, "findings": [f for f in old.get("findings") or [] if f.get("check") != "music"]
+                                + [f for f in v["findings"] if f.get("check") == "music"]}
 
 
 def record_failure(sdir: Path, keys: list[str], why: str) -> None:

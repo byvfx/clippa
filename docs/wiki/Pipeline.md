@@ -143,8 +143,11 @@ after segments, finds the music before the cut (#396):
   changes the sound, and with `strip = "off"` only stretches set by hand do.
 - The war room shows each item's stretches, plays them fixed and as the stream had them, and
   sets a fix by hand, which cuts that video again ([War room](War-room#music)). Its Music tile
-  sets `strip`, `under_talk`, `music_only`, `mute_max_s`, `claimed` and `allow` per show, kept in
-  `[paths] music_settings` over this file's ([War room](War-room#music-settings)).
+  sets `strip`, `under_talk`, `music_only`, `mute_max_s`, `claimed`, `block_upload`, `warn_s` and
+  `allow` per show, kept in `[paths] music_settings` over this file's ([War room](War-room#music-settings)).
+- The review check flags a known song left in a video (bad), and other music left in past
+  `warn_s` (a warning); with `block_upload = true` (the default) the schedule holds a video with
+  a song left in until its fix is cut or the song is cleared ([Review](Review#pre-flight-checks)).
 
 ### The song library
 
