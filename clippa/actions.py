@@ -392,6 +392,9 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | N
     marks = {k: {**((songs or {}).get(k) or {}), "as": "cleared" if v == "cleared" else "song"}
              for k, v in fixes.items() if v in ("cleared", "song")}
     plain = {k: v for k, v in fixes.items() if k not in marks}
+    # Keep, I listened: a keep someone heard and leaves in (the review check stops warning)
+    heard = {k for k, v in plain.items() if v == "heard"}
+    plain = {k: "keep" if k in heard else v for k, v in plain.items()}
     bad = sorted(f"{k}={v!r}" for k, v in plain.items() if v not in music.FIXES)
     if bad:
         raise ClipperError(f"not a music fix: {', '.join(bad)} (one of {', '.join(music.FIXES)})")
@@ -405,7 +408,7 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | N
     # The library first: it can fail (a stretch too quiet to fingerprint, the source gone), and
     # then nothing is saved; set_fixes after it only refuses what was checked above.
     taught_changes = music_tile.mark(cfg, item.stream_dir, marks, who or "war room") if marks else []
-    changes = music.set_fixes(item.stream_dir, plain, who or "war room") if plain else []
+    changes = music.set_fixes(item.stream_dir, plain, who or "war room", heard) if plain else []
     # A span sent on the fix it has already was saved before and not cut again (that retake
     # failed): it's cut again, unless a queued retake has it.
     have = {c["id"] for c in changes} | {c.get("id") for _, _, h in retake.queued(cfg, item.stream_dir.name)
@@ -413,13 +416,18 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | N
     spans = {music._sid(s): s for s in (jsonstate.read_or(music.music_json(item.stream_dir), {}) or {}).get("spans") or []}
     changes += [{"id": k, "start_s": spans[k]["start_s"], "end_s": spans[k]["end_s"],
                  "label": spans[k].get("label") or "music", "was": spans[k]["fix"], "fix": spans[k]["fix"]}
-                for k in plain if k not in have and k in spans]
+                for k in plain if k not in have and k in spans and k not in heard]
     taught = ""
     if marks:
         changes += taught_changes
         n_c, n_s = sum(m["as"] == "cleared" for m in marks.values()), sum(m["as"] == "song" for m in marks.values())
         taught = "; ".join(p for p in (f"{n_c} cleared (left in, in every video)" if n_c else "",
                                        f"{n_s} added to the song library" if n_s else "") if p)
+    # The review check's music findings, now: a Cleared song is cleared in every video of the
+    # stream, and a hand keep or Cleared may need no re-cut (a re-cut item is checked again anyway).
+    review_check.refresh_music(item.stream_dir, cfg, list(rows))
+    if heard:
+        taught = "; ".join(p for p in (taught, f"{len(heard)} kept, listened to") if p)
     if not changes:
         return {"changes": [], "note": f"Saved: {taught}. Nothing to cut again." if taught else "Nothing changed."}
     line = music.change_line(changes)

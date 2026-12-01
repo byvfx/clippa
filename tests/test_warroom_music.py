@@ -432,3 +432,17 @@ def test_a_gone_span_teaches_nothing(cfg, item, monkeypatch):
     with pytest.raises(ClipperError, match="m999999"):
         actions.set_music(cfg, it, {"m999999": "mute", "m000200": "song"}, "war room")
     assert taught == []
+
+
+def test_keep_i_listened_ends_the_warning_with_nothing_to_cut(cfg, item):
+    it, _ = item
+    res = actions.set_music(cfg, it, {"m000200": "heard"}, "war room")   # m000200: kept by the check
+    assert res["changes"] == [] and res["note"] == "Saved: 1 kept, listened to. Nothing to cut again."
+    assert retake.queued(cfg) == []
+    s = {x["id"]: x for x in jsonstate.read(music.music_json(it.stream_dir))["spans"]}["m000200"]
+    assert (s["fix"], s["state"], s["who"], s["why"]) == ("keep", "hand", "war room", "keep: listened to by war room")
+    rows = music.item_rows([s], {"in_s": 190, "out_s": 220})
+    assert music.findings(rows, [s], {**cfg["music"], "warn_s": 5}) == []   # a hand keep: no warning
+    # one whose fix changed since the page loaded is set to keep, and cut again
+    res = actions.set_music(cfg, it, {"m000100": "heard"}, "war room")
+    assert [c["fix"] for c in res["changes"]] == ["keep"] and len(retake.queued(cfg)) == 1

@@ -779,10 +779,12 @@ def _unsplit(s: dict) -> str:
 
 # ---------- by hand, from the war room's Music list (step 5) ----------
 
-def set_fixes(stream_dir: Path, fixes: dict, who: str) -> list[dict]:
+def set_fixes(stream_dir: Path, fixes: dict, who: str, heard: set[str] = frozenset()) -> list[dict]:
     """Fixes chosen by hand for spans music.json has ({span id: fix}): each becomes a hand span
     (state "hand"), so it wins over [music] strip and survives reruns. Returns what changed,
-    [{id, start_s, end_s, label, was, fix}]; a span already on that fix is left as it is."""
+    [{id, start_s, end_s, label, was, fix}]; a span already on that fix is left as it is, except
+    one in heard (Keep, I listened): kept by hand from now on, so the review check's warning
+    goes, with nothing to cut again."""
     if not isinstance(fixes, dict) or not fixes:
         raise ClipperError("no music fixes to set")
     bad = sorted(f"{k}={v!r}" for k, v in fixes.items() if v not in FIXES)
@@ -801,6 +803,8 @@ def set_fixes(stream_dir: Path, fixes: dict, who: str) -> list[dict]:
         for sid, fix in fixes.items():
             s = spans[sid]
             if s.get("fix") == fix:
+                if sid in heard and s.get("state") != "hand":
+                    s.update(id=sid, state="hand", who=who, why=f"keep: listened to by {who}", review=False)
                 continue
             was = s.get("fix")
             s.update(id=sid, state="hand", fix=fix, who=who, why=f"{fix}: set by hand ({who}; was {was})",
@@ -879,18 +883,26 @@ def comp_rows(spans: list[dict], comp_side: dict, part_sides: list[dict]) -> lis
             if r["id"] in out:   # a stretch over two parts: one row
                 out[r["id"]]["until"] = max(out[r["id"]]["until"], r["until"])
                 out[r["id"]]["pending"] |= r["pending"]
+                if r["applied"] == "keep":   # left in in one part: it can be heard in the join
+                    out[r["id"]]["applied"] = "keep"
             else:
                 out[r["id"]] = r
     return sorted(out.values(), key=lambda r: r["at"])
 
 
-def item_music(sdir: Path, described: dict) -> dict[str, list[dict]]:
-    """{item key: its Music list rows} (item_rows, comp_rows) for a stream's described items
-    (actions.describe: each with its cut "file"); {} without a music.json."""
+def spans_of(sdir: Path) -> list[dict]:
+    """music.json's spans; [] without one."""
     path = music_json(sdir)
     if not path.exists():
-        return {}
-    spans = (jsonstate.read_or(path, {}) or {}).get("spans") or []
+        return []
+    return [s for s in (jsonstate.read_or(path, {}) or {}).get("spans") or [] if isinstance(s, dict)]
+
+
+def item_music(sdir: Path, described: dict, spans: list[dict] | None = None) -> dict[str, list[dict]]:
+    """{item key: its Music list rows} (item_rows, comp_rows) for a stream's described items
+    (actions.describe: each with its cut "file"); {} without a music.json. spans: music.json's,
+    when the caller has them."""
+    spans = spans_of(sdir) if spans is None else spans
     if not spans:
         return {}
     out, seg_files = {}, None
@@ -909,6 +921,50 @@ def item_music(sdir: Path, described: dict) -> dict[str, list[dict]]:
             rows = item_rows(spans, side)
         if rows:
             out[key] = rows
+    return out
+
+
+def findings(rows: list[dict], spans: list[dict], mc: dict) -> list[tuple[str, str]]:
+    """The review check's music kind (#396 step 6) for one item's rows (item_rows), as its file
+    has them (what the cut applied): a known song left in and not cleared ([music] allow) is
+    BAD, and holds the upload with [music] block_upload; unidentified music left in over
+    [music] warn_s is a WARN, unless someone set it to keep by hand (a hand erase not cut yet
+    still warns). [(level, text)]."""
+    from .checkup import BAD, WARN
+    from .songs import allowed
+
+    by = {_sid(s): s for s in spans}
+    out = []
+    for r in rows:
+        if r.get("applied", "keep") != "keep":
+            continue
+        where = f"{clock(r['at'])}-{clock(r['until'])}"
+        later = "; a fix is saved, not cut yet" if r.get("pending") else ""
+        if r.get("song"):
+            if allowed((by.get(r["id"]) or {}).get("match"), mc["allow"]):
+                continue
+            out.append((BAD, f"{where} {r['song']} left in" + (" (claimed before)" if r.get("claimed") else "")
+                        + later))
+        elif not (r.get("hand") and r.get("fix") == "keep") and r["until"] - r["at"] > mc["warn_s"]:
+            out.append((WARN, f"{where} music left in, not a known song{later}"))
+    return out
+
+
+def held_songs(sdir: Path, mc: dict, files: dict[str, Path]) -> dict[str, str]:
+    """{item key: why it's held} for the items whose file has a known song left in (findings'
+    BAD), with [music] block_upload; {} without it. files: {key: the item's cut file}."""
+    from .checkup import BAD
+
+    if not mc["block_upload"] or not files:
+        return {}
+    spans = spans_of(sdir)
+    if not spans:
+        return {}
+    out = {}
+    for key, rows in item_music(sdir, {k: {"file": f} for k, f in files.items()}, spans).items():
+        bad = [t for level, t in findings(rows, spans, mc) if level == BAD]
+        if bad:
+            out[key] = bad[0] + (f" (+{len(bad) - 1} more)" if len(bad) > 1 else "") + "; [music] block_upload"
     return out
 
 

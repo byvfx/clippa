@@ -34,6 +34,15 @@ Before an item reaches you, `clippa review publish` looks at it the way you woul
   (and its segment isn't about), and a segment or compilation whose first `[review]
   open_minutes` (15) name someone else three times or more and its subject never: the cut may
   start on another story.
+- **Music** ([Pipeline](Pipeline#music)): what the music check left in the video's file. A known
+  song left in and not cleared in `[music] allow` is bad; with `[music] block_upload` (on by
+  default) the schedule also holds the video until its fix is cut or the song is cleared (`clippa
+  schedule` lists why, "0:42-1:10 "Free Bird", Lynyrd Skynyrd left in; [music] block_upload"), and
+  the upload checks again just before it goes, so a plan made earlier can't send it.
+  Other music left in for longer than `[music] warn_s` (5 s) is a warning, unless someone kept it
+  by hand (**Keep, I listened** in the war room's [Music list](War-room#music)). These need no model: they're read again on every run, and after a Save in the war
+  room's Music list, so **Cleared** takes the finding off every video of the stream without
+  checking the rest again.
 
 The text checks read the title, description, hashtags and tags as they'll upload: a change you
 made in Kitsu (as of the bot's last sync) over the draft's. What it finds goes in the stream's `checks.json`, the Kitsu **Checks** column, a Findings field

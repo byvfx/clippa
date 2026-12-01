@@ -794,6 +794,9 @@ def upload_one(cfg: dict, yt, e: dict, sched: dict, sched_path: Path, sources: d
     yc = cfg["youtube"]
     if not schedule.video(cfg, e).exists():
         raise FileNotFoundError(f"no video file {e['file']}")
+    if why := schedule.music_hold(cfg, e):
+        print(f"  skipped {e['key']}: {why}; the next replan leaves it out")
+        return
     m = metadata(e, cfg)
     parents = source_parents(cfg, e, sched["entries"], sources)
     links = source_links(cfg, e, parents, privacy(yt, [p.get("video_id") for _, p, _ in parents])

@@ -22,6 +22,11 @@ Developing#releases.
   `clipper.toml`, with a sample of what erase sounds like. The Music list's **Cleared** and **This
   is a song** add the stretch to the song library (and Cleared to `[music] allow`), and each card,
   in the war room and on Discord, gets one line on its music (wiki War-room#music-settings).
+- 12-01: The review check's music findings (#396): a known song left in a video (not cleared) is a
+  finding, and the schedule holds that video until its fix is cut or the song is cleared
+  (`[music] block_upload`, on by default; set per show on the Music tile); other music left in
+  past `[music] warn_s` (5 s) is a warning, which the Music list's **Keep, I listened** answers
+  without cutting again (wiki Review#pre-flight-checks).
 
 ### 2026-11
 

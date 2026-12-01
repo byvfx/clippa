@@ -136,11 +136,29 @@ def release_window(cfg: dict, sdir: Path, meta: dict) -> tuple[datetime, datetim
                       if ssc["stale_days"] and not asap else None)
 
 
+def music_hold(cfg: dict, e: dict) -> str:
+    """Why a scheduled entry mustn't upload now for its music, or "": a music fix saved and not
+    cut yet, or a known song left in ([music] block_upload). Checked again just before the
+    upload (#396): a plan made earlier, or kept when a replan failed, may predate either."""
+    from .config import for_stream
+    from .music import held_songs
+    from .retake import music_held
+
+    sdir = cfg["paths"]["streams"] / e["stream"]
+    key = split_key(e["key"])[1]
+    if key in music_held(sdir):
+        return "a music fix not cut yet"
+    return held_songs(sdir, for_stream(cfg, sdir)["music"], {key: video(cfg, e)}).get(key, "")
+
+
 def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[list[dict], list[dict]]:
     """Approved, un-held items from every stream, plus why the others were left out."""
     from .config import for_stream, show_of_channel, stream_channel
 
     items, skipped = [], []
+    # Up already: fixed in Studio, never held for its music (keep_uploaded would note it each plan)
+    up = {e.get("key") for e in (jsonstate.read_or(Path(cfg["paths"]["schedule"]), {}) or {}).get("entries") or []
+          if isinstance(e, dict) and e.get("status") == "uploaded"}
     for review_path in sorted(streams_dir.glob("*/review.json")):
         sdir = review_path.parent
         show = show_of_channel(cfg, stream_channel(sdir))
@@ -162,9 +180,14 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         # Score column for a segment, which only shows the score.
         rank, by_score = segment_rank(seg_data, heat) if ranked else ({}, False)
         approved_segments = set()
+        from .music import held_songs
         from .retake import music_held
 
         held = music_held(sdir)   # #396: a music fix saved in the war room, not cut yet
+        mc = for_stream(cfg, sdir)["music"]
+        # #396 step 6: a known song left in, not cleared ([music] block_upload)
+        songs = held_songs(sdir, mc, {key: sdir / r["file"].replace("\\", "/") for key, r in review.items()
+                                      if r["decision"] == "approved" and f"{sdir.name}/{key}" not in up})
         for key, r in review.items():
             kind = RELEASE_KIND[r["kind"]]
             fields = r.get("fields", {})
@@ -182,6 +205,8 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                 skipped.append({"key": item["key"], "reason": "hold"})
             elif key in held:
                 skipped.append({"key": item["key"], "reason": "a music fix not cut yet"})
+            elif key in songs:
+                skipped.append({"key": item["key"], "reason": songs[key]})
             else:
                 items.append(item)
                 if kind == "segment":
@@ -207,6 +232,9 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
             if missing or not video.exists():
                 skipped.append({"key": key, "reason": f"segments not approved: {missing}"
                                 if missing else "not cut"})
+                continue
+            if key not in up and (song := held_songs(sdir, mc, {key: video}).get(key)):
+                skipped.append({"key": key, "reason": song})
                 continue
             items.append({"key": key, "stream": sdir.name, "show": show, "kind": "compilation",
                           "id": comp["topic"], "file": f"{sdir.name}/compilations/{comp['file']}",

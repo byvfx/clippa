@@ -198,6 +198,11 @@ none goes up with the old sound. A compilation is joined again from its segments
 whose segment over the stretch is up already stays as it is. A video that's on YouTube already
 can't be cut again: its rows link to its claims in Studio, where Erase song keeps the link and views.
 
+Music that isn't a known song and that the check left in also offers **Keep, I listened**: it stays
+as it is, set by hand from then on, so the review check stops warning about it
+([Review](Review#pre-flight-checks)), and nothing is cut again. A known song's way to stay in is
+**Cleared**, below.
+
 The fix menu also teaches the [song library](Pipeline#the-song-library):
 
 - **Cleared** leaves the stretch in, and the song with it in every video from then on: a song the
@@ -217,8 +222,9 @@ Save cuts the video again as above.
 
 The Settings page's **Music** tile sets what the music check does on its own, per show, so most
 videos need no one to touch them: which music (`strip`), music under talk (`under_talk`), music on
-its own (`music_only` and `mute_max_s`), and a song claimed before (`claimed`), each with a line
-saying what the choice does (`replace` shows once `[music] library` is set). **Every show** is
+its own (`music_only` and `mute_max_s`), a song claimed before (`claimed`), whether a song left
+in holds its video's upload (`block_upload`) and how long other music left in may run before the
+review check warns (`warn_s`), each with a line saying what the choice does (`replace` shows once `[music] library` is set). **Every show** is
 for all of them; a show's own wins over it. **Hear what erase does** plays a stretch a cut erased
 (the newest stream's), as the stream had it and as it was cut. The tile also lists the music
 cleared with **Cleared**, each with a button to take it off.

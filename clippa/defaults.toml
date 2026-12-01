@@ -949,6 +949,10 @@ match_min = 20                 # fingerprint hashes that must line up to call it
 allow = []                     # music cleared to leave in, whatever strip says: library ids ("r0007") or titles
                                # ("Free Bird (Edit)", or "Free Bird (Edit) - Lynyrd Skynyrd")
 cut_review_s = 60              # a cut longer than this is flagged to check by ear
+warn_s = 5                     # `review check`: music that isn't a known song, left in for longer than
+                               # this, is a warning (one kept by hand isn't)
+block_upload = true            # a known song left in a video (not cleared in allow) holds its upload, and
+                               # `review check` flags it; false: flagged, still uploaded
 threshold = 0.3                # music score (0-1) a half second needs to count as music
 min_s = 4.0                    # a stretch of music shorter than this is let go
 gap_s = 3.0                    # stretches closer than this are one
