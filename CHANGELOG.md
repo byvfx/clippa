@@ -12,6 +12,11 @@ Developing#releases.
 
 ### 2026-11
 
+- 11-30: The song library (#396): `clippa songs learn` keeps each claimed song from the imported
+  claims, read from the uploaded video at the claim's times, and the music check names a stretch
+  that is one of them (fingerprints, on the CPU, free). `[music] strip = "identified"` now strips
+  just those, a song YouTube claimed before gets `[music] claimed` (erase), and `[music] allow`
+  leaves cleared music in. `clippa songs add` adds a song by hand (wiki Pipeline#the-song-library).
 - 11-30: The cut applies the music check's fixes (#396): segments, clips and Shorts come out with
   each stretch in `music.json` muted, or erased under the voices with its Demucs voice stem, in
   the same audio pass as the bleeps. A Short drops a `cut` stretch as it drops a pause; segments
