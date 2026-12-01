@@ -12,6 +12,11 @@ Developing#releases.
 
 ### 2026-11
 
+- 11-30: `clippa claims import <file>` keeps the YouTube claims on the uploads (Studio's claim data
+  as JSON, or a CSV) in `claims/claims.json`, marking a claim released once Studio no longer
+  shows it, and `clippa claims todo` lists the uploads still claimed, blocked ones first, with
+  each claim's time and the video's Studio link (#396). The daily digest lists new claims, the
+  chat can read the list, and `[music] claims_from` says how they arrive (wiki YouTube-channel#claims).
 - 11-27: Clippa can fall back to OpenRouter when Anthropic is out of credits: with `[llm] fallback
   = "openrouter"` a refused Claude call goes to OpenRouter's copy of the same model, and so do the
   process's later ones for an hour (#454). Off by default. Either way, a stage stopped by an

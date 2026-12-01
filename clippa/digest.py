@@ -1,7 +1,7 @@
 """The daily digest DM (`clippa alert digest`; the bot queues it once a day at [notify]
 digest_time): what went out today, what is scheduled for tomorrow, what waits for review,
-which streams are stuck on a failed stage, and the Shorts still to link to their segment in
-Studio. Built from the war room's overview so it reads like the page. alerts.py only carries
+which streams are stuck on a failed stage, the Shorts still to link to their segment in
+Studio, and new YouTube claims. Built from the war room's overview so it reads like the page. alerts.py only carries
 it: the bot hands `text` to alerts.pending, so the outbox module never reads the war room."""
 from __future__ import annotations
 
@@ -45,7 +45,19 @@ def text(cfg: dict, now: datetime | None = None) -> str:
     if failed:
         lines.append(f"Streams stuck on a failed stage: {', '.join(failed)}")
     lines += related_lines(cfg, now)
+    lines += claims_lines(cfg, now)
     return "\n".join(lines)
+
+
+def claims_lines(cfg: dict, now: datetime) -> list[str]:
+    """New YouTube claims on the uploads, and how many are still claimed (clippa/claims.py)."""
+    from . import claims
+
+    try:
+        return claims.digest_lines(cfg, now)
+    except (OSError, ValueError, KeyError) as e:  # the digest still goes out without this part
+        log.warning("digest claims: %s: %s", type(e).__name__, e)
+        return []
 
 
 def related_lines(cfg: dict, now: datetime, show: int = 5) -> list[str]:

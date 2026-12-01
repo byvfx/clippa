@@ -1056,6 +1056,13 @@ def _health(cfg: dict, args: dict) -> Plan:
                                          for b in buddies(cfg)))
 
 
+def _claims(cfg: dict, args: dict) -> Plan:
+    from . import claims
+
+    which = args.get("kind") if args.get("kind") in ("music", "clip") else ""
+    return Plan("answer", text=claims.todo_report(claims.todo(cfg, which), show=10, which=which))
+
+
 def _costs(cfg: dict, args: dict) -> Plan:
     period = "month" if str(args.get("period") or "").lower().startswith("m") else "today"
     if period == "month":
@@ -1144,6 +1151,9 @@ def build() -> dict[str, Tool]:
         Tool("health", READ, "serve, the bot, the worker and the recorder, from their heartbeats", _obj({}), _health),
         Tool("costs", READ, "what was spent today (UTC) or this month, by stage",
              _obj({"period": {"type": "string", "enum": ["today", "month"]}}), _costs),
+        Tool("claims", READ, "uploads still claimed on YouTube (songs, film or TV), blocked first: each claim's "
+             "time in the video and its Studio link, from the last claims import",
+             _obj({"kind": {"type": "string", "enum": ["music", "clip"]}}), _claims),
         *(_write_tool(n) for n in CLI_WRITES),
         Tool("bulk", WRITE, "approve, reject, hold, release or reopen several items on one card: named "
              "items, or every item of a kind, from a stream, or matching words (only those it fits)",
