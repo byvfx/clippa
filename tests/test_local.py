@@ -442,6 +442,25 @@ def test_one_bad_file_doesnt_stop_the_others(cfg, tmp_path, monkeypatch, capsys)
     assert d.name.startswith("local-good-")
 
 
+def test_an_unreadable_file_doesnt_stop_the_others(cfg, tmp_path, monkeypatch, capsys):
+    # PR 2 review: a locked file is an OSError, not a ClipperError
+    good, bad = video(tmp_path, "good.mkv", b"g" * 5000), video(tmp_path, "bad.mkv", b"b" * 5000)
+    real = local.fingerprint
+
+    def fingerprint(p):
+        if p.name == "bad.mkv":
+            raise PermissionError(13, "Permission denied")
+        return real(p)
+    monkeypatch.setattr(local, "fingerprint", fingerprint)
+    with pytest.raises(ClipperError, match=r"1 file not imported \(bad.mkv\)"):
+        fetch(cfg, [str(bad), str(good)])
+    assert "bad.mkv: not imported: Permission denied" in capsys.readouterr().out
+    (d,) = cfg["paths"]["streams"].iterdir()
+    assert d.name.startswith("local-good-")
+    with pytest.raises(ClipperError, match="bad.mkv: couldn't read it"):  # on its own: one line too
+        fetch(cfg, bad)
+
+
 def test_the_import_says_where_its_date_came_from(cfg, tmp_path, monkeypatch, capsys):
     fetch(cfg, video(tmp_path))
     (d,) = cfg["paths"]["streams"].iterdir()
@@ -488,6 +507,28 @@ def test_run_asks_first(cfg, tmp_path, runs, monkeypatch):
     assert len(runs) == 1
     with pytest.raises(ClipperError, match="are for files on disk"):
         fetch(cfg, "https://kick.com/a/videos/1", run=True)
+
+
+def test_one_streams_error_doesnt_stop_the_other_runs(cfg, tmp_path, runs, monkeypatch):
+    # PR 2 review: a ClipperError from one run (a broken stream config) ends only that one
+    from clippa import worker
+
+    def run_stream(c, d, *a, **kw):
+        if not runs:
+            runs.append(d.name)
+            raise ClipperError("config.toml: broken")
+        return runs.append(d.name) or True
+    monkeypatch.setattr(worker, "run_stream", run_stream)
+    with pytest.raises(ClipperError, match="stopped"):
+        fetch(cfg, [str(video(tmp_path, "a.mkv", b"a" * 5000)), str(video(tmp_path, "b.mkv", b"b" * 5000))],
+              run=True, yes=True)
+    assert len(runs) == 2
+
+
+def test_yes_goes_with_run(cfg, tmp_path, runs):
+    with pytest.raises(ClipperError, match="--yes goes with --run"):
+        fetch(cfg, video(tmp_path), yes=True)
+    assert not list(cfg["paths"]["streams"].iterdir())
 
 
 @pytest.mark.parametrize("maker", ["link_or_skip", "junction_or_skip"])

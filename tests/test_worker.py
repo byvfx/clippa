@@ -298,6 +298,8 @@ def test_take_local_runs_imported_files(tmp_path, defaults):
     assert worker.pending(cfg) == []  # a file of no show's, with shows set up
     jsonstate.write(d / "meta.json", {"platform": "local", "channel": "kino"})
     assert worker.pending(cfg) == [d]
+    jsonstate.write(d / "meta.json", ["not", "an", "object"])  # PR 2 review: skipped, not a crash
+    assert worker.pending(cfg) == []
 
 
 def test_a_broken_stream_config_doesnt_stop_the_run_before_review(tmp_path, defaults, monkeypatch):

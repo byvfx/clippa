@@ -197,6 +197,8 @@ def _fetch_file(cfg: dict, args: argparse.Namespace) -> bool:
         raise ClipperError(f"{missing}: no such file (a url is fetched on its own, not with files)")
     if args.fixup or args.no_video or args.no_chat:
         raise ClipperError("--fixup, --no-video and --no-chat are for urls; a file is imported as it is")
+    if yes and not run:
+        raise ClipperError("--yes goes with --run: it says yes to running the imports")
     dirs, failed = local.fetch_all(cfg, paths, "link" if link else "move" if move else "copy",
                                    title=title or "", started=started or "")
     if run and dirs:
@@ -234,7 +236,7 @@ def _run_imported(cfg: dict, args: argparse.Namespace, dirs: list[Path], yes: bo
         try:
             if not worker.run_stream(cfg, d, config_path(args)):
                 failed.append(d.name)
-        except worker.Busy as e:
+        except (worker.Busy, ClipperError) as e:  # one stream's trouble doesn't stop the others
             print(f"{d.name}: {e}")
             failed.append(d.name)
     if failed:

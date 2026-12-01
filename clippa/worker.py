@@ -432,6 +432,17 @@ def takes(cfg: dict, channel: str) -> bool:
     return not cfg["shows"] or bool(show_of_channel(cfg, channel))
 
 
+def local_ready(cfg: dict, root: Path) -> list[Path]:
+    """#434, [worker] take_local: imported files (meta.json is written once the video is in) of
+    channels the worker takes; a meta.json that isn't an object (a hand-broken one) is skipped."""
+    out = []
+    for m in sorted(root.glob("local-*/meta.json")):
+        meta = jsonstate.read_or(m, {})
+        if isinstance(meta, dict) and takes(cfg, meta.get("channel", "")):
+            out.append(m.parent)
+    return out
+
+
 def pending(cfg: dict) -> list[Path]:
     """Finished recordings whose run isn't done, oldest first, minus ones to wait on."""
     wc = cfg["worker"]
@@ -447,9 +458,8 @@ def pending(cfg: dict) -> list[Path]:
         ready.append(d)
     # Grabbed pre-shows: meta.json is written once the download is complete.
     ready += [m.parent for m in sorted(root.glob(f"{PRESHOW_PREFIX}*/meta.json"))]
-    if wc["take_local"]:  # #434: imported files (meta.json is written once the video is in)
-        ready += [m.parent for m in sorted(root.glob("local-*/meta.json"))
-                  if takes(cfg, jsonstate.read_or(m, {}).get("channel", ""))]
+    if wc["take_local"]:
+        ready += local_ready(cfg, root)
     out = []
     for d in ready:
         run = jsonstate.read_or(d / "run.json", {})

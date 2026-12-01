@@ -252,8 +252,11 @@ def videos(paths: list[str]) -> list[Path]:
     out: list[Path] = []
     for p in map(Path, paths):
         if p.is_dir():
-            found = sorted(f for f in p.iterdir() if f.suffix.lower() in VIDEO_EXTS
-                           and not f.name.startswith(".") and f.is_file())
+            try:
+                found = sorted(f for f in p.iterdir() if f.suffix.lower() in VIDEO_EXTS
+                               and not f.name.startswith(".") and f.is_file())
+            except OSError as e:
+                raise ClipperError(f"{p.name}: couldn't list that folder ({e.strerror or e})") from None
             if not found:
                 raise ClipperError(f"{p.name}: no video files in that folder ({', '.join(VIDEO_EXTS)})")
             out += found
@@ -280,10 +283,12 @@ def fetch_all(cfg: dict, paths: list[str], how: str = "copy", title: str = "",
     for f in files:
         try:
             d = fetch(cfg, str(f), how, title, started)
-        except ClipperError as e:
+        except (ClipperError, OSError) as e:  # a locked or unreadable file: the others still go in
             if len(files) == 1:
+                if isinstance(e, OSError):
+                    raise ClipperError(f"{f.name}: couldn't read it ({e.strerror or e})") from None
                 raise
-            print(f"{f.name}: not imported: {e}")
+            print(f"{f.name}: not imported: {e.strerror or e if isinstance(e, OSError) else e}")
             failed.append(f.name)
             continue
         if d not in done:  # two names for one file (a hardlink): one stream
