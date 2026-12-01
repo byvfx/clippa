@@ -138,7 +138,7 @@ def talk_share(words: list[dict], a: float, b: float) -> float:
 def decide(span: dict, mc: dict) -> tuple[str, str]:
     """(fix, why) for a span from [music] strip, allow and the default handling; a song the
     library knows from a claim gets [music] claimed."""
-    from .songs import allowed
+    from .songs import allowed, songs_in
 
     under = span["music"]["under_talk"]
     where = "under talk" if under else "music only"
@@ -149,7 +149,8 @@ def decide(span: dict, mc: dict) -> tuple[str, str]:
         return "keep", "strip off: found, left in"
     if mc["strip"] == "identified" and not match:
         return "keep", f"{where}, not a known song: left in ([music] strip = identified)"
-    if match and match.get("claimed"):
+    # The stretch is the unit the cut fixes: with several songs in it, a claimed one makes it claimed.
+    if any(m.get("claimed") for m in songs_in(match)):
         fix, key = mc["claimed"], "claimed"
         where += ", a song claimed before"
     elif under:
@@ -202,7 +203,8 @@ def spans_from(windows_: list[list[float]], parts: list[dict], hop: float, words
                 "match": match, "stems": None}
         span["fix"], span["why"] = decide(span, mc)
         kind = "under talk" if span["music"]["under_talk"] else "only"
-        span["label"] = f"{song_name(match)} {kind}" if match else f"music {kind}"
+        more = f" and {len(match['also'])} more" if match and match.get("also") else ""
+        span["label"] = f"{song_name(match)}{more} {kind}" if match else f"music {kind}"
         span["review"] = span["fix"] == "cut" and b - a > mc["cut_review_s"]
         out.append(span)
     return out

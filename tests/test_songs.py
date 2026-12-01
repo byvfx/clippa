@@ -99,7 +99,9 @@ def claim(title, start, dur, type_="AUDIO", **kw):
 def test_learn_reads_each_music_claim_once_from_the_uploaded_file(lib):
     write_wav(lib["paths"]["streams"] / "kick-1" / "segments" / "s01.wav", song(1, 60))
     jsonstate.write(lib["paths"]["schedule"], {"entries": [
-        {"video_id": "VID", "key": "kick-1/s01", "file": "kick-1/segments/s01.wav"},
+        # from before 11-05: the laptop's own path, resolved here as schedule does
+        {"video_id": "VID", "key": "kick-1/s01", "stream": "kick-1",
+         "file": "\\\\NAS\\docker\\clipper\\streams\\kick-1\\segments\\s01.wav"},
         {"video_id": "GONE", "key": "kick-1/s02", "file": "kick-1/segments/s02.wav"}]})
     lib["paths"]["claims"].mkdir()
     jsonstate.write(lib["paths"]["claims"] / "claims.json", {"videos": {
@@ -117,6 +119,7 @@ def test_learn_reads_each_music_claim_once_from_the_uploaded_file(lib):
     assert "under 3 s" in why["VID"] and "gone" in why["GONE"] and "schedule" in why["ELSE"]
     r = res["added"][0]
     assert r["id"] == "r0001" and r["origin"] == "claim" and r["from"]["key"] == "kick-1/s01"
+    assert r["from"]["file"] == "kick-1/segments/s01.wav"
     assert (lib["paths"]["music_refs"] / "r0001.flac").exists()
     assert (lib["paths"]["music_refs"] / f"r0001.fp{fp.VERSION}.npy").exists()
     again = songs.learn(lib)
@@ -229,3 +232,25 @@ def test_an_unreadable_stretch_is_left_unmatched_and_a_dry_run_reads_nothing(lib
     (lib["paths"]["music_refs"] / f"{ref['id']}.fp{fp.VERSION}.npy").unlink()
     assert music.match_runs(sdir, found, cfg, None, cached_only=True) == got
     assert not (lib["paths"]["music_refs"] / f"{ref['id']}.fp{fp.VERSION}.npy").exists()   # the dry run made none
+
+
+def test_a_stretch_of_two_songs_names_both_and_a_claimed_one_wins(lib, tmp_path, defaults):
+    a, b = song(1, 40), song(7, 40)
+    songs.add(lib, write_wav(tmp_path / "a.wav", a), 0, 30, title="Cleared")
+    songs.add(lib, write_wav(tmp_path / "b.wav", b), 0, 30, title="Claimed", origin="claim")
+    x = fp.decode(write_wav(tmp_path / "q.wav", np.concatenate([at(a, 5, 25), at(b, 5, 25)])))
+    m = songs.Library(lib).identify(x, 20)
+    assert {m["title"], m["also"][0]["title"]} == {"Cleared", "Claimed"}
+    mc = {**defaults["music"], "detector": "tagger", "strip": "identified", "allow": ["Cleared"]}
+    span = {"start_s": 0, "end_s": 40, "music": {"under_talk": False}, "match": m}
+    fix, why = music.decide(span, mc)
+    assert fix == "erase" and "claimed" in why   # the cleared one doesn't clear the claimed one
+    assert music.decide(span, {**mc, "allow": ["Cleared", "Claimed"]})[0] == "keep"
+    [s] = music.spans_from([[0.0, 40.0]], [{"music": [0.8] * 80}], 0.5, [], mc, {"0.000-40.000": m})
+    assert "and 1 more" in s["label"]
+
+
+def test_a_reference_without_its_clip_is_out_whatever_prints_are_left(lib, tmp_path):
+    r = songs.add(lib, write_wav(tmp_path / "a.wav", song(1, 20)), 0, 10, title="A")
+    (lib["paths"]["music_refs"] / "r0001.flac").unlink()
+    assert songs.prints_of(lib, r) is None and len(songs.Library(lib)) == 0

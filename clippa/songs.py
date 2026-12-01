@@ -74,14 +74,16 @@ def _clip(src: Path, start: float, dur: float, dest: Path) -> None:
 def prints_of(cfg: dict, ref: dict) -> np.ndarray | None:
     """A reference's prints, made from its clip when this VERSION has none cached. None when
     the clip is gone."""
-    p = _print_path(cfg, ref)
-    if p.exists():
-        return np.load(p)
+    # The clip first: a reference is in the library while its clip is (music.match_runs names
+    # the library the same way), whatever prints are left.
     clip = folder(cfg) / f"{ref['id']}.flac"
     if not clip.exists():
         return None
+    p = _print_path(cfg, ref)
+    if p.exists():
+        return np.load(p)
     pr = fp.prints(fp.decode(clip))
-    tmp = p.with_name(p.name + ".tmp.npy")
+    tmp = p.with_name(f"{p.stem}.{uuid.uuid4().hex[:12]}.tmp.npy")   # one per writer: two streams may make it at once
     np.save(tmp, pr)
     tmp.replace(p)
     return pr
@@ -147,12 +149,12 @@ def learn(cfg: dict, dry_run: bool = False) -> dict:
     """A reference for each music claim on record not learned yet, read from the uploaded file.
     Returns {"added": [ref], "skipped": [(video_id, claim, why)], "known": n}."""
     from . import claims
+    from .schedule import stream_file, video
 
     store = jsonstate.read(claims.store_path(cfg), {}) or {}
     sched = jsonstate.read(Path(cfg["paths"]["schedule"]), {}) or {}
-    files = {e["video_id"]: e.get("file") for e in sched.get("entries", []) if e.get("video_id")}
+    entries = {e["video_id"]: e for e in sched.get("entries", []) if e.get("video_id")}
     have = {r["from"].get("claim") for r in refs(cfg) if isinstance(r.get("from"), dict)}
-    root = Path(cfg["paths"]["streams"])
     res: dict = {"added": [], "skipped": [], "known": 0}
     for vid, rec in (store.get("videos") or {}).items():
         for c in rec.get("claims", []):
@@ -162,11 +164,12 @@ def learn(cfg: dict, dry_run: bool = False) -> dict:
             if cid in have:
                 res["known"] += 1
                 continue
-            f = files.get(vid)
-            if not f:
+            e = entries.get(vid)
+            if not e or not e.get("file"):
                 res["skipped"].append((vid, c, "not one of Clippa's uploads (not in schedule.json)"))
                 continue
-            path = root / f
+            # An old entry holds another machine's absolute path: schedule resolves it here.
+            f, path = stream_file(e), video(cfg, e)
             if not path.is_file():
                 res["skipped"].append((vid, c, f"its file is gone ({f})"))
                 continue
@@ -247,15 +250,26 @@ class Library:
 
     def identify(self, x: np.ndarray, min_score: int) -> dict | None:
         """The best match for audio x (mono, fp.SR), as music.json's span "match", or None.
-        at: the stretch of x that matched (seconds into it)."""
+        at: the stretch of x that matched (seconds into it). A stretch can hold more than one
+        song (a break's playlist): the others are under "also", best first, one per song."""
         ms = self.index.match(fp.prints(x), min_score)
         if not ms:
             return None
-        m = ms[0]
-        r = self.refs[m.ref]
-        return {"ref": r["id"], "title": r.get("title", ""), "artist": r.get("artist", ""),
-                "label": r.get("label", ""), "claimed": r.get("origin") == "claim", "score": m.score,
-                "at": [m.start_s, m.end_s]}
+        out, seen = [], set()
+        for m in ms:
+            r = self.refs[m.ref]
+            hit = {"ref": r["id"], "title": r.get("title", ""), "artist": r.get("artist", ""),
+                   "label": r.get("label", ""), "claimed": r.get("origin") == "claim", "score": m.score,
+                   "at": [m.start_s, m.end_s]}
+            if (song := name(hit)) not in seen:
+                seen.add(song)
+                out.append(hit)
+        return {**out[0], **({"also": out[1:]} if len(out) > 1 else {})}
+
+
+def songs_in(match: dict | None) -> list[dict]:
+    """Every song a match names: the best and those under "also"."""
+    return [match, *(match.get("also") or [])] if match else []
 
 
 def allowed(match: dict | None, allow: list) -> bool:
@@ -263,6 +277,8 @@ def allowed(match: dict | None, allow: list) -> bool:
     (case and spacing aside)."""
     if not match or not allow:
         return False
+    if match.get("also"):   # a stretch of several songs is cleared only if every one is
+        return all(allowed({k: v for k, v in m.items() if k != "also"}, allow) for m in songs_in(match))
 
     def norm(s: str) -> str:
         return " ".join(str(s).lower().replace("—", "-").replace("–", "-").split())

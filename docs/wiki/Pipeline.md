@@ -114,7 +114,9 @@ after segments, finds the music before the cut (#396):
   them; `all` gives every stretch its fix; `identified` only the songs the library named, the
   rest left in. A song the library learned from a claim gets `claimed` (`erase`; or `mute`,
   `replace`, `keep`), whatever else is set. Music in `[music] allow` (a library id like `"r0007"`,
-  a title, or `"title - artist"`) is always left in. Otherwise music under talk gets `under_talk` (`erase`:
+  a title, or `"title - artist"`) is always left in. A stretch can hold several songs (a
+  break's playlist): the stretch is what gets the fix, so one claimed song in it makes it `claimed`,
+  and `allow` leaves it in only when every song in it is cleared. Otherwise music under talk gets `under_talk` (`erase`:
   keep the voices and drop the music, with Demucs splitting the two; or `mute`, `replace`,
   `keep`) and music alone gets `music_only` (`auto`: muted up to `mute_max_s`, 10 s, cut out when
   longer; or `cut`, `mute`, `replace`, `keep`). A cut over `cut_review_s` (60 s) is flagged to
