@@ -254,3 +254,11 @@ def test_a_reference_without_its_clip_is_out_whatever_prints_are_left(lib, tmp_p
     r = songs.add(lib, write_wav(tmp_path / "a.wav", song(1, 20)), 0, 10, title="A")
     (lib["paths"]["music_refs"] / "r0001.flac").unlink()
     assert songs.prints_of(lib, r) is None and len(songs.Library(lib)) == 0
+
+
+def test_a_song_added_by_hand_keeps_a_claim_on_the_same_song(lib, tmp_path):
+    s = song(1, 40)
+    songs.add(lib, write_wav(tmp_path / "a.wav", s), 0, 35, title="Song")   # by hand, longer: scores higher
+    songs.add(lib, write_wav(tmp_path / "b.wav", s), 10, 20, title="Song", origin="claim")
+    m = songs.Library(lib).identify(fp.decode(write_wav(tmp_path / "q.wav", at(s, 0, 35))), 20)
+    assert m["ref"] == "r0001" and m["claimed"] and not m.get("also")

@@ -255,15 +255,17 @@ class Library:
         ms = self.index.match(fp.prints(x), min_score)
         if not ms:
             return None
-        out, seen = [], set()
+        out, seen = [], {}
         for m in ms:
             r = self.refs[m.ref]
             hit = {"ref": r["id"], "title": r.get("title", ""), "artist": r.get("artist", ""),
                    "label": r.get("label", ""), "claimed": r.get("origin") == "claim", "score": m.score,
                    "at": [m.start_s, m.end_s]}
             if (song := name(hit)) not in seen:
-                seen.add(song)
+                seen[song] = hit
                 out.append(hit)
+            elif hit["claimed"]:   # the same song added by hand may score higher: a claim on it still counts
+                seen[song]["claimed"] = True
         return {**out[0], **({"also": out[1:]} if len(out) > 1 else {})}
 
 
