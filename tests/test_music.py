@@ -203,6 +203,18 @@ def test_a_hand_span_wins_over_any_overlap_and_ids_stay_unique():
     assert s["id"] == "m000050"
     with pytest.raises(ClipperError, match="fix 'mut'"):
         music.keep_hand([], [{"start_s": 50, "end_s": 70, "state": "hand", "fix": "mut"}])
+    # Two hand spans given the same id (stems are filed by id): the second gets one of its own.
+    twins = [{**span(10, 40), "state": "hand", "fix": "erase", "id": "m000010"},
+             {**span(100, 130), "state": "hand", "fix": "erase", "id": "m000010"}]
+    assert [s["id"] for s in music.keep_hand([span(10.5, 12)], twins)] == ["m000010", "m000010_2"]
+
+
+def test_the_report_says_when_an_erase_has_no_stems():
+    data = {"spans": [{**span(10, 40), "label": "music (by hand)", "fix": "erase", "stems": None},
+                      {**span(50, 60), "label": "music only", "fix": "mute", "stems": None}]}
+    out = music.report(data)
+    assert "0:10-0:40 music (by hand) -> erase (no stems: needs [music] separator = \"demucs\")" in out
+    assert out.splitlines()[-1] == "  0:50-1:00 music only -> mute"   # a mute needs no stems
 
 
 def test_settings_rerun_needs_no_source_and_the_dry_run_counts_the_split(stream, capsys):

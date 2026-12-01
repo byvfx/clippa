@@ -213,10 +213,10 @@ def keep_hand(new: list[dict], old: list[dict]) -> list[dict]:
         return any(min(s["end_s"], h["end_s"]) > max(s["start_s"], h["start_s"]) for h in hand)
 
     out = sorted([s for s in new if not overlaps(s)] + hand, key=lambda s: s["start_s"])
-    taken = {h["id"] for h in hand if h.get("id")}
-    for s in out:
-        if s.get("state") == "hand" and s.get("id"):
-            continue
+    taken: set[str] = set()
+    # Hand spans' own ids first, so they keep them; a second hand span with the same id (stems are
+    # filed by id) and a found span on a taken one get _2, _3...
+    for s in sorted(out, key=lambda s: not (s.get("state") == "hand" and s.get("id"))):
         base, n = s.get("id") or f"m{int(s['start_s']):06d}", 1
         s["id"] = base
         while s["id"] in taken:
@@ -528,10 +528,20 @@ def report(data: dict) -> str:
     lines = [f"{len(spans)} music stretches, {total / 60:.1f} min: "
              + ", ".join(f"{n} {k}" for k, n in sorted(by_fix.items()))]
     lines += [f"  {clock(s['start_s'])}-{clock(s['end_s'])} {s['label']} -> {s['fix']}"
-              + (" (check by ear)" if s.get("review") else "") for s in spans[:20]]
+              + (" (check by ear)" if s.get("review") else "") + _unsplit(s) for s in spans[:20]]
     if len(spans) > 20:
         lines.append(f"  +{len(spans) - 20} more in music.json")
+    if any(_unsplit(s) for s in spans[20:]):
+        lines.append("  more erase/replace stretches have no stems: they need [music] separator = \"demucs\"")
     return "\n".join(lines)
+
+
+def _unsplit(s: dict) -> str:
+    """What's missing for a stretch set (by hand) to erase or replace that has no stems: only
+    [music] separator = "none" leaves one unsplit (a failed split stops the run)."""
+    if s["fix"] in ("erase", "replace") and not s.get("stems"):
+        return " (no stems: needs [music] separator = \"demucs\")"
+    return ""
 
 
 def deploy() -> None:
