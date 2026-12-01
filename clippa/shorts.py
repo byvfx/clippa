@@ -677,6 +677,18 @@ def render(src_cut: Path, dst: Path, parts: list[tuple], ass: Path | None, dur: 
     return {"input_lufs": float(loud["input_i"]), "lufs": sc["lufs"]}
 
 
+def on_short(fixed: list[dict], tl) -> list[dict]:
+    """A Short's music fixes (in its window's time) as the rendered Short plays them: moved past
+    the pauses taken out. One the Short dropped (applied "cut") stays, at the point it was cut
+    out; any other that fell wholly in a pause isn't in the Short, so goes."""
+    out = []
+    for f in fixed:
+        a, b = tl(f["start_s"]), tl(f["end_s"])
+        if b > a or f["applied"] == "cut":
+            out.append({**f, "start_s": a, "end_s": b})
+    return out
+
+
 def cut_and_render(stream_dir: Path, cfg: dict, src: Path, words: list[dict], bleepers: tuple,
                    layouts: dict, scenes: list[list], a: float, b: float, work: Path,
                    key: str, dst: Path, codec: str,
@@ -890,7 +902,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
                 "source_audio_s": outside_voice_s(words, a, b, cfg["meta"]["cast"]),
                 "clip": clip_video.name if clip_video != dst else "",
                 **({"tightened": {"removed_s": round(dur - length, 3), "pauses": pauses}} if pauses else {}),
-                **({"music": fixed} if fixed else {})}
+                **({"music": on_short(fixed, tighten.Timeline(pauses, dur))} if fixed else {})}
         save_short(stream_dir, state_path, dst, side, clip_video, p, sc, sig)
         done.append(side)
         tightened = f", cut {tighten.label(pauses)}" if pauses else ""

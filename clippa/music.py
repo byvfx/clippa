@@ -326,9 +326,19 @@ class Fixes:
         cut of it applies, for its sidecar (and whether it has to be cut again). drops: the ids
         of the cut fixes a Short drops (Fixes.drops); the rest are muted."""
         # A span set by hand may have no id until `clippa music` runs again: named as it would be.
+        # An erase names the stem it plays (bounds and file time), so a stem split again makes
+        # the item's audio, and so its record, change too.
         return [{"id": _sid(s), "start_s": round(a - start, 3), "end_s": round(b - start, 3),
-                 "fix": s["fix"], "applied": how}
+                 "fix": s["fix"], "applied": how, **({"stem": self._stem_id(s)} if how == "erase" else {})}
                 for s, a, b, how in self._over(start, end, drops)]
+
+    def _stem_id(self, s: dict) -> str:
+        st = s["stems"]
+        try:
+            mtime = (self.sdir / st["voice"]).stat().st_mtime_ns
+        except OSError:
+            mtime = 0
+        return f"{st['voice']}:{st['start_s']}-{st['end_s']}:{mtime}"
 
     def drops(self, start: float, end: float, words: list[dict], fps: float = 30,
               keep_s: float = 0.0) -> list[dict]:

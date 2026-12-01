@@ -187,8 +187,8 @@ def cut_segments(stream_dir: Path, cfg: dict, ids: list[str] | None = None) -> N
         t = time.time()
         s["cut_start_s"], s["bleeps"] = copy_cut(stream_dir, src, dst, s["start_s"], s["end_s"],
                                                  bleep, fx)
-        # The fixes from the segment's own start (its file starts on the keyframe before it).
-        fixed = fx.within(s["start_s"], s["end_s"]) if fx else []
+        # The fixes in the file's own time: it starts on the keyframe before the segment (cut_start_s).
+        fixed = fx.within(s["cut_start_s"], s["end_s"]) if fx else []
         write_sidecar(dst, {**s, "music": fixed} if fixed else s)
         print(f"{s['id']} {s['duration_s'] / 60:5.1f} min -> {dst.name} "
               f"(+{s['start_s'] - s['cut_start_s']:.1f}s lead-in, {s['bleeps']} bleeps"

@@ -483,3 +483,22 @@ def test_a_short_drops_a_cut_stretch_off_the_words_and_on_whole_frames(tmp_path)
     # Dropping 19.4 s of a 30 s window would leave it under a 15 s min_s: nothing is dropped (muted).
     assert fx.drops(100, 130, words, 30, keep_s=15) == []
     assert fx.drops(100, 130, words, 30, keep_s=10)
+
+
+def test_an_erases_record_names_its_stem_and_a_shorts_moves_past_its_pauses(tmp_path):
+    from clippa import tighten
+
+    sdir = tmp_path / "music"
+    st = stems_at(sdir, "m000010", 9.5, 20.5)
+    [f] = music.Fixes([{**span(10, 20), "fix": "erase", "stems": st}], sdir).within(0, 30)
+    assert f["stem"].startswith("m000010.voice.flac:9.5-20.5:")
+    before = f["stem"]
+    import os
+    os.utime(sdir / st["voice"], ns=(1, 1))                     # split again: the record changes
+    assert music.Fixes([{**span(10, 20), "fix": "erase", "stems": st}], sdir).within(0, 30)[0]["stem"] != before
+    tl = tighten.Timeline([{"from": 2.0, "to": 5.0}, {"from": 12.0, "to": 20.0, "music": "m1"}], 30.0)
+    fixed = [{"id": "a", "start_s": 8.0, "end_s": 10.0, "applied": "mute"},
+             {"id": "b", "start_s": 3.0, "end_s": 4.0, "applied": "mute"},      # inside a pause: not heard
+             {"id": "m1", "start_s": 12.0, "end_s": 20.0, "applied": "cut"}]    # cut out: kept, at the join
+    assert [(f["id"], f["start_s"], f["end_s"]) for f in shorts.on_short(fixed, tl)] == [
+        ("a", 5.0, 7.0), ("m1", 9.0, 9.0)]
