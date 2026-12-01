@@ -251,6 +251,39 @@ def test_nothing_cut_ends_the_no_kitsu_flag(tmp_path, defaults, monkeypatch):
     assert run["stages"]["review"]["note"] == "nothing was cut" and "review_off" not in run
 
 
+def test_a_failed_publishs_previews_dont_count_once_kitsu_is_back(tmp_path, defaults, monkeypatch):
+    # Copilot on #466: a no-Kitsu skip over a failed publish, then Kitsu: publish again, not "output found"
+    calls = []
+    monkeypatch.setattr(worker.subprocess, "call", lambda cmd, **kw: calls.append(cmd[3:5]) or 0)
+    monkeypatch.setattr(worker, "keep_awake", lambda on: None)
+    monkeypatch.setattr(worker, "output_found", lambda d, stage: stage == "review")  # its previews
+    jsonstate.write(tmp_path / "run.json", {"stages": {"review": {"status": "failed"}}})
+    defaults["review"]["host"] = ""
+    assert worker.run_stream(defaults, tmp_path, stages=["review"])
+    defaults["review"]["host"] = "http://kitsu.test/api"
+    assert worker.run_stream(defaults, tmp_path, stages=["review"], step_aside=lambda: "clips first")
+    assert calls == [] and jsonstate.read_or(tmp_path / "run.json", {})["stages"]["review"]["status"] == "todo"
+    assert worker.run_stream(defaults, tmp_path, stages=["review"])  # after the pause too
+    assert calls == [["review", "publish"]]
+
+
+def test_nothing_cut_in_the_slow_lane_keeps_the_clips_no_kitsu_flag(tmp_path, defaults, monkeypatch):
+    # Copilot on #466: the clips are still in the folder, so no clips_ready and no "in review"
+    monkeypatch.setattr(worker.subprocess, "call", lambda cmd, **kw: 0)
+    monkeypatch.setattr(worker, "keep_awake", lambda on: None)
+    defaults["review"]["host"] = ""
+    assert worker.run_stream(defaults, tmp_path, stages=["clips_review"])
+    monkeypatch.setattr(worker, "cut_before", lambda stage, wc: ("cut", ("segments",)) if stage == "review" else None)
+    monkeypatch.setattr(worker, "cut_videos", lambda d, kinds=None: [])
+    run = jsonstate.read_or(tmp_path / "run.json", {})
+    run["stages"]["cut"] = {"status": "done"}
+    jsonstate.write(tmp_path / "run.json", run)
+    assert worker.run_stream(defaults, tmp_path, stages=["review"])
+    run = jsonstate.read_or(tmp_path / "run.json", {})
+    assert run["stages"]["review"]["note"] == "nothing was cut"
+    assert run["review_off"] and "clips_ready" not in run
+
+
 def test_a_broken_stream_config_doesnt_stop_the_run_before_review(tmp_path, defaults, monkeypatch):
     # review: kitsu_on runs in the worker, not a stage child; the stage's own log says what's wrong
     from clippa import errors

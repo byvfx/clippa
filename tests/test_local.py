@@ -189,7 +189,7 @@ def test_a_move_across_drives_copies_through_part_then_removes_the_original(cfg,
     f = video(tmp_path)
     fetch(cfg, f, move=True)
     (d,) = cfg["paths"]["streams"].iterdir()
-    assert not f.exists() and (d / "source.mkv").exists() and not (d / "source.mkv.part").exists()
+    assert not f.exists() and (d / "source.mkv").exists() and not list(d.glob("*.part"))
 
 
 def test_a_stopped_move_across_drives_leaves_no_short_source(cfg, tmp_path, monkeypatch):
@@ -203,6 +203,38 @@ def test_a_stopped_move_across_drives_leaves_no_short_source(cfg, tmp_path, monk
         fetch(cfg, f, move=True)
     (d,) = cfg["paths"]["streams"].iterdir()
     assert f.exists() and not list(d.glob("source.*"))
+
+
+def test_each_fetch_copies_through_a_part_of_its_own(cfg, tmp_path, monkeypatch):
+    # Copilot on #466: another fetch's copy in progress is left alone; a stopped one's is removed
+    import os
+    import time
+    f = video(tmp_path)
+    d = cfg["paths"]["streams"] / f"local-kino-night-12-{local.fingerprint(f)[:6]}"
+    d.mkdir(parents=True)
+    busy, stale = d / "source.mkv.1-aaaaaa.part", d / "source.mkv.part"
+    busy.write_bytes(b"copying"), stale.write_bytes(b"stopped")
+    old = time.time() - local.STALE_PART_S - 60
+    os.utime(stale, (old, old))
+    seen = []
+    real = local.shutil.copyfile
+    monkeypatch.setattr(local.shutil, "copyfile", lambda s, p: seen.append(Path(p).name) or real(s, p))
+    fetch(cfg, f)
+    assert seen and seen[0] not in (busy.name, stale.name) and seen[0].endswith(".part")
+    assert busy.read_bytes() == b"copying" and not stale.exists()
+    assert (d / "source.mkv").read_bytes() == f.read_bytes()
+
+
+def test_an_imported_stream_whose_folder_is_now_a_link_is_refused(cfg, tmp_path, monkeypatch):
+    # Copilot on #466: "already imported" checks the folder too, not only its source
+    f = video(tmp_path)
+    fetch(cfg, f)
+
+    def refuse(cfg, d):
+        raise ClipperError(f"{d.name}: that stream folder is a link")
+    monkeypatch.setattr(local.media, "refuse_link_stream", refuse)
+    with pytest.raises(ClipperError, match="is a link"):
+        fetch(cfg, f)
 
 
 def test_a_finished_copy_without_meta_is_kept(cfg, tmp_path, monkeypatch):

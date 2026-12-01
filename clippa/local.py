@@ -18,7 +18,9 @@ import errno
 import hashlib
 import os
 import re
+import secrets
 import shutil
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -100,10 +102,12 @@ def _place(src: Path, dest: Path, how: str, label: str) -> None:
     """src at dest, never half a file there: a stopped import's own source.* is taken as whole
     (fetching it finishes the import). A move on one drive is a single rename; across drives, and
     for a copy or a hardlink, the file goes through dest.part, and a move removes the original only
-    once dest is whole, so a stopped one leaves the original and a .part the next fetch redoes."""
-    part = dest.with_name(dest.name + ".part")
-    media.drop_output_link(part, label)  # a link there would send the copy where it points
-    media.drop_output_link(dest, label)
+    once dest is whole, so a stopped one leaves the original and a .part the next fetch removes.
+    Each fetch has a .part of its own (Copilot on #466): two fetches of one file at once never
+    truncate or remove each other's copy, and the last whole one to be renamed in wins."""
+    _drop_stale_parts(dest, label)
+    part = dest.with_name(f"{dest.name}.{os.getpid()}-{secrets.token_hex(3)}.part")
+    media.drop_output_link(dest, label)  # a link there would send the copy where it points
     try:
         if how == "move":
             try:
@@ -127,6 +131,20 @@ def _place(src: Path, dest: Path, how: str, label: str) -> None:
                 if how == "link" else "")
         raise ClipperError(f"{label}: couldn't {how} the video into the stream folder "
                            f"({e.strerror or e}){hint}") from None
+
+
+STALE_PART_S = 15 * 60  # a copy in progress writes to its .part all the time
+
+
+def _drop_stale_parts(dest: Path, label: str) -> None:
+    """Remove the .part a stopped fetch left (untouched for STALE_PART_S; a fetch still copying
+    keeps its own fresh), so a killed copy of a 10 GB file doesn't stay in the folder for good."""
+    for p in dest.parent.glob("source*.part"):
+        try:
+            if media.link_or_raise(p, label) or time.time() - p.stat().st_mtime > STALE_PART_S:
+                p.unlink(missing_ok=True)
+        except (OSError, ClipperError):  # gone already, or the share won't say: the next fetch tries
+            continue
 
 
 def _channel(cfg: dict) -> str:
@@ -163,6 +181,7 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
     fp = fingerprint(src)
     old = None if resume else find(streams, fp)
     if old and _has_source(old):
+        media.refuse_link_stream(cfg, old)  # Copilot on #466: a link in the folder's place is no stream of ours
         print(f"{old.name}: already imported; `clippa run {old.name}` runs it")
         return old
     d = resume or old or _new_folder(streams, src, fp)

@@ -209,14 +209,28 @@ class Run:
         status = self.data["stages"].get(stage, {}).get("status")
         if status in ("done", "skipped"):
             return True
-        if status in ("running", "failed"):
-            return False  # interrupted or failed: its outputs may be partial
+        if status in ("running", "failed", "todo"):
+            return False  # interrupted or failed: its outputs may be partial; todo: due again
         return output_found(self.d, stage)
 
 
 REVIEW_STAGES = ("clips_review", "review")  # `clippa review publish`: they need Kitsu
 NO_KITSU = ("no Kitsu ([review] host is empty): the videos stay in the stream folder; "
             "once Kitsu is set up, `clippa run <stream>` sends them to review")
+
+
+TO_REVIEW = "Kitsu is set up now: to be sent to review"
+
+
+def sync_review_off(run: Run) -> None:
+    """run.json's review_off: some of the stream's videos are in its folder and not in Kitsu,
+    because a review stage was skipped for want of it or is due again now that it's set up and
+    hasn't run yet. Worked out from both stages, so one lane's skip or send never ends the other's."""
+    held = [run.data["stages"].get(s, {}) for s in REVIEW_STAGES]
+    if any(st.get("note") == NO_KITSU or st.get("status") == "todo" for st in held):
+        run.data["review_off"] = True
+    else:
+        run.data.pop("review_off", None)
 
 
 def kitsu_on(cfg: dict, stream_dir: Path) -> bool:
@@ -305,7 +319,9 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
             if rerun and ("faces" not in ran or not run.done("shorts")):
                 continue  # the scan didn't run now, or there are no Shorts to frame yet
             if run.data["stages"].get(stage, {}).get("note") == NO_KITSU and kitsu_on(cfg, stream_dir):
-                run.data["stages"].pop(stage)  # skipped for no Kitsu, which is set up now: review it
+                # skipped for no Kitsu, which is set up now: review it. "todo", not dropped: with no
+                # record, previews a failed publish left would count as done (Copilot on #466)
+                run.data["stages"][stage] = {"status": "todo", "note": TO_REVIEW}
             if not force and not rerun and run.done(stage):
                 run.data["stages"].setdefault(stage, {"status": "done", "note": "output found"})
                 continue
@@ -313,13 +329,12 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
             if before and run.done(before[0]) and not cut_videos(stream_dir, before[1]):
                 # No picks, or no segment long enough: nothing to describe or review.
                 run.data["stages"][stage] = {"status": "skipped", "note": "nothing was cut"}
-                if stage in REVIEW_STAGES:  # not for want of Kitsu any more: no "videos in the folder"
-                    run.data.pop("review_off", None)
+                sync_review_off(run)  # not for want of Kitsu any more (the other lane may still be)
                 continue
             if stage in REVIEW_STAGES and not kitsu_on(cfg, stream_dir):
                 # #434: no Kitsu here, so the run ends with the videos in the stream folder
                 run.data["stages"][stage] = {"status": "skipped", "note": NO_KITSU}
-                run.data["review_off"] = True
+                sync_review_off(run)
                 log.info("%s: %s skipped: %s", name, stage, NO_KITSU)
                 continue
             reason = step_aside() if step_aside and stage not in FAST_LANE else None
@@ -367,12 +382,12 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
                 log.error("%s: %s failed (%s), see %s", name, stage, exit_text(code), log_path)
                 return False
             st["status"] = "done"
-            if stage in REVIEW_STAGES:  # sent to Kitsu now; not before, so a pause keeps review_off
-                run.data.pop("review_off", None)
             clips = run.data["stages"].get("clips_review", {})
-            if stage == "review" and clips.get("note") == NO_KITSU:
+            if stage == "review" and (clips.get("note") == NO_KITSU or clips.get("status") == "todo"):
                 # the slow lane's publish sends every kind, the clips too: their no-Kitsu skip is over
                 run.data["stages"]["clips_review"] = {"status": "done", "note": "sent with review"}
+            if stage in REVIEW_STAGES:  # sent to Kitsu now; not before, so a pause keeps review_off
+                sync_review_off(run)
             log.info("%s: %s done in %ds", name, stage, st["seconds"])
             run.save()
             ran.add(stage)
