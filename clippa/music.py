@@ -855,6 +855,7 @@ def item_rows(spans: list[dict], side: dict) -> list[dict]:
             if until <= at:   # wholly in a pause: not in the Short
                 continue
         out.append({"id": sid, "start_s": s["start_s"], "end_s": s["end_s"], "at": at, "until": until,
+                    "src_at": round(max(s["start_s"], start), 3),   # the stream's time at `at`
                     "label": s.get("label") or "music", "song": song_name(m) if m else "",
                     "claimed": any(x.get("claimed") for x in [m, *(m.get("also") or [])]) if m else False,
                     "under_talk": bool((s.get("music") or {}).get("under_talk")),
@@ -881,6 +882,62 @@ def comp_rows(spans: list[dict], comp_side: dict, part_sides: list[dict]) -> lis
             else:
                 out[r["id"]] = r
     return sorted(out.values(), key=lambda r: r["at"])
+
+
+def item_music(sdir: Path, described: dict) -> dict[str, list[dict]]:
+    """{item key: its Music list rows} (item_rows, comp_rows) for a stream's described items
+    (actions.describe: each with its cut "file"); {} without a music.json."""
+    path = music_json(sdir)
+    if not path.exists():
+        return {}
+    spans = (jsonstate.read_or(path, {}) or {}).get("spans") or []
+    if not spans:
+        return {}
+    out, seg_files = {}, None
+    for key, r in described.items():
+        f = r.get("file")
+        side = jsonstate.read_or(Path(f).with_suffix(".json"), {}) if f else {}
+        side = side if isinstance(side, dict) else {}
+        if side.get("parts"):   # a compilation: through its segments' files
+            if seg_files is None:
+                seg_files = {s["id"]: s["file"] for s in
+                             (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("segments", [])}
+            parts = [jsonstate.read_or((sdir / "segments" / seg_files.get(i, "")).with_suffix(".json"), {}) or {}
+                     if seg_files.get(i) else {} for i in side.get("segments") or []]
+            rows = comp_rows(spans, side, parts)
+        else:
+            rows = item_rows(spans, side)
+        if rows:
+            out[key] = rows
+    return out
+
+
+DONE_VERB = {"erase": "erased", "mute": "muted", "cut": "cut", "replace": "replaced", "keep": "left in"}
+
+
+def summary(rows: list[dict]) -> str:
+    """An item's music in one line, for its Discord card and the war room:
+    `2 music stretches erased; 1 song: "Free Bird (Edit)", Lynyrd Skynyrd`. "" for none."""
+    if not rows:
+        return ""
+    n = len(rows)
+    by: dict[str, int] = {}
+    for r in rows:
+        by[r.get("applied") or "keep"] = by.get(r.get("applied") or "keep", 0) + 1
+    what = f"{n} music stretch{'es' if n != 1 else ''}"
+    if len(by) == 1:
+        what += f" {DONE_VERB.get(next(iter(by)), next(iter(by)))}"
+    else:
+        what += " (" + ", ".join(f"{c} {DONE_VERB.get(k, k)}" for k, c in
+                                 sorted(by.items(), key=lambda kv: list(DONE_VERB).index(kv[0])
+                                        if kv[0] in DONE_VERB else 9)) + ")"
+    songs = list(dict.fromkeys(r["song"] for r in rows if r.get("song")))
+    if songs:
+        what += f"; {len(songs)} song{'s' if len(songs) != 1 else ''}: " + ", ".join(songs[:3]) + (
+            f" and {len(songs) - 3} more" if len(songs) > 3 else "")
+    if p := sum(1 for r in rows if r.get("pending")):
+        what += f"; {p} change{'s' if p != 1 else ''} not cut yet"
+    return what
 
 
 def deploy() -> None:

@@ -36,7 +36,13 @@ from .investigations import investigations_get
 from .keys import keys_check, keys_get
 from .logview import log_tail
 from .lowres import _lowres_prewarm, _lowres_worker, lowres_status
-from .music import music_original, music_save
+from .music import (
+    music_original,
+    music_sample,
+    music_save,
+    music_settings_get,
+    music_settings_save,
+)
 from .news import news_context, news_dismiss, news_get, news_search
 from .review import (
     _check,
@@ -131,7 +137,9 @@ GET_API = {
     "/api/chat/buddies": lambda cfg, qs: chat_buddies(cfg),
     "/api/chat/themes": lambda cfg, qs: chat_themes(cfg),
     "/api/keys": lambda cfg, qs: keys_get(cfg),
-    "/api/music/original": lambda cfg, qs: music_original(cfg, _q(qs, "stream"), _q(qs, "id")),
+    "/api/music/original": lambda cfg, qs: music_original(cfg, _q(qs, "stream"), _q(qs, "id"), _q(qs, "at")),
+    "/api/music/settings": lambda cfg, qs: music_settings_get(cfg),
+    "/api/music/sample": lambda cfg, qs: music_sample(cfg),
 }
 
 POST_API = {
@@ -163,6 +171,7 @@ POST_API = {
     "/api/chat/pick": chat_pick,
     "/api/keys/check": keys_check,
     "/api/music": music_save,
+    "/api/music/settings": music_settings_save,
     "/api/openrouter/refresh": lambda cfg, body: openrouter_budget.status(cfg, fresh=True),
     "/api/openrouter/warn": lambda cfg, body: openrouter_budget.set_warn(cfg, body.get("pct")),
     "/api/openrouter/limit": lambda cfg, body: openrouter_budget.apply_limit(

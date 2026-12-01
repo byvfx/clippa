@@ -142,7 +142,9 @@ after segments, finds the music before the cut (#396):
   `clippa shorts`) cuts again a clip or Short whose fixes changed, and every segment. With `detector = "off"` nothing
   changes the sound, and with `strip = "off"` only stretches set by hand do.
 - The war room shows each item's stretches, plays them fixed and as the stream had them, and
-  sets a fix by hand, which cuts that video again ([War room](War-room#music)).
+  sets a fix by hand, which cuts that video again ([War room](War-room#music)). Its Music tile
+  sets `strip`, `under_talk`, `music_only`, `mute_max_s`, `claimed` and `allow` per show, kept in
+  `[paths] music_settings` over this file's ([War room](War-room#music-settings)).
 
 ### The song library
 
@@ -157,7 +159,8 @@ The music check names a stretch when it's a song Clippa has heard before (#396).
   whose file is gone, is skipped and listed. Studio's "composition" (a publisher's claim with no
   song title) becomes an unnamed song, one per claim. `--dry-run` lists what it would learn.
 - `clippa songs add <file or stream> --start 1:02:03 --end 1:02:45 --title ... --artist ...` adds
-  one by hand (a stream reads its source video). `clippa songs list` (`--json`) and
+  one by hand (a stream reads its source video). The war room's Music list does the same with
+  **This is a song** and **Cleared** ([War room](War-room#music)). `clippa songs list` (`--json`) and
   `clippa songs remove r0007`.
 - Matching is audio fingerprints on this machine's CPU, at no cost: the loudest points of the
   sound, in pairs, found again under talk and in another stream. A stretch matches when

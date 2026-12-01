@@ -368,12 +368,14 @@ def resplit(cfg: dict, item: Item, who: str = "") -> dict:
     return refresh(cfg, item)
 
 
-def set_music(cfg: dict, item: Item, fixes: dict, who: str = "") -> dict:
+def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | None = None) -> dict:
     """The war room's Music list (#396 step 5): fixes chosen by hand for the item's music spans
     ({span id: fix}) go into music.json as hand spans, and a music retake is queued: every
     video over those stretches that isn't up yet is cut again (no model) and goes back for
-    review. Returns {"changes": [...], "note": ...}; the caller starts `clippa retake`."""
-    from . import music, retake
+    review. A span set to "cleared" or "song" (This is a song; songs: {span id: {title,
+    artist}}) teaches the song library instead (music_tile.mark) and gets its fix from that.
+    Returns {"changes": [...], "note": ...}; the caller starts `clippa retake`."""
+    from . import music, music_tile, retake
 
     cfg = for_stream(cfg, item.stream_dir)
     mc = cfg["music"]
@@ -385,7 +387,25 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "") -> dict:
     if rows[item.key].get("uploaded"):
         raise ClipperError(f"{item.short} is on YouTube already: fix its music in Studio (Erase song), "
                            "which keeps its link and views")
-    changes = music.set_fixes(item.stream_dir, fixes, who or "war room")
+    if not isinstance(fixes, dict) or not fixes:
+        raise ClipperError("no music fixes to set")
+    marks = {k: {**((songs or {}).get(k) or {}), "as": "cleared" if v == "cleared" else "song"}
+             for k, v in fixes.items() if v in ("cleared", "song")}
+    plain = {k: v for k, v in fixes.items() if k not in marks}
+    bad = sorted(f"{k}={v!r}" for k, v in plain.items() if v not in music.FIXES)
+    if bad:
+        raise ClipperError(f"not a music fix: {', '.join(bad)} (one of {', '.join(music.FIXES)})")
+    if plain and marks:   # a span gone since the page loaded refuses before the library is taught
+        have = {music._sid(s) for s in (jsonstate.read(music.music_json(item.stream_dir), {}) or {}).get("spans") or []
+                if isinstance(s, dict)}
+        gone = sorted(k for k in plain if k not in have)
+        if gone:
+            raise ClipperError(f"{item.stream_dir.name}: no music span {', '.join(gone)} any more "
+                               "(the check ran again since the page loaded): reload and try again")
+    # The library first: it can fail (a stretch too quiet to fingerprint, the source gone), and
+    # then nothing is saved; set_fixes after it only refuses what was checked above.
+    taught_changes = music_tile.mark(cfg, item.stream_dir, marks, who or "war room") if marks else []
+    changes = music.set_fixes(item.stream_dir, plain, who or "war room") if plain else []
     # A span sent on the fix it has already was saved before and not cut again (that retake
     # failed): it's cut again, unless a queued retake has it.
     have = {c["id"] for c in changes} | {c.get("id") for _, _, h in retake.queued(cfg, item.stream_dir.name)
@@ -393,15 +413,21 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "") -> dict:
     spans = {music._sid(s): s for s in (jsonstate.read_or(music.music_json(item.stream_dir), {}) or {}).get("spans") or []}
     changes += [{"id": k, "start_s": spans[k]["start_s"], "end_s": spans[k]["end_s"],
                  "label": spans[k].get("label") or "music", "was": spans[k]["fix"], "fix": spans[k]["fix"]}
-                for k in fixes if k not in have and k in spans]
+                for k in plain if k not in have and k in spans]
+    taught = ""
+    if marks:
+        changes += taught_changes
+        n_c, n_s = sum(m["as"] == "cleared" for m in marks.values()), sum(m["as"] == "song" for m in marks.values())
+        taught = "; ".join(p for p in (f"{n_c} cleared (left in, in every video)" if n_c else "",
+                                       f"{n_s} added to the song library" if n_s else "") if p)
     if not changes:
-        return {"changes": [], "note": "Nothing changed."}
+        return {"changes": [], "note": f"Saved: {taught}. Nothing to cut again." if taught else "Nothing changed."}
     line = music.change_line(changes)
     _touched(item, "music", who)
     held = [k for k in retake.music_hits(item.stream_dir, changes) if not rows.get(k, {}).get("uploaded")]
     retake.queue_music(item.stream_dir, item.key, changes, line, who or "war room", [item.key, *held])
-    return {"changes": changes, "note": f"Saved: {line}. Cutting again (no model calls); it comes back for review, "
-                                         "and nothing it changes is uploaded before."}
+    return {"changes": changes, "note": f"Saved: {(taught + '; ') if taught else ''}{line}. Cutting again (no model "
+                                         "calls); it comes back for review, and nothing it changes is uploaded before."}
 
 
 def _forget_resplit(sdir: Path, sid: str) -> None:
@@ -646,6 +672,12 @@ def describe(cfg: dict, sdir: Path, gazu=None, links: bool = True) -> dict[str, 
             "resplit": flag,
             "resplit_limit_s": limit if flag else 0,
         }
+    from . import music
+
+    music_of = music.item_music(sdir, out)   # #396: each item's music stretches, and a line for its card
+    for k, r in out.items():
+        r["music"] = music_of.get(k, [])
+        r["music_line"] = music.summary(r["music"])
     return out
 
 

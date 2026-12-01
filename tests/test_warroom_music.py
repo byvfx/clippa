@@ -209,13 +209,19 @@ def test_original_makes_a_short_m4a_once(cfg, sdir):
     for bad in (("../x", "m000001"), ("kick-1", "../m"), ("kick-1", "m999999")):
         with pytest.raises(ClipperError):
             wmusic.music_original(cfg, *bad)
+    jsonstate.write(music.music_json(sdir), {"spans": [span(1, 3.5)]})
+    r = wmusic.music_original(cfg, "kick-1", "m000001", "2.5")   # an item that starts inside it
+    assert r["start_s"] == 1.5
+    assert wmusic.music_original(cfg, "kick-1", "m000001", "99")["start_s"] == 2.5   # never past the span
+    assert wmusic.music_original(cfg, "kick-1", "m000001", "x")["start_s"] == 0.0
+    assert wmusic.music_original(cfg, "kick-1", "m000001", "nan")["start_s"] == 0.0
 
 
 def test_save_route_goes_through_actions(cfg, sdir, monkeypatch):
     cfg = {**cfg, "warroom": {**cfg["warroom"], "token": ""}}
     seen = {}
     monkeypatch.setattr(actions, "resolve", lambda c, ref: actions.Item(sdir, "c01_t20", {}))
-    monkeypatch.setattr(actions, "set_music", lambda c, it, fixes, who: seen.update(fixes=fixes, who=who)
+    monkeypatch.setattr(actions, "set_music", lambda c, it, fixes, who, songs=None: seen.update(fixes=fixes, who=who)
                         or {"changes": [{"id": "m000100"}], "note": "Saved"})
     monkeypatch.setattr(actions, "describe", lambda c, d: {"c01_t20": {"key": "c01_t20", "ref": "kick-1/c01_t20"}})
     monkeypatch.setattr(wmusic, "start_retake", lambda c: True)
@@ -380,3 +386,49 @@ def test_a_storys_segment_isnt_cut_from_its_source(cfg, sdir, monkeypatch):
     ch = [{"id": "m000100", "start_s": 100, "end_s": 130, "label": "music", "was": "erase", "fix": "mute"}]
     with pytest.raises(ClipperError, match="story cut"):
         retake.recut_music(cfg, sdir, ch)
+
+
+def test_save_can_teach_the_song_library(cfg, item, monkeypatch):
+    from clippa import music_tile
+
+    it, _ = item
+    seen = []
+    monkeypatch.setattr(music_tile, "mark", lambda c, d, marks, who: seen.append(marks) or [])
+    res = actions.set_music(cfg, it, {"m000100": "cleared"}, "war room")
+    assert seen == [{"m000100": {"as": "cleared"}}] and res["changes"] == []
+    assert res["note"] == "Saved: 1 cleared (left in, in every video). Nothing to cut again."
+    assert retake.queued(cfg) == []
+    monkeypatch.setattr(music_tile, "mark", lambda c, d, marks, who: seen.append(marks) or [
+        {"id": "m000100", "start_s": 100, "end_s": 130, "label": "Axel F under talk", "was": "keep", "fix": "erase"}])
+    res = actions.set_music(cfg, it, {"m000100": "song"}, "war room", {"m000100": {"title": "Axel F"}})
+    assert seen[-1] == {"m000100": {"title": "Axel F", "as": "song"}}
+    assert res["note"].startswith("Saved: 1 added to the song library; erased 1:40-2:10 Axel F under talk")
+    assert len(retake.queued(cfg)) == 1
+
+
+def test_a_failed_teach_saves_none_of_the_fixes(cfg, item, monkeypatch):
+    from clippa import music_tile
+
+    it, _ = item
+
+    def fail(*a):
+        raise ClipperError("too little to fingerprint (silence?)")
+
+    monkeypatch.setattr(music_tile, "mark", fail)
+    before = jsonstate.read(music.music_json(it.stream_dir))
+    with pytest.raises(ClipperError, match="fingerprint"):
+        actions.set_music(cfg, it, {"m000100": "mute", "m000200": "song"}, "war room")
+    assert jsonstate.read(music.music_json(it.stream_dir)) == before and retake.queued(cfg) == []
+    with pytest.raises(ClipperError, match="not a music fix"):
+        actions.set_music(cfg, it, {"m000100": "loud", "m000200": "song"}, "war room")
+
+
+def test_a_gone_span_teaches_nothing(cfg, item, monkeypatch):
+    from clippa import music_tile
+
+    it, _ = item
+    taught = []
+    monkeypatch.setattr(music_tile, "mark", lambda *a: taught.append(a) or [])
+    with pytest.raises(ClipperError, match="m999999"):
+        actions.set_music(cfg, it, {"m999999": "mute", "m000200": "song"}, "war room")
+    assert taught == []

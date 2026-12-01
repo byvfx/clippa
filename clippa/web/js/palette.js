@@ -46,6 +46,7 @@ function palEntries() {
     { label: "Blinds", sub: "Research", icon: "search", run: click("#blindsBtn") },
     { label: "Investigations", sub: "Research", icon: "search", run: click("#invBtn") },
     { label: "API keys", sub: "Settings", icon: "settings", run: click("#apikeysBtn") },
+    { label: "Music settings", sub: "Settings", icon: "music", run: click("#musicBtn") },
     { label: "Keyboard shortcuts", icon: "keys", hint: "?", run: showKeys },
     { label: "Show or hide the Clippa chat", icon: "chat", hint: "M", run: toggleChat },
     ...live.map(l => ({ label: `Watch ${l.show_name} live`, icon: "play", hint: "L", run: () => watch(l.channel, store.get("warroom.watch") || "here") })),

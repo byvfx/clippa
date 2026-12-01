@@ -17,6 +17,11 @@ Developing#releases.
   stretch with its fix and why, plays it as cut (Fixed) or as the stream had it (Original), and
   Save sets the fixes by hand and cuts that video again for review, with no model calls (wiki
   War-room#music).
+- 12-01: The war room's Music tile (#396): the Settings page sets what the music check does on
+  its own per show (which music; erase, mute, cut or keep), kept in `music_settings.json` over
+  `clipper.toml`, with a sample of what erase sounds like. The Music list's **Cleared** and **This
+  is a song** add the stretch to the song library (and Cleared to `[music] allow`), and each card,
+  in the war room and on Discord, gets one line on its music (wiki War-room#music-settings).
 
 ### 2026-11
 

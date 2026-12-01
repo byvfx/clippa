@@ -162,12 +162,11 @@ def for_stream_show_name(cfg: dict, key: str) -> str:
 def stream_rows(cfg: dict, sdir: Path) -> list[dict]:
     sc = for_stream(cfg, sdir)
     ls = review.Listing()
-    from .music import item_music, studio_url
+    from .music import studio_url
 
-    described = actions.describe(cfg, sdir)
-    music_of = item_music(sdir, described)   # #396: the card's ♪ and the item window's Music list
+    described = actions.describe(cfg, sdir)   # with each item's "music" (#396: the card's badge, the Music list)
     rows = [{**row_json(sdir, r, ls), "show": sc["show"]["key"],
-             "show_name": sc["meta"]["show_name"] or "", "music": music_of.get(r["key"], [])}
+             "show_name": sc["meta"]["show_name"] or ""}
             for r in described.values()]
     for r in rows:  # #19: the card's warning badge; #259: the check findings count too
         if r["music"] and r.get("uploaded"):

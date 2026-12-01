@@ -178,7 +178,9 @@ badge with the number of stretches: red when a song the library knows, or one Yo
 is left in; "…" when a change is saved but not cut again yet. Hover it for the list. The
 **Music** status filter (under **Filters**) shows every item with music, across streams.
 
-The item window lists the stretches under **Music**, one row each: where it plays in this video
+The item window starts the list with one line on the item's music ("2 music stretches erased;
+1 song: ..."), which its Discord card shows too, under Music. It lists the stretches under
+**Music**, one row each: where it plays in this video
 (hover for the stream's time), the song (or "music"), whether someone talks over it, its fix and
 why. **Fixed** plays it in the video as it was cut; **Original** plays the stream's own audio for
 it, a second either side (made once into `music/listen/` and kept). On a phone, start the video
@@ -195,6 +197,39 @@ then `clippa schedule` leaves those videos out ("a music fix not cut yet"), even
 none goes up with the old sound. A compilation is joined again from its segments' new files; one
 whose segment over the stretch is up already stays as it is. A video that's on YouTube already
 can't be cut again: its rows link to its claims in Studio, where Erase song keeps the link and views.
+
+The fix menu also teaches the [song library](Pipeline#the-song-library):
+
+- **Cleared** leaves the stretch in, and the song with it in every video from then on: a song the
+  library knows goes on its show's `[music] allow` as it is; music it doesn't know is added to the
+  library first (up to 60 s of the stretch, from the stream's source, named by stream and time).
+- **This is a song** adds the stretch to the library (type its title and artist, or leave them
+  blank), so the music check knows it in every stream, and gives the stretch the fix a known song
+  gets (with `strip = "identified"`, it's now stripped). A stretch set by hand keeps its own fix.
+
+Either way the stretch counts as set by hand from then on, so a rerun of the music check keeps what
+you taught it.
+
+Neither needs a model (the library's fingerprints are made on serve's CPU). When the fix changes,
+Save cuts the video again as above.
+
+### Music settings
+
+The Settings page's **Music** tile sets what the music check does on its own, per show, so most
+videos need no one to touch them: which music (`strip`), music under talk (`under_talk`), music on
+its own (`music_only` and `mute_max_s`), and a song claimed before (`claimed`), each with a line
+saying what the choice does (`replace` shows once `[music] library` is set). **Every show** is
+for all of them; a show's own wins over it. **Hear what erase does** plays a stretch a cut erased
+(the newest stream's), as the stream had it and as it was cut. The tile also lists the music
+cleared with **Cleared**, each with a button to take it off.
+
+The tile doesn't write `clipper.toml`: it keeps its settings in `[paths] music_settings`
+(`music_settings.json` beside it), which goes over `clipper.toml`'s `[music]` ("Every show") and
+a show's `[shows.<key>.music]` table (the show's own); the tile's `allow` adds to the list.
+`clipper.local.toml` and `CLIPPER_MUSIC_*` env vars still win, and "use clipper.toml's" takes a
+value back off the tile. `clippa config get music.strip --stream <id>` lists the layer, and `clippa config diff` the tile's values. The
+settings apply when a stream's music check runs: one checked already keeps its fixes, changed in
+its item's Music list.
 
 ## Cover editor
 

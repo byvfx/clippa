@@ -272,3 +272,10 @@ def test_segments_in_goes_by_the_stages_not_the_run_status(tmp_path):
     assert notify.segments_in(tmp_path) is True
     jsonstate.write(run, {"status": "running", "stages": {"review": {"status": "running"}}})
     assert notify.segments_in(tmp_path) is True   # no fast lane: one review posts everything
+
+
+def test_the_card_has_the_music_line():   # #396
+    embed, _ = notify.card(row(music_line="2 music stretches erased"))
+    assert {"name": "Music", "value": "♪ 2 music stretches erased", "inline": False} in embed["fields"]
+    embed, _ = notify.card(row())
+    assert not [f for f in embed["fields"] if f["name"] == "Music"]
