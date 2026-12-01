@@ -879,6 +879,8 @@ def comp_rows(spans: list[dict], comp_side: dict, part_sides: list[dict]) -> lis
             if r["id"] in out:   # a stretch over two parts: one row
                 out[r["id"]]["until"] = max(out[r["id"]]["until"], r["until"])
                 out[r["id"]]["pending"] |= r["pending"]
+                if r["applied"] == "keep":   # left in in one part: it can be heard in the join
+                    out[r["id"]]["applied"] = "keep"
             else:
                 out[r["id"]] = r
     return sorted(out.values(), key=lambda r: r["at"])
@@ -922,7 +924,8 @@ def findings(rows: list[dict], spans: list[dict], mc: dict) -> list[tuple[str, s
     """The review check's music kind (#396 step 6) for one item's rows (item_rows), as its file
     has them (what the cut applied): a known song left in and not cleared ([music] allow) is
     BAD, and holds the upload with [music] block_upload; unidentified music left in over
-    [music] warn_s is a WARN, unless someone kept it by hand. [(level, text)]."""
+    [music] warn_s is a WARN, unless someone set it to keep by hand (a hand erase not cut yet
+    still warns). [(level, text)]."""
     from .checkup import BAD, WARN
     from .songs import allowed
 
@@ -938,7 +941,7 @@ def findings(rows: list[dict], spans: list[dict], mc: dict) -> list[tuple[str, s
                 continue
             out.append((BAD, f"{where} {r['song']} left in" + (" (claimed before)" if r.get("claimed") else "")
                         + later))
-        elif not r.get("hand") and r["until"] - r["at"] > mc["warn_s"]:
+        elif not (r.get("hand") and r.get("fix") == "keep") and r["until"] - r["at"] > mc["warn_s"]:
             out.append((WARN, f"{where} music left in, not a known song{later}"))
     return out
 

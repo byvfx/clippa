@@ -31,7 +31,7 @@ def test_a_song_left_in_is_bad_and_long_unknown_music_a_warning(mc):
             row("m000100", 100, 110, '"Other", X', applied="erase"),   # fixed: nothing to say
             row("m000200", 200, 210),                                  # unknown, 10 s: a warning
             row("m000300", 300, 303),                                  # 3 s: under warn_s
-            row("m000400", 400, 420, hand=True)]                       # kept by hand: decided
+            row("m000400", 400, 420, hand=True, fix="keep")]            # kept by hand: decided
     assert music.findings(rows, spans, mc) == [
         (BAD, '0:42-1:10 "Free Bird", Lynyrd Skynyrd left in (claimed before)'),
         (WARN, "3:20-3:30 music left in, not a known song")]
@@ -131,3 +131,46 @@ def test_the_tile_sets_block_upload_and_warn_s():
     assert not config.tile_value("block_upload", 1) and not config.tile_value("block_upload", "true")
     assert config.tile_value("warn_s", 5) and not config.tile_value("warn_s", -1)
     assert not config.tile_value("warn_s", True)
+
+
+def test_a_hand_fix_not_cut_yet_still_warns(mc):
+    rows = [row("m000200", 200, 210, hand=True, fix="erase", pending=True),   # saved, not cut
+            row("m000300", 300, 320, hand=True, fix="keep")]                   # kept by hand
+    assert music.findings(rows, [], mc) == [
+        (WARN, "3:20-3:30 music left in, not a known song; a fix is saved, not cut yet")]
+
+
+def test_a_compilation_row_is_kept_if_any_part_kept_it():
+    spans = [span(100, 130, "mute", BIRD)]
+    comp = {"parts": [[88.0, 115.0, 0.0], [113.0, 140.0, 27.0]], "segments": ["s01", "s02"]}
+    parts = [{"music": [{"id": "m000100", "start_s": 12.0, "end_s": 27.0, "fix": "mute", "applied": "mute"}]},
+             {"music": [{"id": "m000100", "start_s": 0.0, "end_s": 17.0, "fix": "keep", "applied": "keep"}]}]
+    [r] = music.comp_rows(spans, comp, parts)
+    assert r["applied"] == "keep"   # audible in the second part: the check and the hold see it
+
+
+def test_the_upload_checks_the_music_holds_again(defaults, tmp_path):
+    from clippa import retake
+
+    d = stream(tmp_path)
+    cfg = {**defaults, "paths": {**defaults["paths"], "streams": d.parent}}
+    e = {"key": "kick-1/c01_t20", "stream": "kick-1", "file": "kick-1/clips/c01_t20.mp4"}
+    assert music.held_songs(d, cfg["music"], {"c01_t20": d / "clips" / "c01_t20.mp4"})
+    assert schedule.music_hold(cfg, e).endswith("[music] block_upload")
+    assert schedule.music_hold(cfg, {**e, "key": "kick-1/c02_t30", "file": "kick-1/clips/c02_t30.mp4"}) == ""
+    retake.queue_music(d, "c02_t30", [{"id": "m000100"}], "muted", "war room", ["c02_t30"])
+    assert schedule.music_hold(cfg, {**e, "key": "kick-1/c02_t30", "file": "kick-1/clips/c02_t30.mp4"}) \
+        == "a music fix not cut yet"
+
+
+def test_upload_one_skips_a_held_entry(defaults, tmp_path, monkeypatch, capsys):
+    from clippa import youtube
+
+    d = stream(tmp_path)
+    (d / "clips" / "c01_t20.mp4").write_bytes(b"x")
+    cfg = {**defaults, "paths": {**defaults["paths"], "streams": d.parent}}
+    e = {"key": "kick-1/c01_t20", "stream": "kick-1", "file": "kick-1/clips/c01_t20.mp4"}
+    monkeypatch.setattr(youtube, "metadata", lambda *a: pytest.fail("got as far as the upload"))
+    youtube.upload_one(cfg, None, e, {"entries": [e]}, tmp_path / "s.json", {}, {}, tmp_path / "p.json",
+                       ZoneInfo("UTC"))
+    assert "skipped kick-1/c01_t20: 0:05-0:35" in capsys.readouterr().out

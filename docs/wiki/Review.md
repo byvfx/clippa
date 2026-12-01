@@ -37,7 +37,8 @@ Before an item reaches you, `clippa review publish` looks at it the way you woul
 - **Music** ([Pipeline](Pipeline#music)): what the music check left in the video's file. A known
   song left in and not cleared in `[music] allow` is bad; with `[music] block_upload` (on by
   default) the schedule also holds the video until its fix is cut or the song is cleared (`clippa
-  schedule` lists why, "0:42-1:10 "Free Bird", Lynyrd Skynyrd left in; [music] block_upload").
+  schedule` lists why, "0:42-1:10 "Free Bird", Lynyrd Skynyrd left in; [music] block_upload"), and
+  the upload checks again just before it goes, so a plan made earlier can't send it.
   Other music left in for longer than `[music] warn_s` (5 s) is a warning, unless someone kept it
   by hand. These need no model: they're read again on every run, and after a Save in the war
   room's Music list, so **Cleared** takes the finding off every video of the stream without

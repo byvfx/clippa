@@ -136,6 +136,21 @@ def release_window(cfg: dict, sdir: Path, meta: dict) -> tuple[datetime, datetim
                       if ssc["stale_days"] and not asap else None)
 
 
+def music_hold(cfg: dict, e: dict) -> str:
+    """Why a scheduled entry mustn't upload now for its music, or "": a music fix saved and not
+    cut yet, or a known song left in ([music] block_upload). Checked again just before the
+    upload (#396): a plan made earlier, or kept when a replan failed, may predate either."""
+    from .config import for_stream
+    from .music import held_songs
+    from .retake import music_held
+
+    sdir = cfg["paths"]["streams"] / e["stream"]
+    key = split_key(e["key"])[1]
+    if key in music_held(sdir):
+        return "a music fix not cut yet"
+    return held_songs(sdir, for_stream(cfg, sdir)["music"], {key: video(cfg, e)}).get(key, "")
+
+
 def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[list[dict], list[dict]]:
     """Approved, un-held items from every stream, plus why the others were left out."""
     from .config import for_stream, show_of_channel, stream_channel
