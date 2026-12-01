@@ -197,14 +197,13 @@ Asked what you can do, or when to use you, answer with this:
   `code-review` skill at high effort on the branch against main before the first push, findings
   fixed before the PR opens; then Copilot's, which a repo ruleset requests when the PR opens.
   Copilot doesn't review later pushes on its own: run `code-review` again on what each push adds
-  (or ask Copilot with `gh pr edit N --add-reviewer @copilot` for a big one). **While Copilot is
-  out of credits (user, 2026-11-20: Grok the default "for a few more days"), the `review` workflow
-  is back** (`.github/workflows/review.yml`): on each push it waits up to 600 s for Copilot, then
-  runs Grok (`clippa codereview --pr N`, ~$0.80-1, ~25 min, the repo secret `OPENROUTER_API_KEY`)
-  and posts on the PR; it skips a commit Copilot reviewed, so it steps aside when the credits are
-  back. Wait for its comment instead of offering Grok by hand; delete the workflow once Copilot is
-  reliable again. By hand (`clippa codereview --pr N`) only when the workflow's review failed or
-  didn't run. Merge once Copilot's or Grok's review is in,
+  (or ask Copilot with `gh pr edit N --add-reviewer @copilot` for a big one). **Copilot only while
+  it has credits (user, 2026-11-30):** the Grok `review` workflow (`.github/workflows/review.yml`)
+  is disabled in the repo's Actions, not deleted. When Copilot runs out, turn it back on with
+  `gh workflow enable review.yml`: on each push it waits up to 600 s for Copilot, then runs Grok
+  (`clippa codereview --pr N`, ~$0.80-1, ~25 min, the repo secret `OPENROUTER_API_KEY`) and posts
+  on the PR, skipping a commit Copilot reviewed. Grok by hand (`clippa codereview --pr N`) only
+  when the user asks. Merge once Copilot's (or, with the workflow on, Grok's) review is in,
   each finding checked against the code, handled and shown to the user, and CI is green. Green CI
   alone isn't enough. A PR that touches none of those (the wiki, `uv.lock` alone,
   `clipper.example.toml`, `streamers.json`, notes) or comes from Dependabot needs no review: merge on
