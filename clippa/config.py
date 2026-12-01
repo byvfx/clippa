@@ -491,20 +491,78 @@ def base(cfg: dict) -> dict:
 _root = base   # the old name; drop it after a release
 
 
+# The war room's Music tile (#396 step 5): [music] defaults per show, kept in [paths]
+# music_settings ({"version": 1, "shows": {"": {...}, "<show>": {...}}}) since the war room never
+# writes clipper.toml. "" is every show's (over clipper.toml's [music], under a [shows.<key>]
+# table's), a show's own wins over its table; allow adds to the list. Local and env still win.
+MUSIC_TILE = {"strip": ("off", "all", "identified"), "under_talk": ("erase", "mute", "replace", "keep"),
+              "music_only": ("auto", "cut", "mute", "replace", "keep"),
+              "claimed": ("erase", "mute", "replace", "keep"), "mute_max_s": None, "allow": None}
+
+
+def tile_value(key: str, value: Any) -> bool:
+    """Whether the Music tile may set [music] key to value."""
+    if key not in MUSIC_TILE:
+        return False
+    if MUSIC_TILE[key]:
+        return value in MUSIC_TILE[key]
+    if key == "mute_max_s":
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 600
+    return isinstance(value, list) and all(isinstance(a, str) and a.strip() for a in value)
+
+
+def music_settings(cfg: dict) -> tuple[float, dict]:
+    """(the file's mtime, {show key: {key: value}}) of [paths] music_settings, read once per
+    change; values the tile may not set are left out. (0, {}) with no file."""
+    root = _root(cfg)
+    p = root["paths"].get("music_settings")
+    try:
+        mtime = Path(p).stat().st_mtime if p else 0.0
+    except OSError:
+        mtime = 0.0
+    if not mtime:
+        return 0.0, {}
+    cached = root.get("_music_settings")
+    if cached and cached[0] == mtime:
+        return cached
+    data = jsonstate.read_or(Path(p), {}) or {}
+    shows = data.get("shows") if isinstance(data, dict) else None
+    out = {k: {n: v for n, v in s.items() if tile_value(n, v)}
+           for k, s in (shows if isinstance(shows, dict) else {}).items() if isinstance(s, dict)}
+    root["_music_settings"] = (mtime, out)
+    return mtime, out
+
+
+def _music_over(root: dict, overrides: dict, ms: dict, key: str) -> dict:
+    """A show's overrides with the Music tile's layered in (see MUSIC_TILE)."""
+    every, own = ms.get("") or {}, (ms.get(key) or {}) if key else {}
+    if not every and not own:
+        return overrides
+    table = overrides.get("music") or {}
+    music = {**every, **table, **own}
+    allow = list(table.get("allow", root["music"]["allow"]))
+    for a in [*every.get("allow", []), *own.get("allow", [])]:
+        if a not in allow:
+            allow.append(a)
+    music["allow"] = allow
+    return {**overrides, "music": music}
+
+
 def for_show(cfg: dict, key: str, channel: str = "") -> dict:
     """The config with show `key`'s overrides applied (env vars still win). Cached and
     safe to call on an already resolved config; "" gives the base config."""
     root = _root(cfg)
+    mtime, ms = music_settings(root)
     if not key:
-        if not channel or channel == root["show"]["channel"]:
+        if (not channel or channel == root["show"]["channel"]) and not ms.get(""):
             return root
     elif key not in root["shows"]:
         raise ClipperError(f"no [shows.{key}] in the config; shows: {', '.join(root['shows'])}")
-    cache_key = (key, channel)
+    cache_key = (key, channel, mtime)
     if cache_key in root["_resolved"]:
         return root["_resolved"][cache_key]
     out = {k: copy.deepcopy(v) for k, v in root.items() if not k.startswith("_")}
-    overrides = root["shows"][key]["overrides"] if key else {}
+    overrides = _music_over(root, root["shows"][key]["overrides"] if key else {}, ms, key)
     for section, values in overrides.items():
         out.setdefault(section, {}).update(copy.deepcopy(values))
     _apply_env(out, set(overrides), root["_local"])
@@ -578,8 +636,13 @@ def explain(cfg: dict, name: str, sdir: Path | None = None) -> dict:
         data = tomllib.loads(Path(root["_file"]).read_text(encoding="utf-8"))
         if key in data.get(section, {}):
             layers.append((root["_file"].name, data[section][key]))
+    ms = music_settings(root)[1] if section == "music" else {}
+    if key in ms.get("", {}):
+        layers.append(("music_settings.json, every show (war room)", ms[""][key]))
     if show and key in root["shows"][show]["overrides"].get(section, {}):
         layers.append((f"[shows.{show}]", root["shows"][show]["overrides"][section][key]))
+    if show and key in ms.get(show, {}):
+        layers.append((f"music_settings.json, {show} (war room)", ms[show][key]))
     if sdir and (Path(sdir) / STREAM_CONFIG).exists():
         data = tomllib.loads((Path(sdir) / STREAM_CONFIG).read_text(encoding="utf-8"))
         if key in data.get(section, {}):
@@ -604,6 +667,8 @@ def diff(cfg: dict, show: str = "") -> list[tuple[str, str, Any, Any]]:
         layers.append((Path(root["_file"]).name,
                        tomllib.loads(Path(root["_file"]).read_text(encoding="utf-8"))))
     layers += [(f"[shows.{k}]", s["overrides"]) for k, s in root["shows"].items() if not show or k == show]
+    layers += [(f"music_settings.json, {k or 'every show'} (war room)", {"music": v})
+               for k, v in music_settings(root)[1].items() if v and (not show or k in ("", show))]
     layers.append((local_name(root), root["_local"]))
     env: dict[str, dict] = {}
     for section, keys in DEFAULTS.items():
@@ -641,7 +706,7 @@ def _for_stream(cfg: dict, sdir: Path) -> dict:
     except OSError:
         return out
     root = _root(cfg)
-    cache_key = ("stream", str(sdir), key, channel, mtime)
+    cache_key = ("stream", str(sdir), key, channel, mtime, music_settings(root)[0])
     if cache_key in root["_resolved"]:
         return root["_resolved"][cache_key]
     overrides = tomllib.loads(path.read_text(encoding="utf-8"))

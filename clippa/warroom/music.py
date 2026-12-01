@@ -1,14 +1,14 @@
-"""The item window's Music list (#396 step 5): each item's music spans for the page, Save
-(the fixes set by hand, through clippa/actions.py, then `clippa retake` cuts it again) and
-Original (the stream's own audio for a span, as a short m4a the page plays)."""
+"""The war room's music (#396 step 5). The item window's Music list: each item's music spans
+for the page, Save (the fixes set by hand, or Cleared / This is a song, through
+clippa/actions.py, then `clippa retake` cuts it again) and Original (the stream's own audio for
+a span, as a short m4a the page plays). The Settings page's Music tile (clippa/music_tile.py)."""
 from __future__ import annotations
 
 import re
 import subprocess
 import uuid
-from pathlib import Path
 
-from .. import actions, jsonstate, music
+from .. import actions, jsonstate, music, music_tile
 from ..config import stream_dir
 from ..errors import ClipperError
 from .data import media_url, row_json
@@ -20,32 +20,7 @@ LISTEN_PAD_S = 1.0       # Original plays this far either side of the span
 LISTEN_MAX_S = 300.0     # and no more than this of it
 
 
-def item_music(sdir: Path, described: dict) -> dict[str, list[dict]]:
-    """{item key: its Music list rows} (music.item_rows) for a stream's described items; {}
-    without a music.json."""
-    path = music.music_json(sdir)
-    if not path.exists():
-        return {}
-    spans = (jsonstate.read_or(path, {}) or {}).get("spans") or []
-    if not spans:
-        return {}
-    out, seg_files = {}, None
-    for key, r in described.items():
-        f = r.get("file")
-        side = jsonstate.read_or(Path(f).with_suffix(".json"), {}) if f else {}
-        side = side if isinstance(side, dict) else {}
-        if side.get("parts"):   # a compilation: through its segments' files
-            if seg_files is None:
-                seg_files = {s["id"]: s["file"] for s in
-                             (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("segments", [])}
-            parts = [jsonstate.read_or((sdir / "segments" / seg_files.get(i, "")).with_suffix(".json"), {}) or {}
-                     if seg_files.get(i) else {} for i in side.get("segments") or []]
-            rows = music.comp_rows(spans, side, parts)
-        else:
-            rows = music.item_rows(spans, side)
-        if rows:
-            out[key] = rows
-    return out
+item_music = music.item_music   # the rows: actions.describe reads them for the cards too
 
 
 def studio_url(youtube_url: str) -> str:
@@ -55,21 +30,70 @@ def studio_url(youtube_url: str) -> str:
 
 
 def music_save(cfg: dict, body: dict) -> dict:
-    """POST /api/music: {ref, fixes: {span id: fix}}."""
+    """POST /api/music: {ref, fixes: {span id: fix, or "cleared" / "song"}, songs: {span id:
+    {title, artist}} for This is a song}."""
     ref = checked_ref(body.get("ref", ""))
-    fixes = body.get("fixes")
+    fixes, songs = body.get("fixes"), body.get("songs") or {}
     if not isinstance(fixes, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in fixes.items()):
         raise ClipperError("fixes must be {span id: fix}")
+    if not isinstance(songs, dict) or not all(
+            isinstance(v, dict) and all(isinstance(v.get(f, ""), str) and len(v.get(f, "")) <= 200
+                                        for f in ("title", "artist")) for v in songs.values()):
+        raise ClipperError("songs must be {span id: {title, artist}}")
     with LOCK:
         item = actions.resolve(cfg, ref)
-        res = actions.set_music(cfg, item, fixes, WHO)
+        res = actions.set_music(cfg, item, fixes, WHO, songs)
         row = actions.describe(cfg, item.stream_dir)[item.key]
     note = res["note"]
     if res["changes"] and not start_retake(cfg):
         note += " (a retake run is going; this one is next)"
-    out = row_json(item.stream_dir, row)
-    out["music"] = item_music(item.stream_dir, {item.key: row}).get(item.key, [])
-    return {"row": out, "note": note, "changes": res["changes"]}
+    return {"row": row_json(item.stream_dir, row), "note": note, "changes": res["changes"]}
+
+
+# ---------- the Settings page's Music tile ----------
+
+SAMPLE_S = 10.0   # what the tile plays of an erased stretch
+
+
+def music_settings_get(cfg: dict) -> dict:
+    """GET /api/music/settings (music_tile.view)."""
+    return music_tile.view(cfg)
+
+
+def music_settings_save(cfg: dict, body: dict) -> dict:
+    """POST /api/music/settings: {show, values: {key: value, or null for clipper.toml's}};
+    or {show, unallow: [name]} to take one off the tile's allow list."""
+    show = body.get("show", "")
+    if not isinstance(show, str):
+        raise ClipperError("show must be a show's key, or \"\" for every show")
+    with LOCK:
+        if "unallow" in body:
+            names = body["unallow"]
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                raise ClipperError("unallow must be a list of names")
+            music_tile.allow(cfg, show, remove=names, who=WHO)
+            return music_tile.view(cfg)
+        return music_tile.save(cfg, show, body.get("values"), WHO)
+
+
+def music_sample(cfg: dict) -> dict:
+    """GET /api/music/sample: a stretch a cut erased, newest stream first, to hear what erase
+    does: {stream, id, song, item, fixed (the cut's file, at the stretch)}; {} for none yet.
+    The page gets Original from /api/music/original."""
+    dirs = [d for d in actions.review_dirs(cfg) if music.music_json(d).exists()]
+    dirs.sort(key=lambda d: music.music_json(d).stat().st_mtime, reverse=True)
+    for sdir in dirs[:6]:
+        for r in actions.describe(cfg, sdir, links=False).values():
+            f = r.get("file")
+            for m in r.get("music") or []:
+                if m.get("applied") != "erase" or m.get("pending") or m["until"] - m["at"] < 3 or not f or not f.exists():
+                    continue
+                a = max(0.0, m["at"] - 1)
+                b = min(m["until"] + 1, a + SAMPLE_S)
+                return {"stream": sdir.name, "id": m["id"], "song": m.get("song") or "music",
+                        "item": r.get("short") or "", "fixed": f"{media_url(sdir, f)}#t={a:.1f},{b:.1f}",
+                        "length_s": round(b - a, 1)}
+    return {}
 
 
 def music_original(cfg: dict, stream: str, sid: str) -> dict:

@@ -13,6 +13,7 @@ prompts = ""                # a folder of your own prompt files, read before the
 schedule = "schedule.json"
 claims = "claims"             # YouTube claims on the uploads: claims.json and each imported file (`clippa claims`)
 music_refs = "music_refs"     # the song library: a clip and fingerprints of each known song (`clippa songs`), every show's
+music_settings = "music_settings.json"  # the war room's Music tile: [music] defaults per show, over this file's (#396)
 youtube_client_secret = "secrets/youtube_client_secret.json"
 youtube_token = "secrets/youtube_token.json"   # written by clippa upload --sign-in
 youtube_quota = "logs/youtube_quota.json"      # YouTube Data API units spent per Pacific day

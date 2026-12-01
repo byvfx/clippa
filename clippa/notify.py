@@ -318,6 +318,8 @@ def _fields(r: dict, now: float | None) -> list[dict]:
     auto = auto_field(r, now)
     if auto:
         fields.append({"name": "Auto-approve", "value": auto[:1024], "inline": False})
+    if r.get("music_line"):   # #396: what the music check found and did
+        fields.append({"name": "Music", "value": f"♪ {r['music_line']}"[:1024], "inline": False})
     if r.get("checks"):
         fields.append({"name": "Findings", "value": "\n".join(f"⚠ {c}" for c in r["checks"])[:1000],
                        "inline": False})
