@@ -4,6 +4,7 @@ clippa/actions.py, then `clippa retake` cuts it again) and Original (the stream'
 a span, as a short m4a the page plays). The Settings page's Music tile (clippa/music_tile.py)."""
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 import uuid
@@ -116,6 +117,8 @@ def music_original(cfg: dict, stream: str, sid: str, at: str = "") -> dict:
     try:
         t = float(at) if at else s["start_s"]
     except ValueError:
+        t = s["start_s"]
+    if not math.isfinite(t):
         t = s["start_s"]
     t = min(max(t, s["start_s"]), s["end_s"])   # never outside the span
     a = max(0.0, t - LISTEN_PAD_S)

@@ -395,8 +395,15 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | N
     bad = sorted(f"{k}={v!r}" for k, v in plain.items() if v not in music.FIXES)
     if bad:
         raise ClipperError(f"not a music fix: {', '.join(bad)} (one of {', '.join(music.FIXES)})")
+    if plain and marks:   # a span gone since the page loaded refuses before the library is taught
+        have = {music._sid(s) for s in (jsonstate.read(music.music_json(item.stream_dir), {}) or {}).get("spans") or []
+                if isinstance(s, dict)}
+        gone = sorted(k for k in plain if k not in have)
+        if gone:
+            raise ClipperError(f"{item.stream_dir.name}: no music span {', '.join(gone)} any more "
+                               "(the check ran again since the page loaded): reload and try again")
     # The library first: it can fail (a stretch too quiet to fingerprint, the source gone), and
-    # then nothing is saved; set_fixes after it only refuses what mark() checked already.
+    # then nothing is saved; set_fixes after it only refuses what was checked above.
     taught_changes = music_tile.mark(cfg, item.stream_dir, marks, who or "war room") if marks else []
     changes = music.set_fixes(item.stream_dir, plain, who or "war room") if plain else []
     # A span sent on the fix it has already was saved before and not cut again (that retake

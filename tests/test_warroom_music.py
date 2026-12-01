@@ -214,6 +214,7 @@ def test_original_makes_a_short_m4a_once(cfg, sdir):
     assert r["start_s"] == 1.5
     assert wmusic.music_original(cfg, "kick-1", "m000001", "99")["start_s"] == 2.5   # never past the span
     assert wmusic.music_original(cfg, "kick-1", "m000001", "x")["start_s"] == 0.0
+    assert wmusic.music_original(cfg, "kick-1", "m000001", "nan")["start_s"] == 0.0
 
 
 def test_save_route_goes_through_actions(cfg, sdir, monkeypatch):
@@ -420,3 +421,14 @@ def test_a_failed_teach_saves_none_of_the_fixes(cfg, item, monkeypatch):
     assert jsonstate.read(music.music_json(it.stream_dir)) == before and retake.queued(cfg) == []
     with pytest.raises(ClipperError, match="not a music fix"):
         actions.set_music(cfg, it, {"m000100": "loud", "m000200": "song"}, "war room")
+
+
+def test_a_gone_span_teaches_nothing(cfg, item, monkeypatch):
+    from clippa import music_tile
+
+    it, _ = item
+    taught = []
+    monkeypatch.setattr(music_tile, "mark", lambda *a: taught.append(a) or [])
+    with pytest.raises(ClipperError, match="m999999"):
+        actions.set_music(cfg, it, {"m999999": "mute", "m000200": "song"}, "war room")
+    assert taught == []
