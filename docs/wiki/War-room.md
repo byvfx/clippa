@@ -154,7 +154,7 @@ can be undone from their toast for 10 s or from "Undo…" under **⋯** (the las
 Kitsu too, and an item already on YouTube keeps its live text (change it in Studio), except its
 title: undoing a title change made while it was up renames the video back on YouTube (one made
 before the upload is undone in Kitsu alone). Not on
-the list: the cover editor, faces, cast, and a retake already started (undo puts the item's
+the list: the cover editor, faces, cast, the [Music list](#music), and a retake already started (undo puts the item's
 status back; the retake still runs).
 
 What costs money says so first. A retake note says what a retake costs (the average of the
@@ -188,7 +188,8 @@ Change a row's fix (erase keeps the voices, mute silences talk too, cut drops it
 mutes it elsewhere until segments and clips can drop time, keep leaves it) and **Save music fixes**:
 the change goes into `music.json` as set by hand, so a rerun keeps it, and `clippa retake` cuts
 again every video over that stretch that isn't up yet. No model calls: only a new erase splits its
-stems first (Modal, cents). Each video comes back for review as a new Kitsu revision with a
+stems first, and reads the stream's picked audio again if the picks changed since the check ran
+(Modal, cents). A stretch saved but not cut again (that run failed) shows so, and Save cuts it again. Each video comes back for review as a new Kitsu revision with a
 "[clippa] Retake applied: muted 1:40-2:10 ... (was erase)" note, and on the Retakes tab. A
 video that's on YouTube already can't be cut again: its rows link to its claims in Studio, where
 Erase song keeps the link and views.

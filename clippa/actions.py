@@ -385,6 +385,14 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "") -> dict:
         raise ClipperError(f"{item.short} is on YouTube already: fix its music in Studio (Erase song), "
                            "which keeps its link and views")
     changes = music.set_fixes(item.stream_dir, fixes, who or "war room")
+    # A span sent on the fix it has already was saved before and not cut again (that retake
+    # failed): it's cut again, unless a queued retake has it.
+    have = {c["id"] for c in changes} | {c.get("id") for _, _, h in retake.queued(cfg, item.stream_dir.name)
+                                         for c in (h.get("plan") or {}).get("music") or []}
+    spans = {music._sid(s): s for s in (jsonstate.read_or(music.music_json(item.stream_dir), {}) or {}).get("spans") or []}
+    changes += [{"id": k, "start_s": spans[k]["start_s"], "end_s": spans[k]["end_s"],
+                 "label": spans[k].get("label") or "music", "was": spans[k]["fix"], "fix": spans[k]["fix"]}
+                for k in fixes if k not in have and k in spans]
     if not changes:
         return {"changes": [], "note": "Nothing changed."}
     line = music.change_line(changes)

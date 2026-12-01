@@ -66,9 +66,9 @@ def pending(cfg: dict, stream: str | None = None) -> list[tuple[Path, str, dict]
     return out
 
 
-def queued(cfg: dict) -> list[tuple[Path, str, dict]]:
+def queued(cfg: dict, stream: str | None = None) -> list[tuple[Path, str, dict]]:
     """(stream dir, item key, retakes.json entry) for the music retakes the war room queued."""
-    return [(d, key, h) for d in review_dirs(cfg)
+    return [(d, key, h) for d in ([stream_dir(cfg, stream)] if stream else review_dirs(cfg))
             for key, hs in jsonstate.read(d / "retakes.json", {}).items()
             for h in hs if h.get("result") == "queued"]
 
@@ -458,7 +458,13 @@ def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], 
             w = window(sdir, st)
         except (StopIteration, KeyError, ValueError):   # its pick or segment is gone: nothing to cut
             w = None
-        if w and any(min(w[1], c["end_s"]) - max(w[0], c["start_s"]) > 0.01 for c in changes):
+        if not w:
+            continue
+        a = w[0]
+        if st["kind"] == "segment":   # its file starts at the keyframe before (cut_start_s): fixes there too
+            side = jsonstate.read_or(sdir / Path(st["file"].replace("\\", "/")).with_suffix(".json"), {}) or {}
+            a = min(a, side.get("cut_start_s", a))
+        if any(min(w[1], c["end_s"]) - max(a, c["start_s"]) > 0.01 for c in changes):
             hit[k] = (st, w)
     done, videos, up = [music.change_line(changes)], [], []
     segs = {}
@@ -608,6 +614,7 @@ def publish_retake(cfg: dict, sdir: Path, key: str, entry: dict) -> None:
     st = jsonstate.read(sdir / "review_state.json", {})[key]
     short = f"{sdir.name}/{key.split('_')[0]}"
     done, note, unsupported = entry["applied"], entry["comment"], entry.get("unsupported", "")
+    is_music = bool((entry.get("plan") or {}).get("music"))
     summary = entry.get("summary") or "; ".join(done)
     gazu = review.connect(cfg["review"])
     before = st.get("revision")
@@ -615,15 +622,17 @@ def publish_retake(cfg: dict, sdir: Path, key: str, entry: dict) -> None:
     st = jsonstate.read(sdir / "review_state.json", {})[key]
     text = (f"{review.NOTE_PREFIX} Retake applied: {summary}\n"
             + "\n".join(f"- {d}" for d in done)
-            + (f"\nNot done: {unsupported}" if unsupported else "") + f"\nNote: {note}")
+            + (f"\nNot done: {unsupported}" if unsupported else "")
+            + ("" if is_music else f"\nNote: {note}"))   # a music change's note is its summary
     # A new revision is already waiting for approval; otherwise put it back there.
     actions._comment(gazu, actions.Item(sdir, key, st),
                      None if st.get("revision") != before else "wfa", text)
     for k in entry.get("videos", []):
         if k != key and k in jsonstate.read(sdir / "review_state.json", {}):
             actions._comment(gazu, actions.Item(sdir, k, jsonstate.read(sdir / "review_state.json", {})[k]),
-                             None, f"{review.NOTE_PREFIX} Re-cut because {short} was trimmed "
-                                   f"(retake: {note[:200]})")
+                             None, f"{review.NOTE_PREFIX} Re-cut for a music change made on {short}: {summary[:200]}"
+                             if is_music else f"{review.NOTE_PREFIX} Re-cut because {short} was trimmed "
+                                              f"(retake: {note[:200]})")
     review.sync(sdir, cfg, keys=[key], quiet=True)
     if cfg["discord"]["enabled"] and cfg["discord"]["review_channel_id"]:
         notify.post(sdir, cfg, keys=[key], force=True,
@@ -712,7 +721,7 @@ def run(cfg: dict, stream: str | None = None, item: str | None = None,
                     print(f"{d.name}: not synced ({e})")
         todo = pending(root, stream)
     finish = not item and not dry_run and unpublished(root)
-    music_q = [] if item or dry_run else queued(root)
+    music_q = [] if item or dry_run else queued(root, stream)
     if not todo and not finish and not music_q:
         print("no retakes waiting")
         return []

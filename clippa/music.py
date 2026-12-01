@@ -815,7 +815,7 @@ def change_line(changes: list[dict]) -> str:
     `kept 0:42-1:10 "Free Bird" under talk; cut 1:55-2:03 music only`."""
     verb = {"keep": "kept", "erase": "erased", "mute": "muted", "cut": "cut", "replace": "replaced"}
     return "; ".join(f"{verb.get(c['fix'], c['fix'])} {clock(c['start_s'])}-{clock(c['end_s'])} {c['label']} "
-                     f"(was {c['was']})" for c in changes)
+                     + (f"(was {c['was']})" if c["was"] != c["fix"] else "(cut again)") for c in changes)
 
 
 def item_rows(spans: list[dict], side: dict) -> list[dict]:
@@ -832,10 +832,13 @@ def item_rows(spans: list[dict], side: dict) -> list[dict]:
     cut = {m["id"]: m for m in side.get("music") or [] if isinstance(m, dict) and m.get("id")}
     out = []
     for s in spans:
-        if not isinstance(s, dict) or min(end, s["end_s"]) - max(start, s["start_s"]) < 0.5:
+        if not isinstance(s, dict):
             continue
         sid, m = _sid(s), s.get("match") or None
         done = cut.get(sid)
+        # as the cut has it (Fixes._over): any overlap it could apply, or one it lists
+        if not done and min(end, s["end_s"]) - max(start, s["start_s"]) < 0.01:
+            continue
         # A Short's own times (it may drop stretches before this one) when its cut listed it.
         at = done["start_s"] if done else round(max(s["start_s"], start) - start, 3)
         until = done["end_s"] if done else round(min(s["end_s"], end) - start, 3)

@@ -87,7 +87,7 @@ def test_item_rows_place_each_span_in_the_item():
     # a clip: its in_s is 0; a span crossing its end is clipped to it
     assert [(r["at"], r["until"]) for r in music.item_rows(spans, {"in_s": 120.0, "out_s": 205.0})] \
         == [(0.0, 10.0), (80.0, 85.0)]
-    assert music.item_rows(spans, {}) == [] and music.item_rows(spans, {"in_s": 129.8, "out_s": 199.9}) == []
+    assert music.item_rows(spans, {}) == [] and music.item_rows(spans, {"in_s": 130.0, "out_s": 199.995}) == []
 
 
 # ---------- actions.set_music ----------
@@ -233,3 +233,29 @@ def test_save_route_goes_through_actions(cfg, sdir, monkeypatch):
     finally:
         srv.shutdown()
     assert "/api/music/original" in warroom.GET_API and "/api/music" in warroom.POST_API
+
+
+def test_a_failed_recut_can_be_saved_again(cfg, item):
+    it, _ = item
+    actions.set_music(cfg, it, {"m000100": "mute"}, "war room")
+    [(d, key, h)] = retake.queued(cfg, "kick-1")
+    retake._settle(d, key, h, result="error", error="Modal down")
+    assert retake.queued(cfg) == []
+    res = actions.set_music(cfg, it, {"m000100": "mute"}, "war room")   # the same fix: cut it again
+    assert res["changes"][0]["was"] == "mute" and "(cut again)" in res["note"]
+    assert len(retake.queued(cfg, "kick-1")) == 1
+
+
+def test_a_segments_lead_in_counts_and_small_overlaps_show(cfg, sdir, monkeypatch):
+    jsonstate.write(sdir / "review_state.json", {"s01_rtu": {"kind": "segment", "id": "s01", "file": "segments/s01_rtu.mp4"}})
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s01", "start_s": 132, "end_s": 250}]})
+    (sdir / "segments").mkdir()
+    jsonstate.write(sdir / "segments" / "s01_rtu.json", {"start_s": 132, "end_s": 250, "cut_start_s": 129.5})
+    monkeypatch.setattr(actions, "describe", lambda c, d: {})
+    did = []
+    monkeypatch.setattr(retake, "trim_segments", lambda c, d, wins: did.append(wins) or [])
+    ch = [{"id": "m000100", "start_s": 100, "end_s": 130, "label": "music", "was": "erase", "fix": "mute"}]
+    retake.recut_music(cfg, sdir, ch)
+    assert did == [{"s01": (132, 250)}]              # 129.5-130 is in its file
+    spans = [span(100, 130)]
+    assert [r["until"] for r in music.item_rows(spans, {"in_s": 129.7, "out_s": 160})] == [0.3]

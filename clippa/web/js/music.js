@@ -44,15 +44,18 @@ function wireMusic(i) {
     const out = {};
     box.querySelectorAll("[data-mfix]").forEach(s => {
       const m = (i.music || []).find(x => x.id === s.dataset.mfix);
-      if (m && s.value !== m.fix) out[m.id] = s.value;
+      if (m && (s.value !== m.fix || m.pending)) out[m.id] = s.value;   // a pending one: cut it again
     });
     return out;
   };
-  box.querySelectorAll("[data-mfix]").forEach(s => s.addEventListener("change", () => {
+  const hint = () => {
+    if (!$("#bMusic")) return;
     const n = Object.keys(changed()).length;
     $("#bMusic").disabled = !n;
-    $("#mMusicHint").textContent = n ? `${n} changed: Save cuts this video again (no model calls)` : "";
-  }));
+    $("#mMusicHint").textContent = n ? `${n} to cut again: Save cuts this video again` : "";
+  };
+  box.querySelectorAll("[data-mfix]").forEach(s => s.addEventListener("change", hint));
+  hint();
   box.querySelectorAll("[data-mplay]").forEach(b => b.addEventListener("click", () => {
     const m = (i.music || []).find(x => x.id === b.closest(".mrow").dataset.mid);
     if (m) playMusic(i, m, b.dataset.mplay);
@@ -64,8 +67,9 @@ function wireMusic(i) {
     try {
       const r = await api("/api/music", { ref: i.ref, fixes });
       const k = STATE.items.findIndex(x => x.ref === i.ref);
-      if (k >= 0) STATE.items[k] = { ...STATE.items[k], ...r.row };
       toast(r.note);
+      if (k < 0) return;   // a refresh took it off the list meanwhile
+      STATE.items[k] = { ...STATE.items[k], ...r.row };
       if (OPEN === i.ref) { const box2 = $("#mMusic"); if (box2) { box2.outerHTML = musicSection(STATE.items[k]); wireMusic(STATE.items[k]); } }
     } catch (e) { toast(e.message, true); $("#bMusic").disabled = false; }
   };
