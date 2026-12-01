@@ -73,13 +73,50 @@ def queued(cfg: dict, stream: str | None = None) -> list[tuple[Path, str, dict]]
             for h in hs if h.get("result") == "queued"]
 
 
-def queue_music(sdir: Path, key: str, changes: list[dict], line: str, who: str) -> dict:
-    """A music retake for `clippa retake` to make (see the module's doc); returns its entry."""
+def queue_music(sdir: Path, key: str, changes: list[dict], line: str, who: str,
+                items: list[str] | None = None) -> dict:
+    """A music retake for `clippa retake` to make (see the module's doc); returns its entry.
+    items: the videos it cuts again, which `clippa schedule` holds back until it has
+    (music_held), so none goes up with the old sound."""
     entry = {"comment_id": f"music:{time.time():.3f}", "comment": f"Music, set by {who}: {line}",
              "at": datetime.now(UTC).isoformat(timespec="seconds"), "plan": {"music": changes},
-             "cost_usd": 0, "result": "queued", "who": who}
+             "cost_usd": 0, "result": "queued", "who": who, "items": sorted(items or [key])}
     record(sdir, key, entry)
     return entry
+
+
+def music_held(sdir: Path) -> set[str]:
+    """Item keys a music change will cut again and hasn't yet: its retake is queued, failed, or
+    cut and not sent for review. The latest music change over an item decides."""
+    last: dict[str, dict] = {}
+    for hs in (jsonstate.read_or(sdir / "retakes.json", {}) or {}).values():
+        for h in hs:
+            if not (h.get("plan") or {}).get("music"):
+                continue
+            for k in h.get("items") or []:
+                if k not in last or h.get("at", "") >= last[k].get("at", ""):
+                    last[k] = h
+    return {k for k, h in last.items()
+            if h.get("result") in ("queued", "error") or h.get("publish") == "pending"}
+
+
+def music_hits(sdir: Path, changes: list[dict]) -> dict[str, tuple[dict, tuple[float, float]]]:
+    """{item key: (its review_state entry, its window)} for the videos over the changed stretches."""
+    hit = {}
+    for k, st in (jsonstate.read_or(sdir / "review_state.json", {}) or {}).items():
+        try:
+            w = window(sdir, st)
+        except (StopIteration, KeyError, ValueError):   # its pick or segment is gone: nothing to cut
+            w = None
+        if not w:
+            continue
+        a = w[0]
+        if st["kind"] == "segment":   # its file starts at the keyframe before (cut_start_s): fixes there too
+            side = jsonstate.read_or(sdir / Path(st["file"].replace("\\", "/")).with_suffix(".json"), {}) or {}
+            a = min(a, side.get("cut_start_s", a))
+        if any(min(w[1], c["end_s"]) - max(a, c["start_s"]) > 0.01 for c in changes):
+            hit[k] = (st, w)
+    return hit
 
 
 # ---------- the plan ----------
@@ -443,7 +480,7 @@ def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], 
     is now (the stems a new erase needs split first). One that's on YouTube already stays as
     it is: Studio's Erase song is the fix there. Returns (what was done, item keys re-cut)."""
     from . import actions, music, shorts
-    from .cut import cut_picks
+    from .cut import cut_picks, cut_segments
 
     if cfg["music"]["detector"] == "off":
         raise ClipperError("the music check is off for this stream ([music] detector), so the cut "
@@ -452,23 +489,12 @@ def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], 
         music.run(sdir, cfg)   # scores cached: only the new erases' stems (Modal, cents)
     rows = actions.describe(cfg, sdir)
     state = jsonstate.read(sdir / "review_state.json", {})
-    hit = {}
-    for k, st in state.items():
-        try:
-            w = window(sdir, st)
-        except (StopIteration, KeyError, ValueError):   # its pick or segment is gone: nothing to cut
-            w = None
-        if not w:
-            continue
-        a = w[0]
-        if st["kind"] == "segment":   # its file starts at the keyframe before (cut_start_s): fixes there too
-            side = jsonstate.read_or(sdir / Path(st["file"].replace("\\", "/")).with_suffix(".json"), {}) or {}
-            a = min(a, side.get("cut_start_s", a))
-        if any(min(w[1], c["end_s"]) - max(a, c["start_s"]) > 0.01 for c in changes):
-            hit[k] = (st, w)
+    hit = music_hits(sdir, changes)
     done, videos, up = [music.change_line(changes)], [], []
-    segs = {}
-    for k, (st, w) in hit.items():
+    over, segs = set(), []   # every segment over the change; those cut again
+    for k, (st, _w) in hit.items():
+        if st["kind"] == "segment":
+            over.add(st["id"])
         if rows.get(k, {}).get("uploaded"):
             up.append(k.split("_")[0])
         elif st["kind"] == "pick":
@@ -478,15 +504,42 @@ def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], 
             shorts.run(sdir, cfg, ids=[short_key(st).split("_")[0]])
             videos.append(k)
         elif st["kind"] == "segment":
-            segs[st["id"]] = w
+            segs.append(st["id"])
             videos.append(k)
-        # a compilation is cut again from its segments, below
+        # a compilation is joined from its segments' files, below
     if segs:
-        # the same in and out points: only the music changes; their compilations are cut again too
-        videos += [c for c in trim_segments(cfg, sdir, segs) if c in state and not rows.get(c, {}).get("uploaded")]
+        if (jsonstate.read_or(sdir / "meta.json", {}) or {}).get("kind") == "story":
+            raise ClipperError("a story's video is an edit of other videos: fix the music in its parts' "
+                               f"streams, then clippa story cut {sdir.name.removeprefix('story-')}")
+        cut_segments(sdir, cfg, ids=segs)   # the same in and out points: only the sound changes
+    videos += _recut_comps(cfg, sdir, rows, state, over, set(segs), done)
     if up:
         done.append(f"not cut again, on YouTube already (Studio's Erase song): {', '.join(sorted(up))}")
     return done, sorted(set(videos))
+
+
+def _recut_comps(cfg: dict, sdir: Path, rows: dict, state: dict, over: set[str], cut: set[str],
+                 done: list[str]) -> list[str]:
+    """Join again the compilations with a part over the change (over), from their segments' new
+    files (cut). One on YouTube stays as it is, and so does one whose part over the change is on
+    YouTube: its file wasn't cut again, so the join would bring nothing new. Returns their keys."""
+    from .cut import cut_compilations
+
+    comps, keys = [], []
+    for c in (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("compilations", []):
+        ck = f"comp-{c['file'].removesuffix('.mp4')}"
+        if not over & set(c["segments"]) or rows.get(ck, {}).get("uploaded"):
+            continue   # not over it, or up (listed with the others): its file stays as YouTube has it
+        if stale := sorted(over & set(c["segments"]) - cut):
+            done.append(f"{ck} not cut again: its part {', '.join(stale)} is on YouTube already, so that "
+                        "part's file stays as it is")
+            continue
+        comps.append(c)
+        if ck in state:
+            keys.append(ck)
+    if comps:
+        cut_compilations(sdir, cfg, topics=[c["topic"] for c in comps])
+    return keys
 
 
 def run_queued(cfg: dict, sdir: Path, key: str, entry: dict) -> dict:

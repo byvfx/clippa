@@ -29,11 +29,20 @@ def item_music(sdir: Path, described: dict) -> dict[str, list[dict]]:
     spans = (jsonstate.read_or(path, {}) or {}).get("spans") or []
     if not spans:
         return {}
-    out = {}
+    out, seg_files = {}, None
     for key, r in described.items():
         f = r.get("file")
         side = jsonstate.read_or(Path(f).with_suffix(".json"), {}) if f else {}
-        rows = music.item_rows(spans, side if isinstance(side, dict) else {})
+        side = side if isinstance(side, dict) else {}
+        if side.get("parts"):   # a compilation: through its segments' files
+            if seg_files is None:
+                seg_files = {s["id"]: s["file"] for s in
+                             (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("segments", [])}
+            parts = [jsonstate.read_or((sdir / "segments" / seg_files.get(i, "")).with_suffix(".json"), {}) or {}
+                     if seg_files.get(i) else {} for i in side.get("segments") or []]
+            rows = music.comp_rows(spans, side, parts)
+        else:
+            rows = music.item_rows(spans, side)
         if rows:
             out[key] = rows
     return out

@@ -29,14 +29,29 @@ function musicSection(i) {
         <button class="btn" data-mplay="original" title="Play the stream's own audio here">${ic("play")}Original</button></div>
       <div class="mwhy">${esc(m.why)}${m.hand && !/by hand/.test(m.why) ? " · set by hand" : ""}${m.pending ? ` · <span style="color:var(--amber)">saved, not cut again yet</span>` : ""}${m.applied !== m.fix && !m.pending ? ` · the cut ${esc(m.applied)}d it` : ""}</div>
     </div>`;
-  return `<div class="form music" id="mMusic"><label>Music (${ms.length})</label>
+  return `<div class="form music" id="mMusic" data-sig="${esc(JSON.stringify(ms))}"><label>Music (${ms.length})</label>
     ${ms.map(row).join("")}
     ${up ? `<div class="hint">On YouTube already: ${i.studio_url ? `<a href="${esc(i.studio_url)}" target="_blank">its claims in Studio</a> (Erase song keeps the link and views)` : "fix it in Studio (Erase song)"}.</div>`
       : `<div class="row"><button class="btn" id="bMusic" disabled>Save music fixes</button><span class="hint" id="mMusicHint"></span></div>`}
     <audio id="mAudio" preload="none"></audio></div>`;
 }
 
-let MUSIC_STOP = null;
+let MUSIC_STOP = null, MUSIC_REQ = 0;
+// a fix chosen and not saved (the item window asks before throwing it away, as for typed text)
+function musicUnsaved() {
+  const i = OPEN && STATE.items.find(x => x.ref === OPEN);
+  return !!i && [...document.querySelectorAll("#mMusic [data-mfix]")]
+    .some(s => { const m = (i.music || []).find(x => x.id === s.dataset.mfix); return m && s.value !== m.fix; });
+}
+// the item's rows changed under an open window (its re-cut landed): drawn again, unless a fix
+// was chosen and not saved
+function refreshMusic(i) {
+  const box = $("#mMusic");
+  if (!box || OPEN !== i.ref || box.dataset.sig === JSON.stringify(i.music || []) || musicUnsaved()) return;
+  stopMusic();   // its <audio> is drawn again: a detached one would keep playing
+  box.outerHTML = musicSection(i);
+  wireMusic(i);
+}
 function wireMusic(i) {
   const box = $("#mMusic");
   if (!box) return;
@@ -76,6 +91,7 @@ function wireMusic(i) {
 }
 
 function stopMusic() {
+  MUSIC_REQ++;   // an Original still being made is dropped when it comes
   if (MUSIC_STOP) { MUSIC_STOP(); MUSIC_STOP = null; }
 }
 
@@ -91,10 +107,11 @@ async function playMusic(i, m, which) {
     MUSIC_STOP = () => v.removeEventListener("timeupdate", stop);
     return;
   }
+  const req = MUSIC_REQ;
   try {
     const r = await api(`/api/music/original?stream=${encodeURIComponent(i.stream)}&id=${encodeURIComponent(m.id)}`);
     const a = $("#mAudio");
-    if (!a || OPEN !== i.ref) return;
+    if (!a || OPEN !== i.ref || req !== MUSIC_REQ) return;   // another play since
     $("#modal video")?.pause();
     a.src = r.url; a.play().catch(e => toast(e.message, true));
   } catch (e) { toast(e.message, true); }

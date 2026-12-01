@@ -146,11 +146,13 @@ def test_recut_music_cuts_every_video_over_the_change_that_isnt_up(cfg, sdir, mo
     did = []
     monkeypatch.setattr(cut, "cut_picks", lambda d, c, ids: did.append(("pick", ids)))
     monkeypatch.setattr(shorts, "run", lambda d, c, ids: did.append(("short", ids)))
-    monkeypatch.setattr(retake, "trim_segments", lambda c, d, wins: did.append(("seg", wins)) or [])
+    monkeypatch.setattr(cut, "cut_segments", lambda d, c, ids: did.append(("seg", ids)))
+    monkeypatch.setattr(cut, "cut_compilations", lambda d, c, topics: did.append(("comp", topics)))
     monkeypatch.setattr(music, "run", lambda d, c: did.append("split"))
     ch = [{"id": "m000100", "start_s": 100, "end_s": 130, "label": "music", "was": "erase", "fix": "mute"}]
     done, videos = retake.recut_music(cfg, sdir, ch)
-    assert ("pick", ["t20"]) in did and ("short", ["v01"]) in did and ("seg", {"s01": (90, 250)}) in did
+    assert ("pick", ["t20"]) in did and ("short", ["v01"]) in did and ("seg", ["s01"]) in did
+    assert not [d for d in did if d[0] == "comp"]    # no compilation in this stream
     assert "split" not in did                        # a mute needs no stems
     assert videos == ["c01_t20", "s01_rtu", "v01_t20"]   # not c02 (elsewhere), not c03 (on YouTube)
     assert done[0].startswith("muted 1:40-2:10") and "c03" in done[1]
@@ -253,9 +255,128 @@ def test_a_segments_lead_in_counts_and_small_overlaps_show(cfg, sdir, monkeypatc
     jsonstate.write(sdir / "segments" / "s01_rtu.json", {"start_s": 132, "end_s": 250, "cut_start_s": 129.5})
     monkeypatch.setattr(actions, "describe", lambda c, d: {})
     did = []
-    monkeypatch.setattr(retake, "trim_segments", lambda c, d, wins: did.append(wins) or [])
+    import clippa.cut as cut
+
+    monkeypatch.setattr(cut, "cut_segments", lambda d, c, ids: did.append(ids))
     ch = [{"id": "m000100", "start_s": 100, "end_s": 130, "label": "music", "was": "erase", "fix": "mute"}]
     retake.recut_music(cfg, sdir, ch)
-    assert did == [{"s01": (132, 250)}]              # 129.5-130 is in its file
+    assert did == [["s01"]]                          # 129.5-130 is in its file
     spans = [span(100, 130)]
     assert [r["until"] for r in music.item_rows(spans, {"in_s": 129.7, "out_s": 160})] == [0.3]
+
+
+# ---------- Copilot on #474 ----------
+
+def comp_stream(sdir):
+    """Two segments over the span (100-130) and one compilation joining them."""
+    jsonstate.write(sdir / "review_state.json", {
+        "s01_rtu": {"kind": "segment", "id": "s01", "file": "segments/s01_rtu.mp4"},
+        "s02_rtu": {"kind": "segment", "id": "s02", "file": "segments/s02_rtu.mp4"},
+        "comp-rtu": {"kind": "compilation", "id": "comp-rtu", "file": "compilations/rtu.mp4"}})
+    jsonstate.write(sdir / "segments.json", {
+        "segments": [{"id": "s01", "start_s": 90, "end_s": 115, "file": "s01_rtu.mp4"},
+                     {"id": "s02", "start_s": 115, "end_s": 140, "file": "s02_rtu.mp4"}],
+        "compilations": [{"topic": "RTU", "file": "rtu.mp4", "segments": ["s01", "s02"]}]})
+
+
+def test_recut_music_joins_the_compilation_again_unless_up_or_a_part_is(cfg, sdir, monkeypatch):
+    import clippa.cut as cut
+
+    comp_stream(sdir)
+    did = []
+    monkeypatch.setattr(cut, "cut_segments", lambda d, c, ids: did.append(("seg", ids)))
+    monkeypatch.setattr(cut, "cut_compilations", lambda d, c, topics: did.append(("comp", topics)))
+    monkeypatch.setattr(retake, "window", lambda d, st: {"s01": (90, 115), "s02": (115, 140), "comp-rtu": (90, 140)}.get(st["id"]))
+    ch = [{"id": "m000100", "start_s": 100, "end_s": 130, "label": "music", "was": "erase", "fix": "mute"}]
+    up = {}
+    monkeypatch.setattr(actions, "describe", lambda c, d: up)
+    done, videos = retake.recut_music(cfg, sdir, ch)
+    assert did == [("seg", ["s01", "s02"]), ("comp", ["RTU"])] and videos == ["comp-rtu", "s01_rtu", "s02_rtu"]
+    did.clear()
+    up["comp-rtu"] = {"uploaded": True}              # the compilation is up: its file stays
+    done, videos = retake.recut_music(cfg, sdir, ch)
+    assert did == [("seg", ["s01", "s02"])] and "comp" in done[-1]
+    did.clear()
+    up.clear()
+    up["s01_rtu"] = {"uploaded": True}               # a part is up: that file isn't cut, so no new join
+    done, videos = retake.recut_music(cfg, sdir, ch)
+    assert did == [("seg", ["s02"])] and videos == ["s02_rtu"]
+    assert any("comp-rtu not cut again" in d and "s01" in d for d in done)
+
+
+def test_schedule_holds_what_a_music_change_will_cut_again(cfg, item, monkeypatch):
+    it, rows = item
+    rows["v01_t20"] = {}
+    rows["c09_t90"] = {"uploaded": True}
+    monkeypatch.setattr(retake, "music_hits", lambda d, ch: {"v01_t20": None, "c09_t90": None})
+    actions.set_music(cfg, it, {"m000100": "mute"}, "war room")
+    sdir = it.stream_dir
+    assert retake.music_held(sdir) == {"c01_t20", "v01_t20"}   # not the uploaded one
+    [(d, key, h)] = retake.queued(cfg, "kick-1")
+    retake._settle(d, key, h, result="applied", publish="pending")
+    assert retake.music_held(sdir) == {"c01_t20", "v01_t20"}   # cut, not sent for review yet
+    retake._settle(d, key, h, publish="done")
+    assert retake.music_held(sdir) == set()
+    retake._settle(d, key, h, result="error")
+    assert retake.music_held(sdir) == {"c01_t20", "v01_t20"}   # failed: still the old sound
+
+
+def test_comp_rows_place_each_part_in_the_compilation():
+    spans = [span(100, 130)]
+    comp = {"parts": [[88.0, 115.0, 0.0], [113.0, 140.0, 27.0]], "segments": ["s01", "s02"]}
+    parts = [{"music": [{"id": "m000100", "start_s": 12.0, "end_s": 27.0, "fix": "erase", "applied": "mute"}]},
+             {"music": [{"id": "m000100", "start_s": 0.0, "end_s": 17.0, "fix": "erase", "applied": "mute"}]}]
+    [r] = music.comp_rows(spans, comp, parts)
+    assert (r["at"], r["until"], r["applied"]) == (12.0, 44.0, "mute")   # one row over both parts
+    [r] = music.comp_rows(spans, comp, [{}, {}])     # no fixes listed: placed from the parts
+    assert (r["at"], r["until"]) == (12.0, 44.0) and r["applied"] == "keep"
+
+
+def test_a_tightened_shorts_rows_skip_its_pauses():
+    spans = [span(100, 130), span(140, 142)]
+    side = {"in_s": 95, "out_s": 150, "tightened": {"pauses": [{"from": 0.0, "to": 4.0}, {"from": 44.0, "to": 48.0}]}}
+    rows = music.item_rows(spans, side)
+    assert [(r["at"], r["until"]) for r in rows] == [(1.0, 31.0)]   # 140-142 is all in the second pause
+
+
+def test_item_music_lists_a_compilations_rows(sdir):
+    comp_stream(sdir)
+    jsonstate.write(music.music_json(sdir), {"version": 1, "spans": [span(100, 130)]})
+    (sdir / "segments").mkdir()
+    (sdir / "compilations").mkdir()
+    jsonstate.write(sdir / "segments" / "s01_rtu.json", {"cut_start_s": 88, "end_s": 115})
+    jsonstate.write(sdir / "segments" / "s02_rtu.json", {"cut_start_s": 113, "end_s": 140})
+    jsonstate.write(sdir / "compilations" / "rtu.json", {"parts": [[88, 115, 0], [113, 140, 27]],
+                                                          "segments": ["s01", "s02"]})
+    out = wmusic.item_music(sdir, {"comp-rtu": {"file": str(sdir / "compilations" / "rtu.mp4")}})
+    assert [(r["at"], r["until"]) for r in out["comp-rtu"]] == [(12.0, 44.0)]
+
+
+def test_schedule_leaves_out_an_item_whose_music_fix_isnt_cut(defaults, tmp_path):
+    from zoneinfo import ZoneInfo
+
+    from clippa import schedule
+
+    d = tmp_path / "streams" / "kick-1"
+    d.mkdir(parents=True)
+    jsonstate.write(d / "meta.json", {"started_at": "2026-11-01T12:00:00+00:00", "duration_s": 3600, "channel": "x"})
+    jsonstate.write(d / "segments.json", {"segments": []})
+    jsonstate.write(d / "review_state.json", {k: {"kind": "pick", "id": k[4:], "file": f"clips/{k}.mp4",
+                                                  "entity_id": "E"} for k in ("c01_t20", "c02_t30")})
+    jsonstate.write(d / "review.json", {k: {"kind": "pick", "id": k[4:], "file": f"clips/{k}.mp4",
+                                            "decision": "approved", "fields": {}} for k in ("c01_t20", "c02_t30")})
+    retake.queue_music(d, "c01_t20", [{"id": "m000100"}], "muted", "war room", ["c01_t20"])
+    cfg = {**defaults, "paths": {**defaults["paths"], "streams": d.parent}}
+    items, skipped = schedule.candidates(cfg, d.parent, cfg["schedule"], ZoneInfo("UTC"))
+    assert [i["key"] for i in items] == ["kick-1/c02_t30"]
+    assert {"key": "kick-1/c01_t20", "reason": "a music fix not cut yet"} in skipped
+
+
+def test_a_storys_segment_isnt_cut_from_its_source(cfg, sdir, monkeypatch):
+    comp_stream(sdir)
+    jsonstate.write(sdir / "meta.json", {"kind": "story"})
+    monkeypatch.setattr(actions, "describe", lambda c, d: {})
+    monkeypatch.setattr(retake, "window", lambda d, st: (90, 140))
+    ch = [{"id": "m000100", "start_s": 100, "end_s": 130, "label": "music", "was": "erase", "fix": "mute"}]
+    with pytest.raises(ClipperError, match="story cut"):
+        retake.recut_music(cfg, sdir, ch)

@@ -190,9 +190,11 @@ the change goes into `music.json` as set by hand, so a rerun keeps it, and `clip
 again every video over that stretch that isn't up yet. No model calls: only a new erase splits its
 stems first, and reads the stream's picked audio again if the picks changed since the check ran
 (Modal, cents). A stretch saved but not cut again (that run failed) shows so, and Save cuts it again. Each video comes back for review as a new Kitsu revision with a
-"[clippa] Retake applied: muted 1:40-2:10 ... (was erase)" note, and on the Retakes tab. A
-video that's on YouTube already can't be cut again: its rows link to its claims in Studio, where
-Erase song keeps the link and views.
+"[clippa] Retake applied: muted 1:40-2:10 ... (was erase)" note, and on the Retakes tab. Until
+then `clippa schedule` leaves those videos out ("a music fix not cut yet"), even approved ones, so
+none goes up with the old sound. A compilation is joined again from its segments' new files; one
+whose segment over the stretch is up already stays as it is. A video that's on YouTube already
+can't be cut again: its rows link to its claims in Studio, where Erase song keeps the link and views.
 
 ## Cover editor
 

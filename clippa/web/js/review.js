@@ -367,6 +367,7 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
 }
 function fillModalState(i, fields) {
   if (!i || !$("#mActs")) return;
+  refreshMusic(i);
   $("#mState").className = `state ${i.decision}`; $("#mState").textContent = (DEC[i.decision] || i.decision) + (i.hold ? " · held" : "");
   const r = esc(i.ref), queued = VISIBLE.includes(i.ref);
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
@@ -405,7 +406,7 @@ function unsaved() {
   return MODAL_FIELDS.filter(([id, , saved]) => {
     const v = $(id)?.value.trim();
     return id in LOADED && v !== LOADED[id] && v !== (saved(i) || "").trim();
-  }).map(([, name]) => name);
+  }).map(([, name]) => name).concat(musicUnsaved() ? ["music fixes"] : []);
 }
 function discardOk() { const u = unsaved(); return !u.length || confirm(`Throw away the unsaved ${u.join(", ")}?`); }
 $("#modal").addEventListener("cancel", e => { if (!discardOk()) e.preventDefault(); });  // Esc

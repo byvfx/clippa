@@ -381,7 +381,8 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "") -> dict:
         raise ClipperError("the music check is off for this show ([music] detector = \"off\")")
     if "replace" in (fixes or {}).values() and not mc["library"]:
         raise ClipperError("replace needs a folder of cleared music ([music] library); erase keeps the voices")
-    if describe(cfg, item.stream_dir)[item.key].get("uploaded"):
+    rows = describe(cfg, item.stream_dir)
+    if rows[item.key].get("uploaded"):
         raise ClipperError(f"{item.short} is on YouTube already: fix its music in Studio (Erase song), "
                            "which keeps its link and views")
     changes = music.set_fixes(item.stream_dir, fixes, who or "war room")
@@ -397,8 +398,10 @@ def set_music(cfg: dict, item: Item, fixes: dict, who: str = "") -> dict:
         return {"changes": [], "note": "Nothing changed."}
     line = music.change_line(changes)
     _touched(item, "music", who)
-    retake.queue_music(item.stream_dir, item.key, changes, line, who or "war room")
-    return {"changes": changes, "note": f"Saved: {line}. Cutting again (no model calls); it comes back for review."}
+    held = [k for k in retake.music_hits(item.stream_dir, changes) if not rows.get(k, {}).get("uploaded")]
+    retake.queue_music(item.stream_dir, item.key, changes, line, who or "war room", [item.key, *held])
+    return {"changes": changes, "note": f"Saved: {line}. Cutting again (no model calls); it comes back for review, "
+                                         "and nothing it changes is uploaded before."}
 
 
 def _forget_resplit(sdir: Path, sid: str) -> None:

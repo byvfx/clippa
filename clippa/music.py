@@ -829,6 +829,14 @@ def item_rows(spans: list[dict], side: dict) -> list[dict]:
     end = side.get("out_s", side.get("end_s"))
     if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
         return []
+    # A tightened Short plays without its pauses: a span it doesn't list is placed through them.
+    pauses = (side.get("tightened") or {}).get("pauses") or []
+    if pauses:
+        from .tighten import Timeline
+
+        tl = Timeline(pauses, end - start)
+    else:
+        tl = None
     cut = {m["id"]: m for m in side.get("music") or [] if isinstance(m, dict) and m.get("id")}
     out = []
     for s in spans:
@@ -842,6 +850,10 @@ def item_rows(spans: list[dict], side: dict) -> list[dict]:
         # A Short's own times (it may drop stretches before this one) when its cut listed it.
         at = done["start_s"] if done else round(max(s["start_s"], start) - start, 3)
         until = done["end_s"] if done else round(min(s["end_s"], end) - start, 3)
+        if tl and not done:
+            at, until = tl(at), tl(until)
+            if until <= at:   # wholly in a pause: not in the Short
+                continue
         out.append({"id": sid, "start_s": s["start_s"], "end_s": s["end_s"], "at": at, "until": until,
                     "label": s.get("label") or "music", "song": song_name(m) if m else "",
                     "claimed": any(x.get("claimed") for x in [m, *(m.get("also") or [])]) if m else False,
@@ -850,6 +862,25 @@ def item_rows(spans: list[dict], side: dict) -> list[dict]:
                     "applied": done["applied"] if done else "keep",
                     "pending": (done["fix"] if done else "keep") != s.get("fix")})
     return out
+
+
+def comp_rows(spans: list[dict], comp_side: dict, part_sides: list[dict]) -> list[dict]:
+    """item_rows for a compilation: it joins its segments' files, so each part's rows (from
+    that segment's sidecar, which has the fixes its cut applied) are moved to where the part
+    starts in it. comp_side["parts"]: [file start, end, offset] per part, in stream time
+    (cut.part_offsets); part_sides: the segments' sidecars, in the same order."""
+    out: dict[str, dict] = {}
+    for (a, b, off), side in zip(comp_side.get("parts") or [], part_sides, strict=False):
+        for r in item_rows(spans, {"cut_start_s": a, "end_s": b, "music": (side or {}).get("music")}):
+            if r["at"] >= b - a:   # in the part's file past where the join stops (its outpoint)
+                continue
+            r = {**r, "at": round(r["at"] + off, 3), "until": round(min(r["until"], b - a) + off, 3)}
+            if r["id"] in out:   # a stretch over two parts: one row
+                out[r["id"]]["until"] = max(out[r["id"]]["until"], r["until"])
+                out[r["id"]]["pending"] |= r["pending"]
+            else:
+                out[r["id"]] = r
+    return sorted(out.values(), key=lambda r: r["at"])
 
 
 def deploy() -> None:
