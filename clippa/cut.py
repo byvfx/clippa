@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from pathlib import Path
 
-from . import audioedit, jsonstate
+from . import audioedit, jsonstate, music
 from .config import for_stream, show_args
 from .errors import ClipperError
 from .media import drop_output_link, source_file
@@ -70,33 +70,39 @@ def encode_args(codec: str, crf: int) -> list[str]:
 
 
 def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: int,
-               keyframe: float | None = None, bleep: tuple | None = None) -> int:
+               keyframe: float | None = None, bleep: tuple | None = None, fixes=None) -> int:
     """keyframe: for re-encodes, seek the input to this keyframe (at or before start) and
     trim to `start` after decoding. Seeking a .ts straight to `start` can land past a
     keyframe, and the video then starts seconds after the audio.
-    bleep: (Bleeper, words) to cover listed words in the audio; with codec copy the video
-    is still copied and only the audio is re-encoded. Returns the number of spans covered."""
+    bleep: (Bleeper, words) to cover listed words in the audio. fixes: the music check's
+    fixes (music.Fixes) to apply. With either, a codec copy still copies the video and only
+    the audio is re-encoded. Returns the number of bleeped spans."""
     seek = start if keyframe is None else keyframe + 0.005
     trim = [] if keyframe is None else ["-ss", f"{start - seek:.3f}"]
     tmp = dst.with_name(dst.stem + ".tmp.mp4")
-    maps, codecs, spans = ["-map", "0:v:0", "-map", "0:a:0"], encode_args(codec, crf), []
-    script = dst.with_name(dst.stem + ".bleep.txt")
+    maps, codecs, spans, stems = ["-map", "0:v:0", "-map", "0:a:0"], encode_args(codec, crf), [], []
+    script = dst.with_name(dst.stem + ".audio.txt")
+    edits, tone = [], None
+    # Filters see time from the seek point, before the output trim.
     if bleep and bleep[0].on:
         bleeper, words = bleep
-        # Filters see time from the seek point, before the output trim.
         spans = bleeper.intervals(words, start, end, seek)
-        if spans:
-            audioedit.filter_script(bleeper.edits(spans), end - seek, script, bleeper.tone)
-            # inline, not -/filter_complex <file>: the NAS image's ffmpeg 5.1 lacks that (the
-            # graph is one short line; the spans are in its .cmd file)
-            maps = ["-filter_complex", script.read_text(encoding="utf-8"), "-map", "0:v:0", "-map", "[aout]"]
-            if codec == "copy":
-                codecs = ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
+        edits, tone = bleeper.edits(spans), bleeper.tone
+    if fixes:
+        edits += fixes.edits(start, end, seek)
+    if edits:
+        audioedit.filter_script(edits, end - seek, script, tone)
+        stems = [a for f in audioedit.stem_inputs(edits) for a in ("-protocol_whitelist", "file", "-i", f)]
+        # inline, not -/filter_complex <file>: the NAS image's ffmpeg 5.1 lacks that (the
+        # graph is one line; the stretches are in its .cmd file)
+        maps = ["-filter_complex", script.read_text(encoding="utf-8"), "-map", "0:v:0", "-map", "[aout]"]
+        if codec == "copy":
+            codecs = ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
     drop_output_link(tmp, src.parent.name)
     try:
         subprocess.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{seek:.3f}",
-             "-protocol_whitelist", "file", "-i", str(src), *trim, "-t", f"{end - start:.3f}", *maps,
+             "-protocol_whitelist", "file", "-i", str(src), *stems, *trim, "-t", f"{end - start:.3f}", *maps,
              *codecs, "-avoid_negative_ts", "make_zero",
              "-movflags", "+faststart", str(tmp)],
             check=True,
@@ -137,16 +143,16 @@ def stream_durations(path: Path) -> dict[str, float]:
 
 
 def copy_cut(stream_dir: Path, src: Path, dst: Path, start: float, end: float,
-             bleep: tuple | None = None) -> tuple[float, int]:
-    """Lossless cut starting on the keyframe at or before `start`.
-    Returns that start and the number of bleeped spans."""
+             bleep: tuple | None = None, fixes=None) -> tuple[float, int]:
+    """Lossless cut starting on the keyframe at or before `start` (bleeped, and the music
+    check's fixes applied: ffmpeg_cut). Returns that start and the number of bleeped spans."""
     k = keyframe_before(stream_dir, src, start)
     # ffmpeg backs an input seek off by 3/23 s when the video has B-frames (Kick's does).
     # MPEG-TS then lands on the keyframe at or after that point, so a hair past k is right;
     # indexed containers (the recorder's .mkv) land on the one at or before it, so the seek
     # has to clear the back-off or it copies a whole extra GOP ahead of the audio.
     n = ffmpeg_cut(src, dst, k + (0.005 if src.suffix == ".ts" else 0.15), end, "copy", 0,
-                   bleep=bleep)
+                   bleep=bleep, fixes=fixes)
     check_sync(dst)
     got = stream_durations(dst).get("video", 0)
     if abs(got - (end - k)) > 0.5:
@@ -173,18 +179,20 @@ def cut_segments(stream_dir: Path, cfg: dict, ids: list[str] | None = None) -> N
     src = source_file(stream_dir)
     out_dir = stream_dir / "segments"
     out_dir.mkdir(exist_ok=True)
-    bleep = make_bleep(stream_dir, cfg)
+    bleep, fx = make_bleep(stream_dir, cfg), music.fixes(stream_dir, cfg)
     keyframes(stream_dir, src)  # once, before the threads share the cache
 
     def one(s: dict) -> None:
         dst = out_dir / s["file"]
         t = time.time()
         s["cut_start_s"], s["bleeps"] = copy_cut(stream_dir, src, dst, s["start_s"], s["end_s"],
-                                                 bleep)
-        write_sidecar(dst, s)
+                                                 bleep, fx)
+        # The fixes in the file's own time: it starts on the keyframe before the segment (cut_start_s).
+        fixed = fx.within(s["cut_start_s"], s["end_s"]) if fx else []
+        write_sidecar(dst, {**s, "music": fixed} if fixed else s)
         print(f"{s['id']} {s['duration_s'] / 60:5.1f} min -> {dst.name} "
-              f"(+{s['start_s'] - s['cut_start_s']:.1f}s lead-in, {s['bleeps']} bleeps, "
-              f"{time.time() - t:.0f}s)", flush=True)
+              f"(+{s['start_s'] - s['cut_start_s']:.1f}s lead-in, {s['bleeps']} bleeps"
+              f"{music.applied_note(fixed)}, {time.time() - t:.0f}s)", flush=True)
 
     # Each cut is one ffmpeg (copy + the bleeped audio's AAC encode), so a few run at once.
     with ThreadPoolExecutor(max(1, cfg["cut"]["parallel"])) as pool:
@@ -260,9 +268,10 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         print(f"{topic}: {len(segs)} segments, {t / 60:.0f} min -> {dst.name}")
 
 
-def unchanged_pick(dst: Path, p: dict, c: dict) -> bool:
-    """The clip is there and its sidecar has the same in/out: nothing to redo (a hand
-    `clippa cut` used to re-encode every pick, and `thumbs` then re-paid every cover)."""
+def unchanged_pick(dst: Path, p: dict, c: dict, fixed: list[dict] | None = None) -> bool:
+    """The clip is there and its sidecar has the same in/out and music fixes (`fixed`, as
+    music.Fixes.within gives them): nothing to redo (a hand `clippa cut` used to re-encode
+    every pick, and `thumbs` then re-paid every cover)."""
     side = dst.with_suffix(".json")
     if not dst.exists() or not side.exists():
         return False
@@ -270,7 +279,8 @@ def unchanged_pick(dst: Path, p: dict, c: dict) -> bool:
         s = jsonstate.load(side)
     except (OSError, ValueError):
         return False
-    return s.get("in_s") == c["in_s"] and s.get("out_s") == c["out_s"] and s.get("id") == p["id"]
+    return (s.get("in_s") == c["in_s"] and s.get("out_s") == c["out_s"] and s.get("id") == p["id"]
+            and (s.get("music") or []) == (fixed or []))
 
 
 def cut_picks(stream_dir: Path, cfg: dict, ids: list[str] | None = None, force: bool = False) -> None:
@@ -285,30 +295,33 @@ def cut_picks(stream_dir: Path, cfg: dict, ids: list[str] | None = None, force: 
     out_dir = stream_dir / "clips"
     out_dir.mkdir(exist_ok=True)
     cc = cfg["cut"]
-    bleep = make_bleep(stream_dir, cfg)
+    bleep, fx = make_bleep(stream_dir, cfg), music.fixes(stream_dir, cfg)
     for i, p in numbered_picks(data["pass_b"].get("picks", [])):
         if ids is not None and p["id"] not in ids:
             continue
         c = by_id[p["id"]]
         dst = out_dir / f"{i:02d}_{p['id']}_{slug(p['title'])}.mp4"
-        if not force and unchanged_pick(dst, p, c):
+        fixed = fx.within(c["in_s"], c["out_s"]) if fx else []
+        if not force and unchanged_pick(dst, p, c, fixed):
             # The video stands; the sidecar's text (hook, reason, category, score) is refreshed
             # from this score, since meta reads it from here.
             old = jsonstate.load(dst.with_suffix(".json"))
             write_sidecar(dst, {**p, "in_s": c["in_s"], "out_s": c["out_s"],
                                 "short_in_s": c["short_in_s"], "short_out_s": c["short_out_s"],
-                                "category": c["category"], "score_a": c["score"], "bleeps": old.get("bleeps", 0)})
+                                "category": c["category"], "score_a": c["score"], "bleeps": old.get("bleeps", 0),
+                                **({"music": fixed} if fixed else {})})
             print(f"{p['id']} unchanged -> {dst.name} kept, sidecar refreshed (--force re-cuts)")
             continue
         t = time.time()
         n = ffmpeg_cut(src, dst, c["in_s"], c["out_s"], cc["clip_codec"], cc["crf"],
-                       keyframe=keyframe_before(stream_dir, src, c["in_s"]), bleep=bleep)
+                       keyframe=keyframe_before(stream_dir, src, c["in_s"]), bleep=bleep, fixes=fx)
         check_sync(dst)
         write_sidecar(dst, {**p, "in_s": c["in_s"], "out_s": c["out_s"],
                             "short_in_s": c["short_in_s"], "short_out_s": c["short_out_s"],
-                            "category": c["category"], "score_a": c["score"], "bleeps": n})
+                            "category": c["category"], "score_a": c["score"], "bleeps": n,
+                            **({"music": fixed} if fixed else {})})
         print(f"{p['id']} {c['out_s'] - c['in_s']:5.0f}s -> {dst.name} "
-              f"({n} bleeps, {time.time() - t:.0f}s)")
+              f"({n} bleeps{music.applied_note(fixed)}, {time.time() - t:.0f}s)")
 
 
 # ---------- on the NAS ([cut] backend = "nas", #51) ----------
