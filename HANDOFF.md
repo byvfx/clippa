@@ -180,7 +180,8 @@ the callback's OSError), so don't chase it again.
   news/, weekly/, archive/, layouts/, people.json, fonts/. The laptop's old copies: `backups/laptop-state-2026-11-05/`.
   The laptop's scheduled tasks are disabled, not removed (rollback: wiki NAS-hub).
 - **NAS** (192.168.0.155) also runs the recorder container (`deploy/record`, `clippa-record`, redeployed 11-22 at 6ac5d37,
-  watching kinocasinogaming + donflurgundy; chudlogic off since 11-10, user: catch up on Kino and Don), Kitsu :8090, the cut container, the streams and photos
+  watching kinocasinogaming only: donflurgundy paused after the 11-29 show (`enabled = false`, user; back on = drop it and
+  restart the recorder), chudlogic off since 11-10), Kitsu :8090, the cut container, the streams and photos
   shares. `kick-138291641-2` is Kino 11-17 after the show ended early (Andy playing a game): recorded only, held
   from the worker by `run.json` `{"status": "skip"}`; delete it whenever you like. The `claude` container (`deploy/claude`, wiki Claude-on-the-NAS) drives Clippa from the phone. **Its role is in `AGENTS.md` since #424 (11-24): investigate, test and file tickets, not fix code** — no fix branches or PRs unless asked, cheap tests with the cost stated first and the user's yes, band-aids (a stream's `config.toml`) when asked; a ticket must stand alone (evidence, cause, checklist, scope). Asked what it can do, it gives the answer written there word for word. Its `gh` token creates issues but can't comment on or edit them.
 - **Mac `lofn`** (Apple Silicon, setup's `control` role, 11-07): a dev/control station that runs nothing
@@ -193,8 +194,10 @@ the callback's OSError), so don't chase it again.
   remuxed out on 11-26 and it was transcribed again (33833 s, 78,623 words); nothing else run on it yet. dsp and blade are config-only tests;
   `trish` is a placeholder for the 2026-10-27 one-off; trish and blade are off the war room (`[warroom] hide_shows`).
 - **Schedule** (October check-in, 11-02): `stream_budget = { segment = 10, short = 10, compilation = 0 }` per
-  8 h, Channel 404 `segment = 9` (6 until the 11-22 check-in; Chud stays off); slots a day: 9 Shorts (09/11/13/15/16/18/19/20/21), 6 segments
-  (08/10/12/14/17/22), compilation 23:00 for big-story nights only (`docs/big-story.toml` into the stream's
+  8 h, Channel 404 `segment = 9` (6 until the 11-22 check-in; Chud stays off); slots a day since the 11-29 check-in: 4 Shorts
+  (11/15/18/20, the 4-a-day test since 11-19; 9 before: 09/11/13/15/16/18/19/20/21) and 9 segments (08/10/12/13/14/17/19/21/22;
+  13/19/21 added 11-29 when 20 approved Kino segments went stale with no free slot), `stale_days = 4` (3 before;
+  backup `backups/clipper.toml.before_segment_slots_2026-11-29`). Back to 9 Shorts means taking 13/19/21 out of segments, compilation 23:00 for big-story nights only (`docs/big-story.toml` into the stream's
   config.toml). If good items keep going stale while streams overlap, try `stale_days = 4`.
 - **Chud overnight test: over (11-20).** All 71 chud segments pinned 23:00-07:00 went out on time with no `uploadLimitExceeded`
   (peak 7,203 units a day); caps back to 15 (`backups/clipper.toml.before_chud_overnight_end_2026-11-20`); more than 15 is the user's
