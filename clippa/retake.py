@@ -16,6 +16,11 @@ a middle part, effects) it says in a note on the task, and the item stays in ret
 
 Each note is handled once (retakes.json per stream records what was done). `clippa bot`
 runs this after every card refresh and right after a Changes button ([retake] auto).
+
+The war room's Music list (#396 step 5) queues a retake of its own: the music fixes set by
+hand are already in music.json, and the entry (result "queued", its plan {"music": changes})
+needs no model: the stems a new erase needs are split, every video over those stretches that
+isn't up yet is cut again, and it goes back for review the same way.
 """
 
 from __future__ import annotations
@@ -59,6 +64,22 @@ def pending(cfg: dict, stream: str | None = None) -> list[tuple[Path, str, dict]
                     and note_id(r) not in done:
                 out.append((d, key, r))
     return out
+
+
+def queued(cfg: dict) -> list[tuple[Path, str, dict]]:
+    """(stream dir, item key, retakes.json entry) for the music retakes the war room queued."""
+    return [(d, key, h) for d in review_dirs(cfg)
+            for key, hs in jsonstate.read(d / "retakes.json", {}).items()
+            for h in hs if h.get("result") == "queued"]
+
+
+def queue_music(sdir: Path, key: str, changes: list[dict], line: str, who: str) -> dict:
+    """A music retake for `clippa retake` to make (see the module's doc); returns its entry."""
+    entry = {"comment_id": f"music:{time.time():.3f}", "comment": f"Music, set by {who}: {line}",
+             "at": datetime.now(UTC).isoformat(timespec="seconds"), "plan": {"music": changes},
+             "cost_usd": 0, "result": "queued", "who": who}
+    record(sdir, key, entry)
+    return entry
 
 
 # ---------- the plan ----------
@@ -382,6 +403,10 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str) -> tuple
                 thumb_ids.append(thumb_asset_id(st))
             done.append(f"cut {old[0]:.1f}-{old[1]:.1f} s -> {a:.1f}-{b:.1f} s "
                         f"({b - a:.0f} s)")
+    if p.get("music"):
+        done_m, videos_m = recut_music(cfg, sdir, p["music"])
+        done += done_m
+        videos += [k for k in videos_m if k not in videos]
     if p.get("layout") and st["kind"] == "short":
         cur = jsonstate.read(sdir / "shorts.json", {}).get(short_key(st), {}).get("layout")
         if p["layout"] != cur:
@@ -411,6 +436,101 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str) -> tuple
         actions.thumbtext(cfg, item, th["text"], who)
         done.append(f"thumbnail words {th['text']!r}")
     return done, videos
+
+
+def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], list[str]]:
+    """Every video over the stretches whose music fix changed, cut again with music.json as it
+    is now (the stems a new erase needs split first). One that's on YouTube already stays as
+    it is: Studio's Erase song is the fix there. Returns (what was done, item keys re-cut)."""
+    from . import actions, music, shorts
+    from .cut import cut_picks
+
+    if cfg["music"]["detector"] == "off":
+        raise ClipperError("the music check is off for this stream ([music] detector), so the cut "
+                           "applies no music fixes")
+    if any(c["fix"] in ("erase", "replace") for c in changes):
+        music.run(sdir, cfg)   # scores cached: only the new erases' stems (Modal, cents)
+    rows = actions.describe(cfg, sdir)
+    state = jsonstate.read(sdir / "review_state.json", {})
+    hit = {}
+    for k, st in state.items():
+        try:
+            w = window(sdir, st)
+        except (StopIteration, KeyError, ValueError):   # its pick or segment is gone: nothing to cut
+            w = None
+        if w and any(min(w[1], c["end_s"]) - max(w[0], c["start_s"]) > 0.01 for c in changes):
+            hit[k] = (st, w)
+    done, videos, up = [music.change_line(changes)], [], []
+    segs = {}
+    for k, (st, w) in hit.items():
+        if rows.get(k, {}).get("uploaded"):
+            up.append(k.split("_")[0])
+        elif st["kind"] == "pick":
+            cut_picks(sdir, cfg, ids=[st["id"]])
+            videos.append(k)
+        elif st["kind"] == "short":
+            shorts.run(sdir, cfg, ids=[short_key(st).split("_")[0]])
+            videos.append(k)
+        elif st["kind"] == "segment":
+            segs[st["id"]] = w
+            videos.append(k)
+        # a compilation is cut again from its segments, below
+    if segs:
+        # the same in and out points: only the music changes; their compilations are cut again too
+        videos += [c for c in trim_segments(cfg, sdir, segs) if c in state and not rows.get(c, {}).get("uploaded")]
+    if up:
+        done.append(f"not cut again, on YouTube already (Studio's Erase song): {', '.join(sorted(up))}")
+    return done, sorted(set(videos))
+
+
+def run_queued(cfg: dict, sdir: Path, key: str, entry: dict) -> dict:
+    """Make one queued music retake and send it back for review (see the module's doc)."""
+    from . import actions, review
+
+    cfg = for_stream(cfg, sdir)
+    st = jsonstate.read(sdir / "review_state.json", {})[key]
+    short = f"{sdir.name}/{key.split('_')[0]}"
+    t = time.time()
+    try:
+        done, videos = apply(cfg, sdir, key, st, entry["plan"], entry.get("who") or "war room")
+    except Exception as e:
+        _settle(sdir, key, entry, result="error", error=f"{type(e).__name__}: {e}")
+        gazu = review.connect(cfg["review"])
+        actions._comment(gazu, actions.Item(sdir, key, st), None,
+                         f"{review.NOTE_PREFIX} Music change failed: {type(e).__name__}: {e}")
+        discord_message(cfg, sdir, f"⚠️ Music change for `{short}` failed: {type(e).__name__}: {e}")
+        raise
+    entry = _settle(sdir, key, entry, result="applied", applied=done, publish="pending",
+                    videos=videos, summary=done[0], seconds=round(time.time() - t))
+    print(f"{short}: {'; '.join(done)} ({time.time() - t:.0f}s)")
+    if videos:
+        publish_retake(cfg, sdir, key, entry)
+    else:   # nothing to cut again (all up already): nothing new for Kitsu
+        _settle(sdir, key, entry, publish="done")
+    return entry
+
+
+def _run_all_queued(cfg: dict, todo: list[tuple[Path, str, dict]], lock: Lock) -> list[dict]:
+    out = []
+    for sdir, key, h in todo:
+        lock.touch()
+        try:
+            out.append(run_queued(cfg, sdir, key, h))
+        except Exception as e:  # recorded on the entry; the rest go on
+            if stops_run(e):
+                raise
+            print(f"{sdir.name}/{key}: music change failed: {type(e).__name__}: {e}")
+    return out
+
+
+def _settle(sdir: Path, key: str, entry: dict, **values) -> dict:
+    """Update a retakes.json entry in place (by its comment_id); returns it as written."""
+    with jsonstate.update(sdir / "retakes.json", {}) as data:
+        for h in data.get(key, []):
+            if h["comment_id"] == entry["comment_id"]:
+                h.update(values)
+                return dict(h)
+    return {**entry, **values}
 
 
 def record(sdir: Path, key: str, entry: dict) -> None:
@@ -592,13 +712,15 @@ def run(cfg: dict, stream: str | None = None, item: str | None = None,
                     print(f"{d.name}: not synced ({e})")
         todo = pending(root, stream)
     finish = not item and not dry_run and unpublished(root)
-    if not todo and not finish:
+    music_q = [] if item or dry_run else queued(root)
+    if not todo and not finish and not music_q:
         print("no retakes waiting")
         return []
     out = []
     with Lock(root) as lock:
         if finish:
             finish_pending(root)
+        out += _run_all_queued(root, music_q, lock)
         for sdir, key, r in todo[:root["retake"]["max_per_run"]]:
             lock.touch()
             try:

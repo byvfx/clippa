@@ -368,6 +368,31 @@ def resplit(cfg: dict, item: Item, who: str = "") -> dict:
     return refresh(cfg, item)
 
 
+def set_music(cfg: dict, item: Item, fixes: dict, who: str = "") -> dict:
+    """The war room's Music list (#396 step 5): fixes chosen by hand for the item's music spans
+    ({span id: fix}) go into music.json as hand spans, and a music retake is queued: every
+    video over those stretches that isn't up yet is cut again (no model) and goes back for
+    review. Returns {"changes": [...], "note": ...}; the caller starts `clippa retake`."""
+    from . import music, retake
+
+    cfg = for_stream(cfg, item.stream_dir)
+    mc = cfg["music"]
+    if mc["detector"] == "off":
+        raise ClipperError("the music check is off for this show ([music] detector = \"off\")")
+    if "replace" in (fixes or {}).values() and not mc["library"]:
+        raise ClipperError("replace needs a folder of cleared music ([music] library); erase keeps the voices")
+    if describe(cfg, item.stream_dir)[item.key].get("uploaded"):
+        raise ClipperError(f"{item.short} is on YouTube already: fix its music in Studio (Erase song), "
+                           "which keeps its link and views")
+    changes = music.set_fixes(item.stream_dir, fixes, who or "war room")
+    if not changes:
+        return {"changes": [], "note": "Nothing changed."}
+    line = music.change_line(changes)
+    _touched(item, "music", who)
+    retake.queue_music(item.stream_dir, item.key, changes, line, who or "war room")
+    return {"changes": changes, "note": f"Saved: {line}. Cutting again (no model calls); it comes back for review."}
+
+
 def _forget_resplit(sdir: Path, sid: str) -> None:
     with jsonstate.update(sdir / "resplit_asks.json", {}) as data:
         data.pop(sid, None)

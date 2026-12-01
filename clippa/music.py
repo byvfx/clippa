@@ -777,6 +777,78 @@ def _unsplit(s: dict) -> str:
     return ""
 
 
+# ---------- by hand, from the war room's Music list (step 5) ----------
+
+def set_fixes(stream_dir: Path, fixes: dict, who: str) -> list[dict]:
+    """Fixes chosen by hand for spans music.json has ({span id: fix}): each becomes a hand span
+    (state "hand"), so it wins over [music] strip and survives reruns. Returns what changed,
+    [{id, start_s, end_s, label, was, fix}]; a span already on that fix is left as it is."""
+    if not isinstance(fixes, dict) or not fixes:
+        raise ClipperError("no music fixes to set")
+    bad = sorted(f"{k}={v!r}" for k, v in fixes.items() if v not in FIXES)
+    if bad:
+        raise ClipperError(f"not a music fix: {', '.join(bad)} (one of {', '.join(FIXES)})")
+    path = music_json(stream_dir)
+    if not path.exists():
+        raise ClipperError(f"{stream_dir.name} has no music.json: the music check hasn't run on it")
+    out = []
+    with jsonstate.update(path, {}) as data:   # nothing is written if this raises
+        spans = {_sid(s): s for s in data.get("spans") or [] if isinstance(s, dict)}
+        gone = sorted(k for k in fixes if k not in spans)
+        if gone:
+            raise ClipperError(f"{stream_dir.name}: no music span {', '.join(gone)} any more "
+                               "(the check ran again since the page loaded): reload and try again")
+        for sid, fix in fixes.items():
+            s = spans[sid]
+            if s.get("fix") == fix:
+                continue
+            was = s.get("fix")
+            s.update(id=sid, state="hand", fix=fix, who=who, why=f"{fix}: set by hand ({who}; was {was})",
+                     review=False)
+            out.append({"id": sid, "start_s": s["start_s"], "end_s": s["end_s"],
+                        "label": s.get("label") or "music", "was": was, "fix": fix})
+    return out
+
+
+def change_line(changes: list[dict]) -> str:
+    """The changes as one line, for Kitsu, Discord and the retake record:
+    `kept 0:42-1:10 "Free Bird" under talk; cut 1:55-2:03 music only`."""
+    verb = {"keep": "kept", "erase": "erased", "mute": "muted", "cut": "cut", "replace": "replaced"}
+    return "; ".join(f"{verb.get(c['fix'], c['fix'])} {clock(c['start_s'])}-{clock(c['end_s'])} {c['label']} "
+                     f"(was {c['was']})" for c in changes)
+
+
+def item_rows(spans: list[dict], side: dict) -> list[dict]:
+    """music.json's spans over one item, for the war room's Music list: each with where it plays
+    in the item (at, until; seconds into its file) and what its cut applied. side: the item's
+    cut sidecar (in_s/out_s for a clip or Short, start_s/end_s and cut_start_s for a segment, and
+    "music", the fixes its cut applied). A span whose fix differs from what the cut applied is
+    pending: saved, not re-cut yet. A compilation's sidecar has no window: its segments have
+    the lists."""
+    start = side.get("cut_start_s", side.get("in_s", side.get("start_s")))
+    end = side.get("out_s", side.get("end_s"))
+    if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
+        return []
+    cut = {m["id"]: m for m in side.get("music") or [] if isinstance(m, dict) and m.get("id")}
+    out = []
+    for s in spans:
+        if not isinstance(s, dict) or min(end, s["end_s"]) - max(start, s["start_s"]) < 0.5:
+            continue
+        sid, m = _sid(s), s.get("match") or None
+        done = cut.get(sid)
+        # A Short's own times (it may drop stretches before this one) when its cut listed it.
+        at = done["start_s"] if done else round(max(s["start_s"], start) - start, 3)
+        until = done["end_s"] if done else round(min(s["end_s"], end) - start, 3)
+        out.append({"id": sid, "start_s": s["start_s"], "end_s": s["end_s"], "at": at, "until": until,
+                    "label": s.get("label") or "music", "song": song_name(m) if m else "",
+                    "claimed": any(x.get("claimed") for x in [m, *(m.get("also") or [])]) if m else False,
+                    "under_talk": bool((s.get("music") or {}).get("under_talk")),
+                    "fix": s.get("fix"), "why": s.get("why") or "", "hand": s.get("state") == "hand",
+                    "applied": done["applied"] if done else "keep",
+                    "pending": (done["fix"] if done else "keep") != s.get("fix")})
+    return out
+
+
 def deploy() -> None:
     """Deploy (or update) the Modal app in clippa/modal_music.py."""
     import sys

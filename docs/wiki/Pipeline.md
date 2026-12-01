@@ -141,6 +141,8 @@ after segments, finds the music before the cut (#396):
   its own time. The cut doesn't rerun when `music.json` changes: the next `clippa cut` (or
   `clippa shorts`) cuts again a clip or Short whose fixes changed, and every segment. With `detector = "off"` nothing
   changes the sound, and with `strip = "off"` only stretches set by hand do.
+- The war room shows each item's stretches, plays them fixed and as the stream had them, and
+  sets a fix by hand, which cuts that video again ([War room](War-room#music)).
 
 ### The song library
 

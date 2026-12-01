@@ -489,6 +489,16 @@ dialog::backdrop { background: #000b; }
 .tap span b { font-size: 46px; line-height: 1; }
 .tap .alt { font-size: 12px; text-decoration: underline; }
 .issues { color: var(--amber); cursor: help; }
+/* #396: the card's ♪ and the item window's Music list */
+.mus { color: var(--dim); cursor: help; } .mus.risky { color: var(--red); font-weight: 600; }
+.music .mrow { border-top: 1px solid var(--line); padding: 6px 0; display: grid; gap: 4px; }
+.music .mrow.risky b { color: var(--red); }
+.music .mtop { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; font-size: 13px; }
+.music .mt { font-variant-numeric: tabular-nums; color: var(--dim); }
+.music .mtag { font-size: 11px; color: var(--faint); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.music .mtag.bad { color: var(--red); border-color: var(--red); }
+.music .mctl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.music .mwhy { font-size: 12px; color: var(--faint); }
 .warn-line { font-size: 12px; color: var(--amber); margin-top: 4px; }
 .pop { position: absolute; bottom: 7px; left: 7px; padding: 1px 7px; border-radius: 4px; border: 0; background: #000c;
   color: #e6e9ee; font-size: 12px; opacity: 0; transition: opacity .15s; }

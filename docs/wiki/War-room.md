@@ -171,6 +171,28 @@ swearing, YouTube's length limits with the show prefix), and cards with a proble
 badge. The badge counts the [pre-flight checks](Review#pre-flight-checks)' findings too (a face cut
 off, the wrong person on the cover), and the item's window lists them under **Checks**.
 
+## Music
+
+Once the [music check](Pipeline#music) has run on a stream, a card with music in it carries a music-note
+badge with the number of stretches: red when a song the library knows, or one YouTube claimed before,
+is left in; "…" when a change is saved but not cut again yet. Hover it for the list. The
+**Music** status filter (under **Filters**) shows every item with music, across streams.
+
+The item window lists the stretches under **Music**, one row each: where it plays in this video
+(hover for the stream's time), the song (or "music"), whether someone talks over it, its fix and
+why. **Fixed** plays it in the video as it was cut; **Original** plays the stream's own audio for
+it, a second either side (made once into `music/listen/` and kept). On a phone, start the video
+first and Fixed jumps to the stretch.
+
+Change a row's fix (erase keeps the voices, mute silences talk too, cut drops it from a Short and
+mutes it elsewhere until segments and clips can drop time, keep leaves it) and **Save music fixes**:
+the change goes into `music.json` as set by hand, so a rerun keeps it, and `clippa retake` cuts
+again every video over that stretch that isn't up yet. No model calls: only a new erase splits its
+stems first (Modal, cents). Each video comes back for review as a new Kitsu revision with a
+"[clippa] Retake applied: muted 1:40-2:10 ... (was erase)" note, and on the Retakes tab. A
+video that's on YouTube already can't be cut again: its rows link to its claims in Studio, where
+Erase song keeps the link and views.
+
 ## Cover editor
 
 "Edit cover" in an item's window opens it: pick the main frame (shift-click for the inset)

@@ -162,7 +162,7 @@ class Serve:
             # retake notes made in Kitsu: as review.json has them (the bot's card refresh and the
             # replan sync it), and every RETAKE_SYNC_S the command's own sync, with or without a bot
             Job("retake", RETAKE_EVERY_S if cfg["retake"]["auto"] else 0,
-             lambda: bool(retake.pending(cfg)) or (self.since("retake") >= RETAKE_SYNC_S
+             lambda: bool(retake.pending(cfg)) or bool(retake.queued(cfg)) or (self.since("retake") >= RETAKE_SYNC_S
                                                    and bool(actions.review_dirs(cfg))),
              self.start_retake),
             # #259 B: approval by silence; the command syncs Kitsu for what is due before it acts
