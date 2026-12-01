@@ -130,7 +130,9 @@ def test_slow_ownership_read_is_not_done(tmp_path, monkeypatch):
 def test_release_past_the_cutoff_leaves_the_lock(tmp_path, monkeypatch):
     # Held until a waiter may be taking it over as stale, the holder doesn't touch it at all:
     # read-then-delete could otherwise hit the waiter's new lock in between.
-    monkeypatch.setattr(jsonstate, "STALE_S", 10)   # cutoff = 10 s before stale = at once
+    # cutoff = 10 s before stale: 5 s before the lock was taken, so a clock that wobbles a
+    # tick on a CI runner can't put it ahead (at exactly "at once" it flaked on Windows)
+    monkeypatch.setattr(jsonstate, "STALE_S", 5)
     p = tmp_path / "s.json"
     with jsonstate.locked(p):
         pass
