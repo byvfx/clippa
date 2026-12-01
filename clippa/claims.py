@@ -214,13 +214,14 @@ def import_file(cfg: dict, path: Path) -> dict:
         store.setdefault("imports", []).append({
             "file": path.name, "at": at, "videos": res["videos"], "claims": res["claims"],
             "new": len(res["new"]), "released": len(res["released"])})
-    if path.resolve().parent != dest.resolve():
-        stamp = at[:19].replace(":", "")   # 2026-11-30T073026: two files of one name a day both kept
-        copy, n = dest / f"{Path(path.name).stem}_{stamp}{path.suffix}", 1
-        while copy.exists():   # two of one name in the same second: keep both
-            n += 1
-            copy = dest / f"{Path(path.name).stem}_{stamp}_{n}{path.suffix}"
-        shutil.copy2(path, copy)
+        if path.resolve().parent != dest.resolve():
+            # Also under the lock, so two imports can't both find the same name free.
+            stamp = at[:19].replace(":", "")   # 2026-11-30T073026: two files of one name a day both kept
+            copy, n = dest / f"{Path(path.name).stem}_{stamp}{path.suffix}", 1
+            while copy.exists():   # two of one name in the same second: keep both
+                n += 1
+                copy = dest / f"{Path(path.name).stem}_{stamp}_{n}{path.suffix}"
+            shutil.copy2(path, copy)
     return res
 
 
