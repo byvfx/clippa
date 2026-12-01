@@ -294,6 +294,7 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
   // already open (its card clicked again, docked): keep what was typed, only move it if the page wants
   if (OPEN === ref && $("#modal").open) { placeModal(); return; }
   OPEN = ref;
+  stopMusic();
   const m = $("#modal");
   const hist = STATE.retakes.filter(h => `${h.stream}/${h.key}` === ref);
   m.innerHTML = `<div class="grip" title="Drag to make the pane wider or narrower"></div>
@@ -320,6 +321,7 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
           ${i.auto ? `<b>Auto</b><span>${esc(i.auto)}</span>` : ""}
           ${i.checks?.length ? `<b>Checks</b><span class="warn-line">${i.checks.map(c => ic("warn") + esc(c)).join("<br>")}</span>` : ""}
         </div>
+        ${musicSection(i)}
         ${hist.length ? `<div class="form"><label>Retakes</label>${hist.map(h => `<div class="ev" style="padding:6px 0"><div class="w">${esc(ago(h.at))}</div><q>${esc(h.comment)}</q><div class="r-${esc(h.result)}">${esc(h.summary || h.unsupported || h.error)}</div></div>`).join("")}</div>` : ""}
       </div>
       <div class="form">
@@ -357,6 +359,7 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
   $("#bPin").onclick = () => { const v = $("#fPin").value; if (!v) return toast("Pick a date and time.", true); act(ref, "pin", { text: v.replace("T", " ") }); };
   $("#bUnpin").onclick = () => act(ref, "pin", { text: "" });
   showIssues(i.issues || []);
+  wireMusic(i);
   m.querySelectorAll("[data-check]").forEach(el => el.addEventListener("input", () => checkSoon(ref)));
   if ($("#mTap")) $("#mTap").onclick = e => playLow(i, !!e.target.closest("[data-full]"));
   placeModal();  // J / K swap the item in an open one
@@ -364,6 +367,7 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
 }
 function fillModalState(i, fields) {
   if (!i || !$("#mActs")) return;
+  refreshMusic(i);
   $("#mState").className = `state ${i.decision}`; $("#mState").textContent = (DEC[i.decision] || i.decision) + (i.hold ? " · held" : "");
   const r = esc(i.ref), queued = VISIBLE.includes(i.ref);
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
@@ -402,7 +406,7 @@ function unsaved() {
   return MODAL_FIELDS.filter(([id, , saved]) => {
     const v = $(id)?.value.trim();
     return id in LOADED && v !== LOADED[id] && v !== (saved(i) || "").trim();
-  }).map(([, name]) => name);
+  }).map(([, name]) => name).concat(musicUnsaved() ? ["music fixes"] : []);
 }
 function discardOk() { const u = unsaved(); return !u.length || confirm(`Throw away the unsaved ${u.join(", ")}?`); }
 $("#modal").addEventListener("cancel", e => { if (!discardOk()) e.preventDefault(); });  // Esc

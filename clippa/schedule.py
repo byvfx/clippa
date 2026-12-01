@@ -162,6 +162,9 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         # Score column for a segment, which only shows the score.
         rank, by_score = segment_rank(seg_data, heat) if ranked else ({}, False)
         approved_segments = set()
+        from .retake import music_held
+
+        held = music_held(sdir)   # #396: a music fix saved in the war room, not cut yet
         for key, r in review.items():
             kind = RELEASE_KIND[r["kind"]]
             fields = r.get("fields", {})
@@ -177,6 +180,8 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                 skipped.append({"key": item["key"], "reason": r["decision"]})
             elif truthy(fields.get("Hold")):
                 skipped.append({"key": item["key"], "reason": "hold"})
+            elif key in held:
+                skipped.append({"key": item["key"], "reason": "a music fix not cut yet"})
             else:
                 items.append(item)
                 if kind == "segment":

@@ -10,6 +10,14 @@ Developing#releases.
 
 ## Unreleased
 
+### 2026-12
+
+- 12-01: The war room's Music list (#396): a card with music carries a music badge (red for a
+  known or claimed song left in) and the Music filter lists them. The item window lists each
+  stretch with its fix and why, plays it as cut (Fixed) or as the stream had it (Original), and
+  Save sets the fixes by hand and cuts that video again for review, with no model calls (wiki
+  War-room#music).
+
 ### 2026-11
 
 - 11-30: The song library (#396): `clippa songs learn` keeps each claimed song from the imported
