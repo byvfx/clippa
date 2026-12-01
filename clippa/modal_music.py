@@ -59,6 +59,13 @@ def fetch_models() -> Path:
     return PANNS_DIR
 
 
+# A recording with dropped segments has timestamp jumps, and raw samples have no timestamps:
+# without this every gap closes up and what follows plays early against stream time (as
+# transcribe.extract_audio). async=1 fills each gap with silence; first_pts=0 starts the output
+# where the seek put it. -t after it bounds the output, gaps included.
+GAPS = ["-af", "aresample=async=1:first_pts=0"]
+
+
 def _pcm(inp: list[str], sr: int, channels: int, data: bytes | None = None):
     """ffmpeg's decode of one input as int16 samples, shape (channels, n)."""
     import numpy as np
@@ -81,7 +88,7 @@ def decode_span(path: str, start: float, dur: float, sr: int, channels: int):
     dur long (silence past the file's end), so pieces read one after another line up in time."""
     import numpy as np
 
-    pcm = _pcm(["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-protocol_whitelist", "file", "-i", path],
+    pcm = _pcm(["-ss", f"{start:.3f}", "-protocol_whitelist", "file", "-i", path, *GAPS, "-t", f"{dur:.3f}"],
                sr, channels)
     want = int(round(dur * sr))
     if pcm.shape[1] < want:

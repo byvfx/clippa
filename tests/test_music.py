@@ -224,3 +224,64 @@ def test_a_window_goes_to_modal_as_48k_opus_and_comes_back_at_the_tagger_rate(tm
                     str(wav)], check=True)
     data = music._encode_span(wav, 0.5, 2, modal_music.TAG_SR, 1, "opus")
     assert abs(modal_music.decode_bytes(data, modal_music.TAG_SR, 1).shape[1] - 2 * 32000) < 400
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_a_gap_in_the_timestamps_stays_silence_so_times_line_up(tmp_path):
+    """A tone 0-1 s, then a 2 s jump in the timestamps, then the tone again from 3 s (Copilot, #469)."""
+    import numpy as np
+
+    gap = tmp_path / "gap.mka"
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=3",
+                    "-af", "asetpts='PTS+gte(T,1)*2/TB'", "-c:a", "pcm_s16le", str(gap)], check=True)
+
+    def loud(pcm, sr, a, b):
+        return float(np.abs(pcm[0, int(a * sr):int(b * sr)].astype(float)).mean())
+
+    pcm = modal_music.decode_span(str(gap), 0.5, 3, 16000, 1)        # 0.5-3.5 s
+    assert pcm.shape == (1, 48000)
+    assert loud(pcm, 16000, 1.0, 2.0) < 50 < loud(pcm, 16000, 2.7, 3.0)   # 1.5-2.5 silent, 3.2-3.5 tone
+    data = music._encode_span(gap, 2, 3, 16000, 1, "flac")
+    back = modal_music.decode_bytes(data, 16000, 1)
+    assert back.shape[1] == 48000 and loud(back, 16000, 0.2, 0.8) < 50 < loud(back, 16000, 1.2, 2.8)
+
+
+def test_a_new_source_scores_again_and_drops_its_stems(stream):
+    sdir, cfg, calls = stream
+    music.run(sdir, cfg)
+    assert jsonstate.load(sdir / "music" / "scores.json")["source"]["size"] == 0
+    music.run(sdir, cfg)
+    assert len(calls) == 1                                   # same source: cached
+    (sdir / "source.mp4").write_bytes(b"a re-download")
+    music.run(sdir, cfg)
+    assert len(calls) == 2                                   # another file: read again
+    assert music.same_source({"size": 1, "mtime_ns": 5}, None)            # pruned: what's cached stands
+    assert not music.same_source(None, {"size": 1, "mtime_ns": 5})       # cached before sources were kept
+    # Stems of another source, or a hand span's whose files are gone, are split again.
+    (sdir / "music" / "v.flac").write_bytes(b"v")
+    (sdir / "music" / "m.flac").write_bytes(b"m")
+    st = {"start_s": 9.5, "end_s": 40.5, "voice": "v.flac", "music": "m.flac"}
+    old = [{**span(10, 40), "stems": st}]
+    new = [span(10, 40)]
+    music.keep_stems(new, old, sdir / "music", reuse=False)
+    assert new[0].get("stems") is None
+    hand = [{**span(10, 40, fix="erase"), "state": "hand", "stems": {**st, "voice": "gone.flac"}}]
+    music.keep_stems(hand, [], sdir / "music")
+    assert hand[0]["stems"] is None and music.to_split(hand, {"separator": "demucs"}) == hand
+
+
+def test_a_hand_edit_saved_while_the_models_run_is_kept(stream, monkeypatch):
+    sdir, cfg, calls = stream
+    music.run(sdir, cfg)
+    tag = music.tag_local
+
+    def tag_while_someone_edits(src, wins):
+        doc = jsonstate.load(sdir / "music.json")
+        doc["spans"][0].update(state="hand", who="brandon", fix="keep")
+        jsonstate.write(sdir / "music.json", doc)
+        return tag(src, wins)
+
+    monkeypatch.setattr(music, "tag_local", tag_while_someone_edits)
+    data = music.run(sdir, cfg, force=True)
+    assert [(s["state"], s["fix"]) for s in data["spans"]] == [("hand", "keep")]
+    assert jsonstate.load(sdir / "music.json")["spans"] == data["spans"]

@@ -117,9 +117,12 @@ after segments, finds the music before the cut (#396):
   check by ear. Erase and replace need `separator = "demucs"` (else they mute); replace needs a
   `library` (else it erases).
 - A stretch set by hand (`"state": "hand"` in `music.json`) wins: a rerun keeps it and drops
-  what it found over it. The scores are kept in `music/scores.json`, so changing a setting and
-  running again costs nothing; `--force` scores again. Erase and replace stretches get voice and
-  music stems in `music/` (`<id>.voice.flac`, `<id>.music.flac`).
+  what it found over it, even one saved while the stage runs. The scores are kept in
+  `music/scores.json`, so changing a setting and running again costs nothing (the source can be
+  gone by then); `--force`, or a new source (a re-download, a `--fixup`), scores again. Erase and
+  replace stretches get voice and music stems in `music/` (`<id>.voice.flac`, `<id>.music.flac`),
+  split again when their files go missing. Gaps in a recording's timestamps are read as silence,
+  so the times line up with the transcript.
 - Nothing changes the sound yet: the cut applying the fixes comes next.
 
 It runs on a Modal GPU (`[music] run_on = "modal"`, an L4: about a cent an hour of picked audio,

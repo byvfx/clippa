@@ -24,6 +24,7 @@ the fixes (step 3b).
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
@@ -205,14 +206,49 @@ def keep_hand(new: list[dict], old: list[dict]) -> list[dict]:
     return out
 
 
-def keep_stems(new: list[dict], old: list[dict], sdir: Path) -> None:
-    """A span whose stems were split before (same bounds, files there) keeps them."""
-    by_id = {s["id"]: s for s in old if s.get("stems")}
+def keep_stems(new: list[dict], old: list[dict], sdir: Path, *, reuse: bool = True) -> None:
+    """A span whose stems were split before (same bounds, files there) keeps them. Stems a span
+    already carries (a hand span's, from music.json) stay only if their files are there, so missing
+    ones are split again. reuse False (another source, or --force): none are kept."""
+    def there(st) -> bool:
+        return isinstance(st, dict) and all(isinstance(st.get(k), str) and (sdir / st[k]).exists()
+                                            for k in ("voice", "music"))
+
+    by_id = {s["id"]: s for s in old if s.get("stems")} if reuse else {}
     for s in new:
+        if s.get("stems") and not (reuse and there(s["stems"])):
+            s["stems"] = None
         o = by_id.get(s["id"])
-        if (o and o["start_s"] == s["start_s"] and o["end_s"] == s["end_s"]
-                and all((sdir / o["stems"][k]).exists() for k in ("voice", "music"))):
+        if o and o["start_s"] == s["start_s"] and o["end_s"] == s["end_s"] and there(o["stems"]):
             s["stems"] = o["stems"]
+
+
+def source_id(stream_dir: Path) -> dict | None:
+    """Which file the scores and stems are read from: its size and mtime, as audio.wav.src
+    records for transcribe. None with no source (pruned after the first run) or none to stat."""
+    from .media import source_file
+
+    try:
+        st = source_file(stream_dir).stat()
+    except (ClipperError, OSError):
+        return None
+    return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+
+def same_source(was, now: dict | None) -> bool:
+    """Whether what was read from `was` still holds for the source now: the same size, and the
+    mtime within the share's rounding. No source now (pruned) can't say otherwise, so yes."""
+    from .transcribe import MTIME_ROUNDING_S
+
+    if now is None:
+        return True
+    if not isinstance(was, dict) or type(was.get("mtime_ns")) is not int:
+        return False
+    return was.get("size") == now["size"] and abs(was["mtime_ns"] - now["mtime_ns"]) <= MTIME_ROUNDING_S * 10**9
+
+
+def _hand(spans) -> list[dict]:
+    return [s for s in spans or [] if isinstance(s, dict) and s.get("state") == "hand"]
 
 
 # ---------- the models ----------
@@ -320,14 +356,16 @@ def _write_bytes(path: Path, data: bytes) -> None:
 
 def _encode_span(src: Path, start: float, dur: float, sr: int, channels: int, fmt: str) -> bytes:
     """A span of the source as opus or flac bytes. Opus is always 48 kHz (libopus has no 32 kHz):
-    the far side resamples to sr as it decodes."""
+    the far side resamples to sr as it decodes. Timestamp gaps stay silence (modal_music.GAPS)."""
+    from .modal_music import GAPS
+
     if fmt == "opus":
         codec, sr = ["-c:a", "libopus", "-b:a", "48k", "-f", "ogg"], 48000
     else:
         codec = ["-c:a", "flac", "-f", "flac"]
-    return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}",
-                           "-protocol_whitelist", "file", "-i", str(src), "-vn", "-ac", str(channels),
-                           "-ar", str(sr), *codec, "-"], check=True, capture_output=True).stdout
+    return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}",
+                           "-protocol_whitelist", "file", "-i", str(src), "-vn", *GAPS, "-t", f"{dur:.3f}",
+                           "-ac", str(channels), "-ar", str(sr), *codec, "-"], check=True, capture_output=True).stdout
 
 
 def _modal_music(mc: dict):
@@ -377,13 +415,18 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
     path, sdir = music_json(stream_dir), stem_dir(stream_dir)
     old = jsonstate.read(path, {}) or {}
     cache = jsonstate.read(sdir / "scores.json", {}) or {}
-    fresh = not force and cache.get("windows") == wins and cache.get("model") == MODEL
+    src_id = source_id(stream_dir)
+    # Scores and stems hold for the source they were read from: a re-download or a --fixup that
+    # replaces it reads again. With the source pruned, what's cached is all there is, and stands.
+    fresh = (not force and cache.get("windows") == wins and cache.get("model") == MODEL
+             and same_source(cache.get("source"), src_id))
+    reuse_stems = not force and same_source(old.get("source"), src_id)
     secs = sum(b - a for a, b in wins)
     words = load_words(stream_dir) if (stream_dir / "words.jsonl").exists() else []
     if dry_run:
         if fresh:
             spans = keep_hand(spans_from(wins, cache["parts"], cache["hop_s"], words, mc), old.get("spans", []))
-            keep_stems(spans, old.get("spans", []), sdir)
+            keep_stems(spans, old.get("spans", []), sdir, reuse=reuse_stems)
             split = sum(s["end_s"] - s["start_s"] + 2 * SPLIT_PAD_S for s in to_split(spans, mc))
             what = "scores cached, no tagger call" + (f"; split {length(split)}: {estimate(mc, 0, split)}"
                                                       if split else "; nothing to split")
@@ -402,22 +445,51 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
         else:
             tagged = tag_local(src, wins)
         cache = {"model": MODEL, "windows": wins, "hop_s": tagged["hop_s"], "parts": tagged["parts"],
-                 "where": tagged["where"], "at": now_iso()}
+                 "where": tagged["where"], "source": src_id, "at": now_iso()}
         sdir.mkdir(exist_ok=True)
         jsonstate.write(sdir / "scores.json", cache, indent=None)
-    spans = keep_hand(spans_from(wins, cache["parts"], cache["hop_s"], words, mc), old.get("spans", []))
-    keep_stems(spans, old.get("spans", []), sdir)
-    split_cost = None
-    if to_split(spans, mc):
-        split_cost = split_spans(src or source_file(stream_dir), spans, sdir, mc, cfg["paths"]["modal_runs"],
-                                 stream_dir.name)
-    data = {"version": VERSION, "detector": mc["detector"], "model": MODEL, "windows": wins,
-            "settings": {k: mc[k] for k in ("strip", "under_talk", "music_only", "mute_max_s", *SETTING_KEYS)},
-            "spans": spans, "at": now_iso(),
-            **({"modal": {"tag": modal_cost, "split": split_cost}} if modal_cost or split_cost else {})}
-    jsonstate.write(path, data)
+    found = spans_from(wins, cache["parts"], cache["hop_s"], words, mc)
+    split_cost, split_done = None, []
+    # Hand edits saved while the models ran must not be lost: the spans are built from the hand
+    # spans read last, and written only if music.json still has those (checked under its lock).
+    # Otherwise again with the new ones: the scores are cached and stems split so far are kept.
+    for _ in range(3):
+        old_spans = json_copy(old.get("spans") or [])   # keep_hand gives a hand span an id: compare the file's
+        hand_read = json_copy(_hand(old_spans))
+        spans = keep_hand(json_copy(found), old_spans)
+        keep_stems(spans, old_spans, sdir, reuse=reuse_stems)
+        keep_stems(spans, split_done, sdir)   # this run's own splits, from another try
+        if to_split(spans, mc):
+            cost = split_spans(src or source_file(stream_dir), spans, sdir, mc, cfg["paths"]["modal_runs"],
+                               stream_dir.name)
+            split_cost = _add_cost(split_cost, cost)
+            split_done = [s for s in spans if s.get("stems")]
+        data = {"version": VERSION, "detector": mc["detector"], "model": MODEL, "windows": wins, "source": src_id,
+                "settings": {k: mc[k] for k in ("strip", "under_talk", "music_only", "mute_max_s", *SETTING_KEYS)},
+                "spans": spans, "at": now_iso(),
+                **({"modal": {"tag": modal_cost, "split": split_cost}} if modal_cost or split_cost else {})}
+        with jsonstate.update(path, {}) as cur:
+            if _hand(cur.get("spans")) == hand_read:
+                cur.clear()
+                cur.update(data)
+                break
+            old = json_copy(cur)
+    else:
+        raise ClipperError(f"{stream_dir.name}: music.json kept changing by hand while this ran; run it again")
     print(report(data))
     return data
+
+
+def json_copy(x):
+    return json.loads(json.dumps(x))
+
+
+def _add_cost(a: dict | None, b: dict | None) -> dict | None:
+    """Two split calls' Modal costs as one (a second try splits only what the first didn't)."""
+    if not a or not b:
+        return a or b
+    return {**b, **{k: round(a[k] + b[k], 4) for k in a if isinstance(a.get(k), (int, float))
+                    and isinstance(b.get(k), (int, float))}}
 
 
 def report(data: dict) -> str:
