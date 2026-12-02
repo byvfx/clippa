@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import bisect
 import io
+import os
 import shlex
 import subprocess
 import tarfile
@@ -229,6 +230,12 @@ def part_offsets(spans: list[tuple[float, float]]) -> list[list[float]]:
 PARTS_DIR = "parts"   # compilations/parts/<topic>.<segment id>.mp4: a part with its own in/out points
 
 
+def own_file(seg: dict, a: float, b: float) -> bool:
+    """A compilation's part a-b of this segment needs a file of its own: the segment's file
+    can't play it (it starts elsewhere, or ends too soon). One that only ends earlier can."""
+    return not (abs(a - seg["start_s"]) < 0.05 and b <= seg["end_s"] + 0.05)
+
+
 def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], seg_dir: Path,
                    out_dir: Path) -> list[dict]:
     """The compilation's parts: each segment's sidecar with "path" (the file joined) and
@@ -242,14 +249,16 @@ def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], se
     out = []
     for s in segs:
         a, b = over.get(s["id"]) or (s["start_s"], s["end_s"])
-        if abs(a - s["start_s"]) < 0.05 and b <= s["end_s"] + 0.05:
+        if not own_file(s, a, b):
             out.append({**s, "path": seg_dir / s["file"], "file_end_s": s["end_s"], "end_s": min(b, s["end_s"])})
             continue
         dst = out_dir / PARTS_DIR / f"{slug(comp['topic'])}.{s['id']}.mp4"
         side = jsonstate.read_or(dst.with_suffix(".json"), {}) or {}
         if src is None:
             src, bleep, fx = source_file(stream_dir), make_bleep(stream_dir, cfg), music.fixes(stream_dir, cfg)
-        fixed = fx.within(a, b) if fx else []
+        # The fixes in the file's own time: it starts on the keyframe before a (as a segment's).
+        k = keyframe_before(stream_dir, src, a)
+        fixed = fx.within(k, b) if fx else []
         if not (dst.exists() and side.get("start_s") == a and side.get("end_s") == b
                 and (side.get("music") or []) == fixed):   # cut again only when it moved
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -258,6 +267,10 @@ def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], se
             write_sidecar(dst, side)
         out.append({**s, "path": dst, "start_s": a, "end_s": b, "cut_start_s": side["cut_start_s"],
                     "file_end_s": b})
+    keep = {f"{slug(comp['topic'])}.{i}" for i in over}
+    for f in (out_dir / PARTS_DIR).glob(f"{slug(comp['topic'])}.*"):   # an override that's gone
+        if f.name.removesuffix(".json").removesuffix(".mp4") not in keep:
+            f.unlink(missing_ok=True)
     return out
 
 
@@ -299,6 +312,9 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         chapter_text = "\n".join(f"{hms(c['start_s'])} {c['title']}" for c in chapters)
         write_sidecar(dst, {**comp, "duration_s": round(t, 1), "chapters": chapters,
                             "parts": part_offsets(spans),
+                            # each part's file, for its sidecar (the fixes its cut applied)
+                            "part_files": [Path(os.path.relpath(x["path"], stream_dir)).as_posix()
+                                           for x in parts],
                             "chapter_text": chapter_text,
                             "youtube_description": f"{comp['description']}\n\n{chapter_text}"})
         print(f"{topic}: {len(segs)} segments, {t / 60:.0f} min -> {dst.name}")

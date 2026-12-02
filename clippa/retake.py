@@ -875,14 +875,18 @@ def _recut_comps(cfg: dict, sdir: Path, rows: dict, state: dict, over: set[str],
     """Join again the compilations with a part over the change (over), from their segments' new
     files (cut). One on YouTube stays as it is, and so does one whose part over the change is on
     YouTube: its file wasn't cut again, so the join would bring nothing new. Returns their keys."""
-    from .cut import cut_compilations
+    from .cut import cut_compilations, own_file
 
     comps, keys = [], []
-    for c in (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("compilations", []):
+    data = jsonstate.read_or(sdir / "segments.json", {}) or {}
+    by_id = {s["id"]: s for s in data.get("segments", [])}
+    for c in data.get("compilations", []):
         ck = f"comp-{c['file'].removesuffix('.mp4')}"
         if not over & set(c["segments"]) or rows.get(ck, {}).get("uploaded"):
             continue   # not over it, or up (listed with the others): its file stays as YouTube has it
-        if stale := sorted(over & set(c["segments"]) - cut):
+        # #306: a part with a file of its own is cut again from the stream with the compilation
+        own = {i for i, (a, b) in (c.get("parts_override") or {}).items() if i in by_id and own_file(by_id[i], a, b)}
+        if stale := sorted(over & set(c["segments"]) - cut - own):
             done.append(f"{ck} not cut again: its part {', '.join(stale)} is on YouTube already, so that "
                         "part's file stays as it is")
             continue

@@ -358,6 +358,25 @@ def test_item_music_lists_a_compilations_rows(sdir):
     assert [(r["at"], r["until"]) for r in out["comp-rtu"]] == [(12.0, 44.0)]
 
 
+def test_a_compilations_rows_follow_the_files_it_joined(sdir):
+    """#306: a part with its own in and out points is its own file (compilations/parts), with the
+    fixes its cut applied; the segment's sidecar is another video's."""
+    comp_stream(sdir)
+    jsonstate.write(music.music_json(sdir), {"version": 1, "spans": [span(100, 130)]})
+    for d in ("segments", "compilations", "compilations/parts"):
+        (sdir / d).mkdir()
+    jsonstate.write(sdir / "segments" / "s01_rtu.json", {"cut_start_s": 50, "end_s": 70})   # trimmed away
+    jsonstate.write(sdir / "compilations" / "parts" / "rtu.s01.json", {"cut_start_s": 88, "end_s": 115, "music": [
+        {"id": "m000100", "start_s": 12.0, "end_s": 27.0, "fix": "erase", "applied": "mute"}]})
+    jsonstate.write(sdir / "segments" / "s02_rtu.json", {"cut_start_s": 113, "end_s": 140, "music": [
+        {"id": "m000100", "start_s": 0.0, "end_s": 17.0, "fix": "erase", "applied": "mute"}]})
+    jsonstate.write(sdir / "compilations" / "rtu.json", {
+        "parts": [[88, 115, 0], [113, 140, 27]], "segments": ["s01", "s02"],
+        "part_files": ["compilations/parts/rtu.s01.mp4", "segments/s02_rtu.mp4"]})
+    out = wmusic.item_music(sdir, {"comp-rtu": {"file": str(sdir / "compilations" / "rtu.mp4")}})
+    assert [(r["at"], r["until"], r["applied"]) for r in out["comp-rtu"]] == [(12.0, 44.0, "mute")]
+
+
 def test_schedule_leaves_out_an_item_whose_music_fix_isnt_cut(defaults, tmp_path):
     from zoneinfo import ZoneInfo
 

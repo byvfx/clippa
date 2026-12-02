@@ -1,6 +1,6 @@
 """#306: a compilation part with its own in and out points (parts_override) is cut from the
 stream for the compilation; the segment's own file is joined only where the part is the same."""
-from clippa import cut
+from clippa import cut, jsonstate
 
 
 def setup(tmp_path, monkeypatch, over):
@@ -19,6 +19,7 @@ def setup(tmp_path, monkeypatch, over):
         dst.write_bytes(b"part")
         return a - 1.5, 0
     monkeypatch.setattr(cut, "copy_cut", copy_cut)
+    monkeypatch.setattr(cut, "keyframe_before", lambda d, src, t: t - 1.5)
     monkeypatch.setattr(cut, "source_file", lambda d: d / "source.ts")
     monkeypatch.setattr(cut, "make_bleep", lambda *a: None)
     monkeypatch.setattr(cut.music, "fixes", lambda *a: None)
@@ -55,7 +56,6 @@ def test_a_part_already_cut_is_not_cut_again(tmp_path, monkeypatch):
 
 
 def test_the_join_lists_the_parts_and_the_sidecar_keeps_the_overrides(tmp_path, monkeypatch, defaults):
-    from clippa import jsonstate
     _, cuts, segs = setup(tmp_path, monkeypatch, None)
     for s in segs:
         jsonstate.write((tmp_path / "segments" / s["file"]).with_suffix(".json"), s)
@@ -76,3 +76,39 @@ def test_the_join_lists_the_parts_and_the_sidecar_keeps_the_overrides(tmp_path, 
     assert lines[2] == "outpoint 81.000"
     side = jsonstate.read(tmp_path / "compilations" / "x.json", {})
     assert side["parts_override"] == over and side["parts"] == [[108.5, 200.0, 0.0], [299.0, 380.0, 91.5]]
+    assert side["part_files"] == ["compilations/parts/x.s1.mp4", "segments/s2_b.mp4"]
+
+
+def test_a_part_records_its_fixes_from_its_keyframe_as_a_segment_does(tmp_path, monkeypatch):
+    """The Music list places a fix by the file's start (cut_start_s), the keyframe before a."""
+    asked = []
+
+    class Fixes:
+        def within(self, a, b):
+            asked.append((a, b))
+            return [{"id": "m1", "start_s": round(510.0 - a, 3), "end_s": round(520.0 - a, 3)}]
+    setup(tmp_path, monkeypatch, None)
+    monkeypatch.setattr(cut.music, "fixes", lambda *a: Fixes())
+    segs = [{"id": "s1", "file": "s1_a.mp4", "title": "A", "start_s": 100.0, "end_s": 200.0, "cut_start_s": 98.0}]
+    comp = {"topic": "X", "segments": ["s1"], "file": "x.mp4", "parts_override": {"s1": [500.0, 600.0]}}
+    cut.override_parts(tmp_path, {}, comp, segs, tmp_path / "segments", tmp_path / "compilations")
+    side = jsonstate.read(tmp_path / "compilations" / "parts" / "x.s1.json", {})
+    assert asked == [(498.5, 600.0)] and side["cut_start_s"] == 498.5 and side["music"][0]["start_s"] == 11.5
+
+
+def test_a_dropped_override_takes_its_part_file_with_it(tmp_path, monkeypatch):
+    parts_dir = tmp_path / "compilations" / "parts"
+    setup(tmp_path, monkeypatch, {"s1": [110.0, 200.0]})
+    other = parts_dir / "y.s1.mp4"   # another compilation's
+    other.write_bytes(b"part")
+    assert (parts_dir / "x.s1.mp4").exists()
+    segs = [{"id": "s1", "file": "s1_a.mp4", "title": "A", "start_s": 100.0, "end_s": 200.0, "cut_start_s": 98.0}]
+    cut.override_parts(tmp_path, {}, {"topic": "X", "segments": ["s1"], "file": "x.mp4"}, segs,
+                       tmp_path / "segments", tmp_path / "compilations")
+    assert not (parts_dir / "x.s1.mp4").exists() and not (parts_dir / "x.s1.json").exists() and other.exists()
+
+
+def test_own_file():
+    seg = {"start_s": 100.0, "end_s": 200.0}
+    assert not cut.own_file(seg, 100.0, 200.0) and not cut.own_file(seg, 100.0, 150.0)
+    assert cut.own_file(seg, 110.0, 200.0) and cut.own_file(seg, 100.0, 220.0)
