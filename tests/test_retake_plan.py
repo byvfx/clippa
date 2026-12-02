@@ -327,7 +327,10 @@ def test_a_correction_the_sync_missed_is_planned_before_an_apply(stream, monkeyp
     monkeypatch.setattr(retake, "missed_notes", lambda *a: [("n2", "end at the laugh"), ("n3", "ok")])
     h = retake.process(cfg, sdir, KEY, "apply", "n4")
     assert seen["applied"] == [] and h["result"] == "proposed" and seen["plans"][-1][1][-1]["text"] == "end at the laugh"
-    assert entries(sdir)[0]["reply_ids"] == ["n2", "n4"]
+    assert entries(sdir)[0]["reply_ids"] == ["n2", "n3", "n4"]   # the "ok" was for the plan before: taken too
+    monkeypatch.setattr(retake, "missed_notes", lambda *a: [("n5", "ok")])   # no correction: taken as it is
+    h = retake.process(cfg, sdir, KEY, "apply", "n6")
+    assert entries(sdir)[0]["reply_ids"][-1] == "n6" and "n5" not in entries(sdir)[0]["reply_ids"]
 
 
 def test_missed_notes_are_the_kitsu_comments_since_the_plan(stream, monkeypatch):
