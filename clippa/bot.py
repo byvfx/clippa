@@ -715,8 +715,9 @@ class Bot(discord.Client):
     async def apply(self, interaction: discord.Interaction, action: str, ref: str, text) -> None:
         who = self.who(interaction)
         log.info(f"{who}: {action} {ref} {text!r}")
-        if action in RETAKE_ANSWERS:
-            await self.retake_answer(interaction, RETAKE_ANSWERS[action], ref, text, who)
+        if action in RETAKE_ANSWERS:   # ref~tag: the plan the message shows (retake.plan_tag)
+            ref, _, tag = ref.partition("~")
+            await self.retake_answer(interaction, RETAKE_ANSWERS[action], ref, text, who, tag)
             return
         offered = action == "rtfix"   # #306: the reject's offer, on a message of its own
         if offered:
@@ -766,14 +767,14 @@ class Bot(discord.Client):
 
 
     async def retake_answer(self, interaction: discord.Interaction, verb: str, ref: str, text: str,
-                            who: str) -> None:
+                            who: str, tag: str = "") -> None:
         """#306: Apply / Change it / Cancel on a retake plan's message. The buttons go once it is
         answered, and the message says by whom."""
         def answer() -> dict:
             item = actions.resolve(self.cfg, ref)
             if verb == "undo":
                 return actions.retake_undo(self.cfg, item, who)
-            return actions.retake_answer(self.cfg, item, verb, who, text)
+            return actions.retake_answer(self.cfg, item, verb, who, text, tag)
         try:
             await self.blocking(answer)
         except (UserError, ClipperError) as e:

@@ -233,6 +233,7 @@ def all_retakes(cfg: dict) -> list[dict]:
                             "words": h.get("words") or [],
                             "question": (h.get("plan") or {}).get("question") or "",
                             "can_apply": retake_mod.has_edits(h.get("plan") or {}),
+                            "tag": retake_mod.plan_tag(h) if h.get("comment_id") else "",
                             "talk": [{"who": t.get("who", ""), "text": t.get("text", ""), "at": t.get("at", "")}
                                      for t in h.get("talk") or []],
                             "answered_by": h.get("answered_by", ""),

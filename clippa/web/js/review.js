@@ -411,14 +411,14 @@ document.addEventListener("loadedmetadata", e => { if (OPEN && e.target.closest?
 function retakeHist(hist) {  // the item's retakes, newest first; a plan waiting has its buttons
   return hist.length ? `<div class="form"><label>Retakes</label>${hist.map(h => `<div class="ev" style="padding:6px 0"><div class="w">${esc(ago(h.at))}${h.cost_usd != null ? " · " + usd(h.cost_usd) : ""}</div><q>${esc(h.comment)}</q>${retakeResult(h)}</div>`).join("")}</div>` : "";
 }
-async function retakeAnswer(ref, verb) {
+async function retakeAnswer(ref, verb, tag = "") {
   let text = "";
   if (verb === "change" && !(text = ask("What should it do instead? (Clippa plans it again: a model call)", true))) return;
   if (verb === "undo" && !confirm("Put back what this retake changed? The item goes back for review as a new revision.")) return;
-  try { const r = await api(verb === "undo" ? "/api/retake/undo" : "/api/retake/answer", { ref, verb, text }); toast(r.note); refresh(); }
+  try { const r = await api(verb === "undo" ? "/api/retake/undo" : "/api/retake/answer", { ref, verb, text, tag }); toast(r.note); refresh(); }
   catch (e) { toast(e.message, true); }
 }
-document.addEventListener("click", e => { const b = e.target.closest?.("[data-rt]"); if (b) { b.disabled = true; retakeAnswer(b.dataset.ref, b.dataset.rt).finally(() => { b.disabled = false; }); } });
+document.addEventListener("click", e => { const b = e.target.closest?.("[data-rt]"); if (b) { b.disabled = true; retakeAnswer(b.dataset.ref, b.dataset.rt, b.dataset.tag).finally(() => { b.disabled = false; }); } });
 function fillModalState(i, fields) {
   if (!i || !$("#mActs")) return;
   refreshMusic(i); renderPins(i);

@@ -372,13 +372,14 @@ def resplit(cfg: dict, item: Item, who: str = "") -> dict:
     return refresh(cfg, item)
 
 
-def retake_answer(cfg: dict, item: Item, verb: str, who: str = "", text: str = "") -> dict:
-    """apply / change (text: what to do instead) / cancel the item's waiting retake plan.
-    Returns the retakes.json entry; the caller starts `clippa retake` for apply and change."""
+def retake_answer(cfg: dict, item: Item, verb: str, who: str = "", text: str = "", tag: str = "") -> dict:
+    """apply / change (text: what to do instead) / cancel the item's waiting retake plan; tag:
+    the plan it was given on (retake.plan_tag), refused if another waits now. Returns the
+    retakes.json entry; the caller starts `clippa retake` for apply and change."""
     from . import retake
 
     _touched(item, f"retake {verb}", who)
-    return retake.answer(for_stream(cfg, item.stream_dir), item.stream_dir, item.key, verb, who, text)
+    return retake.answer(for_stream(cfg, item.stream_dir), item.stream_dir, item.key, verb, who, text, tag)
 
 
 def retake_undo(cfg: dict, item: Item, who: str = "") -> dict:

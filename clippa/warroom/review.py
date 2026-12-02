@@ -160,7 +160,8 @@ def retake_answer(cfg: dict, body: dict) -> dict:
     """#306: Apply / Change it / Cancel on an item's waiting retake plan."""
     verb, ref = body.get("verb", ""), checked_ref(body.get("ref", ""))
     with LOCK:
-        h = actions.retake_answer(cfg, actions.resolve(cfg, ref), verb, WHO, str(body.get("text") or ""))
+        h = actions.retake_answer(cfg, actions.resolve(cfg, ref), verb, WHO, str(body.get("text") or ""),
+                                  str(body.get("tag") or ""))
     note = {"apply": "Clippa is making it", "change": "Clippa is planning it again",
             "cancel": "Plan cancelled; nothing was changed"}[verb]
     if verb != "cancel" and not start_retake(cfg):

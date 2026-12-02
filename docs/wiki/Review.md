@@ -34,7 +34,10 @@ The buttons are on the item in the war room ([War room](War-room#review-queue)) 
 message in the Discord thread. In Kitsu the plan is a `[clippa]` note on the task: reply with a
 comment, keeping the retake status. "apply" (or "yes", "ok", "do it") applies it, "cancel" (or
 "no") drops it, and anything else changes it. A note left in the war room or with Discord's
-Changes while a plan waits is a reply too.
+Changes while a plan waits is a reply too. Two Kitsu replies before Clippa reads them (a
+correction, then "apply") are both taken: the correction is planned again and asked again.
+An answer on an older round of the plan (an earlier Discord message) is refused; answer the
+plan that's waiting now.
 
 A plan that moves the cut carries a short preview: for each end it moves, `[retake] preview_s`
 (6 s) of how it is now and how the plan would make it, labelled BEFORE and AFTER (local ffmpeg
@@ -43,8 +46,13 @@ to the plan's Discord message, so a changed end can be checked before Apply (a c
 is only the first minute).
 
 A video that's up on YouTube keeps its cut, layout, cover and description: a plan for it changes
-only the title, and applying it renames the video on YouTube. `[retake] confirm = false` applies
-every plan straight away, as before 2026-12.
+only the title, and applying it renames the video on YouTube. A plan applied after its video
+went up is asked again with what it can still do. `[retake] confirm = false` applies every plan
+straight away, as before 2026-12.
+
+A trim's words count what the cut really makes: a segment or a compilation starts on the
+keyframe before its new start (its cut copies the stream), and a compilation's length is its
+parts, not the stream between them.
 
 A **story** ([Story dossiers](Story-dossiers)) is trimmed through its edit: the plan says which
 cards and parts the new start and end leave out and how far the part an end lands in moves in its
