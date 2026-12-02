@@ -577,11 +577,16 @@ def render_previews(stream_dir: Path, cfg: dict, todo: list[dict]) -> None:
     prev_dir.mkdir(exist_ok=True)
     seg_previews = {it["meta"]["id"]: prev_dir / f"{it['key']}.mp4"
                     for it in items(stream_dir, ["segments"], cfg)}
+    # #306: a compilation with parts of its own (a retake trimmed it, or one of its segments)
+    # isn't its segments' videos joined: its preview is made from its own file
+    own = {f"comp-{c['file'].removesuffix('.mp4')}"
+           for c in (jsonstate.read_or(stream_dir / "segments.json", {}) or {}).get("compilations", [])
+           if c.get("parts_override")}
     for it in sorted(todo, key=lambda it: it["kind"] == "compilation"):
         t = time.time()
         dst = prev_dir / f"{it['key']}.mp4"
         parts = [seg_previews.get(s) for s in it.get("segments", [])]
-        if it["kind"] == "compilation" and parts and all(p and p.exists() for p in parts):
+        if it["kind"] == "compilation" and it["key"] not in own and parts and all(p and p.exists() for p in parts):
             it["preview"] = concat_previews(parts, dst)
         else:
             it["preview"] = render_preview(it["file"], dst, rc, codec)

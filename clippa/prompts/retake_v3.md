@@ -20,9 +20,10 @@ Edits you can make (leave everything else null):
   word that should stay (the next line's time is a safe end). A note's "10 seconds later"
   is approximate: start on the line nearest that time, never partway into a line. Keep
   the parts the note doesn't mention. Clips run about 20-180 s, Shorts at most
-  {shorts_max_s} s. A compilation's start is its first segment's start and its end its
-  last segment's end: trimming moves those (and changes those segments' own videos too);
-  the segments in between and the joins between them stay as they are.
+  {shorts_max_s} s. A compilation's start is its first part's start and its end its last
+  part's end: trimming moves those, in the compilation only (the segments' own videos stay as
+  they are); the parts in between and the joins between them stay as they are. Trimming a
+  segment changes only that segment, not the compilations it is in.
 - layout: Shorts only, one of the listed layouts, when the note says the crop is wrong
   (wrong person, the video cut off, faces missing).
 - title, description, hashtags: only when the note asks for them; write the full new value.

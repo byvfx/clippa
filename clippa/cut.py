@@ -226,6 +226,41 @@ def part_offsets(spans: list[tuple[float, float]]) -> list[list[float]]:
     return out
 
 
+PARTS_DIR = "parts"   # compilations/parts/<topic>.<segment id>.mp4: a part with its own in/out points
+
+
+def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], seg_dir: Path,
+                   out_dir: Path) -> list[dict]:
+    """The compilation's parts: each segment's sidecar with "path" (the file joined) and
+    "file_end_s" (where that file ends). #306: a part in the compilation's parts_override
+    ({segment id: [start_s, end_s]}, written by a retake of the compilation, or to keep it as it
+    was when one of its segments is retaken) is its own file, cut from the stream like a
+    segment, so the compilation and the segment never change each other. An override that only
+    ends a part earlier needs no file of its own: the join stops it there."""
+    over = comp.get("parts_override") or {}
+    src = bleep = fx = None
+    out = []
+    for s in segs:
+        a, b = over.get(s["id"]) or (s["start_s"], s["end_s"])
+        if abs(a - s["start_s"]) < 0.05 and b <= s["end_s"] + 0.05:
+            out.append({**s, "path": seg_dir / s["file"], "file_end_s": s["end_s"], "end_s": min(b, s["end_s"])})
+            continue
+        dst = out_dir / PARTS_DIR / f"{slug(comp['topic'])}.{s['id']}.mp4"
+        side = jsonstate.read_or(dst.with_suffix(".json"), {}) or {}
+        if src is None:
+            src, bleep, fx = source_file(stream_dir), make_bleep(stream_dir, cfg), music.fixes(stream_dir, cfg)
+        fixed = fx.within(a, b) if fx else []
+        if not (dst.exists() and side.get("start_s") == a and side.get("end_s") == b
+                and (side.get("music") or []) == fixed):   # cut again only when it moved
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            k, _ = copy_cut(stream_dir, src, dst, a, b, bleep, fx)
+            side = {"id": s["id"], "start_s": a, "end_s": b, "cut_start_s": k, "music": fixed}
+            write_sidecar(dst, side)
+        out.append({**s, "path": dst, "start_s": a, "end_s": b, "cut_start_s": side["cut_start_s"],
+                    "file_end_s": b})
+    return out
+
+
 def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = None) -> None:
     """One video per topic with several segments, e.g. every Quartering segment in order."""
     cfg = for_stream(cfg, stream_dir)
@@ -244,11 +279,12 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         # The real cut starts (keyframes) live in each segment's sidecar.
         segs = [jsonstate.load((seg_dir / s["file"]).with_suffix(".json"))
                 for s in segs]
-        spans, chapters, t = compilation_parts(segs)
+        parts = override_parts(stream_dir, cfg, comp, segs, seg_dir, out_dir)
+        spans, chapters, t = compilation_parts(parts)
         lines = []
-        for s, (b, end) in zip(segs, spans):
-            lines.append(f"file '{(seg_dir / s['file']).resolve().as_posix()}'\n")
-            if end < s["end_s"]:
+        for s, (b, end) in zip(parts, spans):
+            lines.append(f"file '{s['path'].resolve().as_posix()}'\n")
+            if end < s["file_end_s"]:
                 lines.append(f"outpoint {end - b:.3f}\n")
         listing = out_dir / f"{slug(topic)}.txt"
         listing.write_text("".join(lines), encoding="utf-8")

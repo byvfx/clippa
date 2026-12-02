@@ -149,11 +149,11 @@ def test_the_plan_says_where_snapping_moved_the_cut(stream, monkeypatch):
     assert retake.settle_plan(cfg, sdir, ST, ROW, p) == [] and p["trim"] is None
 
 
-def test_a_segment_trim_names_the_compilations_it_cuts_again(tmp_path):
+def test_a_segment_trim_names_the_compilations_that_keep_their_cut(tmp_path):
     jsonstate.write(tmp_path / "segments.json", {"segments": [], "compilations": [
         {"file": "c1.mp4", "segments": ["s01", "s02"]}, {"file": "c2.mp4", "segments": ["s03"]}]})
-    assert retake.ripple(tmp_path, {"kind": "segment", "id": "s01"}, 0, 9) == ["comp-c1"]
-    assert retake.ripple(tmp_path, {"kind": "pick", "id": "t1"}, 0, 9) == []
+    assert retake.kept_by(tmp_path, {"kind": "segment", "id": "s01"}) == ["comp-c1"]
+    assert retake.kept_by(tmp_path, {"kind": "pick", "id": "t1"}) == []
 
 
 def test_the_planner_gets_the_conversation(defaults, tmp_path, monkeypatch):
@@ -210,3 +210,26 @@ def test_an_end_kept_as_it_was_is_not_called_snapped(stream, monkeypatch):
     p = dict(PLAN, trim={"start_s": 106.0, "end_s": 159.6})
     monkeypatch.setattr(retake, "snap_trim", lambda *a: (106.0, 160.0))
     assert retake.settle_plan(cfg, sdir, ST, ROW, p)[-1] == "Runs 0:54 instead of 1:00"
+
+
+def test_compilation_chapters_follow_its_own_parts(defaults, tmp_path, monkeypatch):
+    """A part trimmed 10 s later: its segment's chapters move 10 s earlier, and one now before
+    the part's start is gone."""
+    jsonstate.write(tmp_path / "segments.json", {"segments": [
+        {"id": "s1", "file": "s1_a.mp4", "start_s": 100.0}, {"id": "s2", "file": "s2_b.mp4", "start_s": 300.0}]})
+    for d in ("segments", "metadata/segments", "compilations"):
+        (tmp_path / d).mkdir(parents=True)
+    jsonstate.write(tmp_path / "segments" / "s1_a.json", {"cut_start_s": 98.0})
+    jsonstate.write(tmp_path / "segments" / "s2_b.json", {"cut_start_s": 299.0})
+    jsonstate.write(tmp_path / "metadata" / "segments" / "s1_a.json", {"chapters": [
+        {"t": 0, "title": "intro"}, {"t": 5, "title": "gone"}, {"t": 40, "title": "a1"}]})
+    jsonstate.write(tmp_path / "metadata" / "segments" / "s2_b.json", {"chapters": [
+        {"t": 0, "title": "intro"}, {"t": 31, "title": "b1"}]})
+    jsonstate.write(tmp_path / "compilations" / "x.json", {
+        "chapters": [{"start_s": 0.0, "id": "s1", "title": "A"}, {"start_s": 91.5, "id": "s2", "title": "B"}],
+        "parts": [[108.5, 200.0, 0.0], [299.0, 380.0, 91.5]]})
+    got = {}
+    monkeypatch.setattr(retake, "rewrite_draft", lambda cfg, path, ch: got.update(path=path.name, ch=ch))
+    retake.comp_chapters(defaults, tmp_path, {"file": "x.mp4"})
+    assert got["ch"] == [{"t": 0.0, "title": "A"}, {"t": 29.5, "title": "a1"},
+                         {"t": 91.5, "title": "B"}, {"t": 122.5, "title": "b1"}]

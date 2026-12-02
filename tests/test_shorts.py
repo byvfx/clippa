@@ -165,24 +165,51 @@ def test_a_retake_trim_snapped_under_3_s_is_refused(tmp_path, defaults):
         retake.snap_trim(defaults, tmp_path, {"kind": "pick", "id": "t1"}, {"start_s": 20, "end_s": 30})
 
 
-def test_trimming_both_ends_of_a_compilation_re_cuts_it_once(tmp_path, monkeypatch):
-    """Copilot on #151: both segments are cut, then the compilation, once."""
+def test_trimming_a_compilation_changes_only_the_compilation(tmp_path, monkeypatch):
+    """#306: both ends move in the compilation's own parts; the segments, their videos and the
+    other compilation with s2 stay as they are."""
     import json
 
     from clippa import cut, retake
     segs = [{"id": "s1", "start_s": 0.0, "end_s": 100.0, "file": "s1_x.mp4"},
             {"id": "s2", "start_s": 100.0, "end_s": 200.0, "file": "s2_x.mp4"}]
     (tmp_path / "segments.json").write_text(json.dumps({"segments": segs, "compilations": [
-        {"topic": "X", "segments": ["s1", "s2"], "file": "x.mp4"}]}), encoding="utf-8")
+        {"topic": "X", "segments": ["s1", "s2"], "file": "x.mp4"},
+        {"topic": "Y", "segments": ["s2"], "file": "y.mp4"}]}), encoding="utf-8")
     calls = []
     monkeypatch.setattr(cut, "cut_segments", lambda sdir, cfg, ids: calls.append(("seg", sorted(ids))))
     monkeypatch.setattr(cut, "cut_compilations", lambda sdir, cfg, topics: calls.append(("comp", topics)))
     st = {"kind": "compilation", "id": "comp-x", "file": "compilations/x.mp4"}
-    out = retake.trim_compilation({}, tmp_path, st, 10.0, 190.0)
-    assert calls == [("seg", ["s1", "s2"]), ("comp", ["X"])]
-    assert out == [("s1_x", "s1"), ("s2_x", "s2"), ("comp-x", "comp-x")]
-    got = {s["id"]: (s["start_s"], s["end_s"]) for s in json.loads((tmp_path / "segments.json").read_text())["segments"]}
-    assert got == {"s1": (10.0, 100.0), "s2": (100.0, 190.0)}
+    retake.trim_compilation({}, tmp_path, st, 10.0, 190.0)
+    assert calls == [("comp", ["X"])]
+    data = json.loads((tmp_path / "segments.json").read_text())
+    assert data["segments"] == segs and "parts_override" not in data["compilations"][1]
+    assert data["compilations"][0]["parts_override"] == {"s1": [10.0, 100.0], "s2": [100.0, 190.0]}
+    assert retake.window(tmp_path, st) == (10.0, 190.0)
+    retake.trim_compilation({}, tmp_path, st, 0.0, 190.0)   # its start back where its segment starts
+    assert json.loads((tmp_path / "segments.json").read_text())["compilations"][0]["parts_override"] == {
+        "s2": [100.0, 190.0]}
+
+
+def test_trimming_a_segment_leaves_its_compilations_as_they_were(tmp_path, monkeypatch):
+    """#306: the compilations with s2 keep its old in and out points; nothing re-joins them."""
+    import json
+
+    from clippa import cut, retake
+    segs = [{"id": "s2", "start_s": 100.0, "end_s": 200.0, "duration_s": 100.0, "file": "s2_x.mp4"}]
+    (tmp_path / "segments.json").write_text(json.dumps({"segments": segs, "compilations": [
+        {"topic": "X", "segments": ["s2"], "file": "x.mp4"},
+        {"topic": "Y", "segments": ["s2"], "file": "y.mp4", "parts_override": {"s2": [90.0, 200.0]}}]}),
+        encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(cut, "cut_segments", lambda sdir, cfg, ids: calls.append(("seg", ids)))
+    monkeypatch.setattr(cut, "cut_compilations", lambda *a, **k: calls.append(("comp",)))
+    retake.trim_segment({}, tmp_path, {"kind": "segment", "id": "s2"}, 110.0, 200.0)
+    assert calls == [("seg", ["s2"])]
+    data = json.loads((tmp_path / "segments.json").read_text())
+    assert (data["segments"][0]["start_s"], data["segments"][0]["orig_start_s"]) == (110.0, 100.0)
+    assert [c["parts_override"] for c in data["compilations"]] == [{"s2": [100.0, 200.0]}, {"s2": [90.0, 200.0]}]
+    assert retake.window(tmp_path, {"kind": "compilation", "file": "compilations/x.mp4"}) == (100.0, 200.0)
 
 
 def test_panel_crops_keeps_every_panel_height_even():

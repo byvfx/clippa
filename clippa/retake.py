@@ -231,18 +231,30 @@ SCHEMA_BASE = {
 }
 
 
-def comp_segments(sdir: Path, st: dict) -> list[dict]:
-    """A compilation's segments (segments.json rows), in order."""
-    data = jsonstate.read(sdir / "segments.json", {})
+def comp_row(data: dict, st: dict) -> dict:
+    """The compilation's row in segments.json (data)."""
     name = Path(st["file"].replace("\\", "/")).name
-    comp = next(c for c in data.get("compilations", []) if c["file"] == name)
-    by_id = {s["id"]: s for s in data["segments"]}
-    return [by_id[i] for i in comp["segments"]]
+    return next(c for c in data.get("compilations", []) if c["file"] == name)
+
+
+def comp_segments(sdir: Path, st: dict) -> list[dict]:
+    """A compilation's segments (segments.json rows, copies), in order, each with the in and out
+    points its part has in the compilation (#306: parts_override, its own when it was trimmed)."""
+    data = jsonstate.read(sdir / "segments.json", {})
+    comp = comp_row(data, st)
+    by_id, over = {s["id"]: s for s in data["segments"]}, comp.get("parts_override") or {}
+    out = []
+    for i in comp["segments"]:
+        seg = dict(by_id[i])
+        if i in over:
+            seg["start_s"], seg["end_s"] = over[i]
+        out.append(seg)
+    return out
 
 
 def window(sdir: Path, st: dict) -> tuple[float, float] | None:
     """The item's current in/out points in stream seconds; a compilation's are its first
-    segment's start and its last segment's end."""
+    part's start and its last part's end."""
     kind = st["kind"]
     if kind == "pick":
         c = next(r for r in jsonstate.read(sdir / "candidates.json", {})["pass_a"] if r["id"] == st["id"])
@@ -296,8 +308,8 @@ def context(cfg: dict, sdir: Path, key: str, st: dict, row: dict) -> str:
         words = load_words(sdir)
         if st["kind"] == "compilation":
             segs = comp_segments(sdir, st)
-            lines.append(f"Current cut: starts at {a:.1f} s (start of its first segment), ends at "
-                         f"{b:.1f} s (end of its last segment). Segments: " + "; ".join(
+            lines.append(f"Current cut: starts at {a:.1f} s (start of its first part), ends at "
+                         f"{b:.1f} s (end of its last part). Parts: " + "; ".join(
                              f"{s['start_s']:.1f}-{s['end_s']:.1f} s {s['title']!r}" for s in segs))
         else:
             lines.append(f"Current cut: {a:.1f} to {b:.1f} s ({b - a:.0f} s long)")
@@ -483,19 +495,13 @@ def snap_trim(cfg: dict, sdir: Path, st: dict, trim: dict) -> tuple[float, float
     return round(a, 3), round(b, 3)
 
 
-def ripple(sdir: Path, st: dict, a: float, b: float) -> list[str]:
-    """The other videos a trim to a-b cuts again: a segment's compilations; a compilation's
-    first or last segment and the other compilations with it."""
-    data = jsonstate.read_or(sdir / "segments.json", {}) or {}
-    comps = data.get("compilations") or []
-    if st["kind"] == "segment":
-        return [f"comp-{c['file'].removesuffix('.mp4')}" for c in comps if st["id"] in c["segments"]]
-    if st["kind"] != "compilation":
+def kept_by(sdir: Path, st: dict) -> list[str]:
+    """#306: the compilations with this segment in them, which keep their cut when it's trimmed
+    (each changes only when it is retaken itself)."""
+    if st["kind"] != "segment":
         return []
-    edits = comp_edits(comp_segments(sdir, st), a, b)
-    ids, name = {seg["id"] for seg, _, _ in edits}, Path(st["file"].replace("\\", "/")).name
-    return [Path(seg["file"]).stem for seg, _, _ in edits] + [
-        f"comp-{c['file'].removesuffix('.mp4')}" for c in comps if c["file"] != name and ids & set(c["segments"])]
+    comps = (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("compilations") or []
+    return [f"comp-{c['file'].removesuffix('.mp4')}" for c in comps if st["id"] in c["segments"]]
 
 
 def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict) -> list[str]:
@@ -532,7 +538,9 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
     if p.get("trim"):
         try:
             win = snap_trim(cfg, sdir, st, p["trim"])
-            others = ripple(sdir, st, *win) if win else []
+            if win and st["kind"] == "compilation":
+                comp_edits(comp_segments(sdir, st), *win)   # refuses a trim that cuts a part away
+            others = kept_by(sdir, st) if win else []
             cur = window(sdir, st)
         except (ValueError, ClipperError, KeyError, StopIteration) as e:   # its pick or segment gone too
             win, others, cur = None, [], None
@@ -541,8 +549,8 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
             p["window"] = list(win)
             lines += trim_words(cur, win, p["trim"])
             if others:
-                lines.append(f"Also cuts again {', '.join(others)}, which share{'s' if len(others) == 1 else ''} "
-                             "that part; each goes back for review")
+                lines.append(f"{', '.join(others)} keep{'s' if len(others) == 1 else ''} {'its' if len(others) == 1 else 'their'} "
+                             "cut (a compilation changes only when it's retaken itself)")
         else:
             p["trim"] = None
     if p.get("layout"):
@@ -613,55 +621,57 @@ def rewrite_draft(cfg: dict, path: Path, chapters: list[dict]) -> None:
     jsonstate.write(path, d)
 
 
-def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> list[str]:
-    """Re-cut the segment, shift its chapters, re-cut the compilations it is part of.
-    Returns the compilation item keys that changed."""
-    return trim_segments(cfg, sdir, {st["id"]: (a, b)})
-
-
-def trim_segments(cfg: dict, sdir: Path, wins: dict[str, tuple[float, float]]) -> list[str]:
-    """trim_segment for several segments at once: each compilation is re-cut only once."""
-    from .cut import cut_compilations, cut_segments
+def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
+    """Re-cut the segment and shift its chapters. #306: the compilations it is part of keep
+    their cut: each gets the segment's old in and out points as its own (parts_override), so
+    it neither changes now nor takes the trim when it is cut again."""
+    from .cut import cut_segments
 
     if (jsonstate.read(sdir / "meta.json", {}) or {}).get("kind") == "story":
         story = sdir.name.removeprefix("story-")
         raise ClipperError(f"a story's video is an edit of other videos: trim its parts in {sdir.name}/story.json, "
                            f"then clippa story cut {story}")
-    deltas = {}
+    sid = st["id"]
     with jsonstate.update(sdir / "segments.json", {}) as data:
-        for seg in data["segments"]:
-            if seg["id"] in wins:
-                a, b = wins[seg["id"]]
-                deltas[seg["id"]] = a - seg["start_s"]
-                seg.setdefault("orig_start_s", seg["start_s"])
-                seg.setdefault("orig_end_s", seg["end_s"])
-                seg["start_s"], seg["end_s"], seg["duration_s"] = a, b, round(b - a, 1)
-    cut_segments(sdir, cfg, ids=list(wins))
-    for seg in data["segments"]:
-        draft = sdir / "metadata" / "segments" / f"{Path(seg['file']).stem}.json"
-        if seg["id"] in wins and draft.exists():
-            rewrite_draft(cfg, draft, shift_chapters(jsonstate.read(draft, {}).get("chapters", []),
-                                                     deltas[seg["id"]], seg["duration_s"]))
-    comps = [c for c in data.get("compilations", []) if set(wins) & set(c["segments"])]
-    if not comps:
-        return []
-    cut_compilations(sdir, cfg, topics=[c["topic"] for c in comps])
-    for c in comps:  # its chapters: each segment's title at its offset, then its chapters
-        side = jsonstate.read(sdir / "compilations" / c["file"].replace(".mp4", ".json"), {})
-        ch = []
-        for part in side.get("chapters", []):
-            ch.append({"t": part["start_s"], "title": part["title"]})
-            sd = next((s for s in data["segments"] if s["id"] == part["id"]), None)
-            sdraft = jsonstate.read(sdir / "metadata" / "segments" / f"{Path(sd['file']).stem}.json", {}) if sd else {}
-            ch += [{"t": round(part["start_s"] + x["t"], 1), "title": x["title"]}
-                   for x in sdraft.get("chapters", [])[1:]]
-        rewrite_draft(cfg, sdir / "metadata" / "compilations" / c["file"].replace(".mp4", ".json"), ch)
-    return [f"comp-{c['file'].removesuffix('.mp4')}" for c in comps]
+        seg = next(x for x in data["segments"] if x["id"] == sid)
+        delta, was = a - seg["start_s"], [seg["start_s"], seg["end_s"]]
+        seg.setdefault("orig_start_s", seg["start_s"])
+        seg.setdefault("orig_end_s", seg["end_s"])
+        seg["start_s"], seg["end_s"], seg["duration_s"] = a, b, round(b - a, 1)
+        for c in data.get("compilations", []):
+            if sid in c["segments"]:
+                c.setdefault("parts_override", {}).setdefault(sid, was)
+    cut_segments(sdir, cfg, ids=[sid])
+    draft = sdir / "metadata" / "segments" / f"{Path(seg['file']).stem}.json"
+    if draft.exists():
+        rewrite_draft(cfg, draft, shift_chapters(jsonstate.read(draft, {}).get("chapters", []),
+                                                 delta, seg["duration_s"]))
+
+
+def comp_chapters(cfg: dict, sdir: Path, c: dict) -> None:
+    """The compilation's description chapters, from its cut (compilations/<topic>.json): each
+    part's title at its offset, then the chapters of that part's segment that fall inside it."""
+    side = jsonstate.read_or(sdir / "compilations" / c["file"].replace(".mp4", ".json"), {}) or {}
+    segs = {x["id"]: x for x in (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("segments", [])}
+    ch = []
+    for part, (src_a, src_b, off) in zip(side.get("chapters", []), side.get("parts") or []):
+        ch.append({"t": part["start_s"], "title": part["title"]})
+        sd = segs.get(part["id"])
+        if not sd:
+            continue
+        sfile = (sdir / "segments" / sd["file"]).with_suffix(".json")
+        file_a = (jsonstate.read_or(sfile, {}) or {}).get("cut_start_s", sd["start_s"])   # where its video starts
+        sdraft = jsonstate.read_or(sdir / "metadata" / "segments" / f"{Path(sd['file']).stem}.json", {}) or {}
+        for x in sdraft.get("chapters", [])[1:]:
+            t = off + file_a + x["t"] - src_a
+            if off + 5 < t < off + (src_b - src_a) - 5:
+                ch.append({"t": round(t, 1), "title": x["title"]})
+    rewrite_draft(cfg, sdir / "metadata" / "compilations" / c["file"].replace(".mp4", ".json"), ch)
 
 
 def comp_edits(segs: list[dict], a: float, b: float) -> list[tuple[dict, float, float]]:
     """(segment, new start, new end) for a compilation trimmed to a-b: its start is the first
-    segment's, its end the last's; the segments between stay as they are."""
+    part's, its end the last's; the parts between stay as they are."""
     first, last = segs[0], segs[-1]
     out = []
     if abs(a - first["start_s"]) >= 0.3:
@@ -670,17 +680,33 @@ def comp_edits(segs: list[dict], a: float, b: float) -> list[tuple[dict, float, 
         out.append((last, last["start_s"], b))
     for seg, x, y in out:
         if y - x < 3:
-            raise ClipperError(f"the trim would cut away all of {seg['id']}; retake the "
-                               f"segment itself or drop it from the compilation")
+            raise ClipperError(f"the trim would cut away all of its part {seg['id']}")
     return out
 
 
-def trim_compilation(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> list[tuple[str, str]]:
-    """Trim the compilation's first and/or last segment (which re-cuts the compilation).
-    Returns (item key, thumbs asset id) of every video that changed."""
+def trim_compilation(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
+    """Trim the compilation's first and/or last part. #306: only the compilation changes: the
+    moved parts get their own in and out points (parts_override) and are cut from the stream
+    for it; the segments' own videos, and other compilations, stay as they are."""
+    from .cut import cut_compilations
+
+    if (jsonstate.read(sdir / "meta.json", {}) or {}).get("kind") == "story":
+        raise ClipperError(f"a story's video is an edit of other videos: trim its parts in {sdir.name}/story.json, "
+                           f"then clippa story cut {sdir.name.removeprefix('story-')}")
     edits = comp_edits(comp_segments(sdir, st), a, b)
-    comps = trim_segments(cfg, sdir, {seg["id"]: (x, y) for seg, x, y in edits})
-    return [(Path(seg["file"]).stem, seg["id"]) for seg, _, _ in edits] + [(k, k) for k in comps]
+    with jsonstate.update(sdir / "segments.json", {}) as data:
+        c = comp_row(data, st)
+        by_id = {x["id"]: x for x in data["segments"]}
+        over = c.setdefault("parts_override", {})
+        for seg, x, y in edits:
+            over[seg["id"]] = [x, y]
+        for sid in [k for k, (x, y) in over.items()   # back to the segment's own: no override
+                    if abs(x - by_id[k]["start_s"]) < 0.05 and abs(y - by_id[k]["end_s"]) < 0.05]:
+            del over[sid]
+        if not over:
+            c.pop("parts_override")
+    cut_compilations(sdir, cfg, topics=[c["topic"]])
+    comp_chapters(cfg, sdir, c)
 
 
 def thumb_asset_id(st: dict) -> str:
@@ -758,14 +784,9 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
             elif st["kind"] == "short":
                 trim_short(cfg, sdir, st, a, b)
             elif st["kind"] == "segment":
-                for comp in trim_segment(cfg, sdir, st, a, b):
-                    videos.append(comp)
-                    thumb_ids.append(comp)
+                trim_segment(cfg, sdir, st, a, b)
             elif st["kind"] == "compilation":
-                for k, tid in trim_compilation(cfg, sdir, st, a, b):
-                    if k != key:
-                        videos.append(k)
-                        thumb_ids.append(tid)
+                trim_compilation(cfg, sdir, st, a, b)
             videos.append(key)
             if st["kind"] != "short":
                 thumb_ids.append(thumb_asset_id(st))

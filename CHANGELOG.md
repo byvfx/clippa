@@ -20,6 +20,10 @@ Developing#releases.
   in Kitsu ("apply", "cancel", or what to do instead). A video on YouTube keeps its cut; only its
   title changes, renamed on YouTube on Apply. `[retake] confirm = false` applies at once, as before
   (wiki Review#retake-plans).
+- 12-02: A retake changes only the video it was asked for (#306). Trimming a compilation moves its
+  first or last part in the compilation alone, cut from the stream for it; the segment's own
+  video and the other compilations with it stay as they are and don't come back for review.
+  Trimming a segment leaves its compilations as they were (wiki Review#decisions).
 
 - 12-01: Retake notes pinned to a moment (#326): in the war room's item window, **Note here** pauses
   the video and starts a line like `0:12 — cut here`; pinned lines show as marks under the video

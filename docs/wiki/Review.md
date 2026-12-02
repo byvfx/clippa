@@ -9,9 +9,12 @@ reviewing from a phone starts at [Reviewing](Reviewing).
 ## Decisions
 
 Approve, reject, hold, or leave a note asking for a change. A note becomes a retake: the item
-is re-cut or re-thumbnailed and comes back for review. A note to start or end a compilation
-earlier or later trims its first or last segment, which comes back for review too; the middle
-of a compilation can't be changed by a note.
+is re-cut or re-thumbnailed and comes back for review. An edit stays on the video it was asked
+for: a note to start or end a compilation earlier or later moves its first or last part in the
+compilation only (cut from the stream for it, `compilations/parts/`; the segment's own video
+stays as it is), and trimming a segment leaves the compilations it's in as they were (each keeps
+the segment's old in and out points, `parts_override` in `segments.json`). The middle of a
+compilation can't be changed by a note.
 
 ### Retake plans
 
