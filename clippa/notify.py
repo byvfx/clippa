@@ -367,7 +367,15 @@ def card(r: dict, now: float | None = None) -> tuple[dict, list[dict]]:
              "footer": {"text": footer_text(r.get("short") or "")}}
     if r.get("kitsu_url"):
         embed["url"] = r["kitsu_url"]
-    return embed, _rows(r)
+    rows = _rows(r)
+    if r.get("retake_undo") and len(rows) < 5:   # #306: the last retake can be put back
+        rows.append(undo_row(r))
+    return embed, rows
+
+
+def undo_row(r: dict) -> dict:
+    return {"type": 1, "components": [{"type": 2, "style": 2, "label": "Undo retake",
+                                       "custom_id": f"clippa:rtundo:{r.get('short') or ''}"}]}
 
 
 def in_review_embed(show: str, n: int, n_seg: int, n_clip: int, episode_url: str, short: str,
@@ -650,9 +658,9 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
         t = time.time()
         file, excerpt = discord_preview(r, dc)
         embed, components = card(r)
-        if undo and len(components) < 5:
-            components.append({"type": 1, "components": [{"type": 2, "style": 2, "label": "Undo retake",
-                                                          "custom_id": f"clippa:rtundo:{r.get('short') or ''}"}]})
+        # the card() of a row whose retake is recorded already has it; a retake posts before that
+        if undo and not r.get("retake_undo") and len(components) < 5:
+            components.append(undo_row(r))
         content = (f"First {int(dc['excerpt_s'])} s of {length(r['duration_s'])}; "
                    f"full preview in Kitsu." if excerpt else None)
         if note:

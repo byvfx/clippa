@@ -651,6 +651,7 @@ def describe(cfg: dict, sdir: Path, gazu=None, links: bool = True) -> dict[str, 
     from .notify import is_resplit
 
     ls = review.Listing()
+    retakes = jsonstate.read_or(sdir / "retakes.json", {}) or {}
     out = {}
     for key, st in state.items():
         r = decisions.get(key, {})
@@ -704,6 +705,8 @@ def describe(cfg: dict, sdir: Path, gazu=None, links: bool = True) -> dict[str, 
             # #306: a reject whose reason reads like a fix: "make it a retake instead?"
             "retake_offer": r.get("decision") == "rejected" and not (entry and entry.get("status") == "uploaded")
             and retake_mod.reads_like_a_fix(r.get("comment", "")),
+            # #306: its last retake can be undone (the card's Undo retake button)
+            "retake_undo": bool(retake_mod.last_undoable(retakes.get(key) or [])),
         }
     from . import music
 

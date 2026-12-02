@@ -662,16 +662,17 @@ def trim_edit(cfg: dict, sdir: Path, a: float, b: float) -> tuple[dict, list[str
             words.append(_drop(data, x))
         elif "part" in x:
             p = next(q for q in data["parts"] if q["id"] == x["part"]["id"])
-            start = p["start"]
+            start, said = p["start"], []
             if a > x["t0"] + 0.3:
                 p["start"] = round(start + a - x["t0"], 2)
-                words.append(f"{p['id']} starts {a - x['t0']:.1f} s later in its video")
+                said.append(f"{p['id']} starts {a - x['t0']:.1f} s later in its video")
             if b < x["t1"] - 0.3:
                 p["end"] = round(start + b - x["t0"], 2)
-                words.append(f"{p['id']} ends {x['t1'] - b:.1f} s earlier in its video")
-            if p["end"] - p["start"] < 3:
+                said.append(f"{p['id']} ends {x['t1'] - b:.1f} s earlier in its video")
+            if said and p["end"] - p["start"] < 3:
                 p["use"] = False
-                words[-1] = f"{p['id']} ({p['chapter']}) left out: too little of it is left"
+                said = [f"{p['id']} ({p['chapter']}) left out: too little of it is left"]
+            words += said
         elif a > x["t0"] + 0.3 or b < x["t1"] - 0.3:
             words.append(f"The {'start' if a > x['t0'] + 0.3 else 'end'} lands in a card ({x['card']}): it stays whole")
     if not any(p["use"] for p in data["parts"]):

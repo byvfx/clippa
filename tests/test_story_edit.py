@@ -421,3 +421,15 @@ def test_a_story_trim_keeps_a_card_whole_and_refuses_to_leave_nothing(defaults, 
     assert "The start lands in a card (P01_lead): it stays whole" in words
     with pytest.raises(ClipperError, match="no part"):
         story_edit.trim_edit(defaults, sdir, 116.0, 123.0)
+
+
+
+def test_a_short_part_the_trim_doesnt_touch_stays_and_its_words_too(defaults, tmp_path, monkeypatch):
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    data = jsonstate.read(sdir / "story.json", {})
+    data["parts"][1]["end"] = data["parts"][1]["start"] + 2.0   # P02 is 2 s long already
+    jsonstate.write(sdir / "story.json", data)
+    lufs = story_edit.loud(defaults["story"]["lufs"])
+    story_edit.part_file(sdir / "work", data["parts"][1], lufs).write_bytes(b"x")   # rendered: 5 s here
+    out, words = story_edit.trim_edit(defaults, sdir, 25.0, 200.0)
+    assert out["parts"][1]["use"] and words[-1] == "P01 starts 10.0 s later in its video"

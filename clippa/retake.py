@@ -606,11 +606,16 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
         lines.append(f"Hashtags: {p['hashtags'].strip()}")
     th = p.get("thumbnail") or {}
     if st["kind"] == "short" and (th.get("redo") or th.get("text")):   # #306: drawn from its clip's
+        from . import actions
+
         clip = clip_of(sdir, st) if short_covers(cfg) else None
-        if not clip:
+        up = bool(clip and (actions.describe(cfg, sdir, links=False).get(clip) or {}).get("uploaded"))
+        if not clip or up:
             p["thumbnail"] = th = {}
-            cant.append("Not the cover: " + ("a Short's cover is its clip's, and this one has no clip in review."
-                                             if short_covers(cfg) else "Shorts' covers aren't on ([youtube] short_thumbnails)."))
+            cant.append("Not the cover: " + (
+                "a Short's cover is its clip's, and that one is on YouTube already." if up else
+                "a Short's cover is its clip's, and this one has no clip in review." if short_covers(cfg)
+                else "Shorts' covers aren't on ([youtube] short_thumbnails)."))
         else:
             th["clip"] = clip
             lines.append(f"The Short's cover is drawn from its clip's: {sdir.name}/{clip.split('_')[0]}'s cover changes too")

@@ -401,6 +401,19 @@ def test_a_short_cover_is_planned_on_its_clips_only_when_short_covers_are_on(str
         "The Short's cover is drawn from its clip's: kick-1/c03's cover changes too", "A new cover: Jer's face"]
 
 
+
+def test_a_short_cover_is_not_planned_on_a_clip_thats_up(stream, monkeypatch):
+    """Its clip's cover would change here and not on YouTube."""
+    cfg, sdir, seen = stream
+    cfg["youtube"]["short_thumbnails"], cfg["thumbnail"]["style"] = True, "enquirer"
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT})
+    monkeypatch.setattr(actions, "describe", lambda cfg, d, **k: {KEY: {"uploaded": True}})
+    q = json_copy({**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "", "text": "BIG"}})
+    words = retake.settle_plan(cfg, sdir, SHORT, ROW, q)
+    assert q["thumbnail"] == {} and words == [
+        "Can't do: Not the cover: a Short's cover is its clip's, and that one is on YouTube already."]
+
+
 def test_a_short_cover_is_made_on_its_clip(stream, monkeypatch):
     from clippa import thumbs
     cfg, sdir, seen = stream
