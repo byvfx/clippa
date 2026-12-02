@@ -127,6 +127,16 @@ picked: the editor pass's reason for a clip or a Short (or the model's for a [ha
 the segment score's reason for a segment; items with neither, like a compilation, have none. Hover it for the whole line; the open item shows
 it in full under **Why**.
 
+An item with more than one revision has **compare** beside its revision number: the cut before
+its last retake and the new one, side by side and playing together from the start (on a phone one
+at a time, **Before** / **After** switching at the same moment), with what changed above them
+(in and out points moved by how much, the length, the title, the cover words, a new cover, a
+Short's layout) and the note that asked for it, and **Approve the new cut** under them. A retake
+keeps the item as it was, its last one only: `review/before/<key>.r<revision>.mp4` (a hard
+link where the disk allows, so it costs nothing; a copy otherwise) and a copy of its cover. A
+revision with no retake behind it (made before 2026-12, or by a re-cut since) is compared with
+the one before it, fetched from Kitsu the first time and kept there too.
+
 In the open item, **Note here** pauses the video and starts a line of the retake note at that
 moment (`0:12 — `; on a phone, play it, tap the scrubber, then Note here). Each pinned line is a
 mark under the video, amber for the note being written and grey for the last one sent; click

@@ -12,6 +12,12 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-01: Compare a retake with the cut before it (#327): an item window's **compare** (any item
+  past its first revision) plays the two cuts side by side and in sync (one at a time with
+  Before / After on a phone), lists what changed (in/out points, length, title, cover words and
+  cover, a Short's layout) with the note that asked for it, and can approve the new cut. A retake
+  now keeps the item as it was in `review/before/`; an older revision comes from Kitsu once
+  (wiki War-room#review-queue).
 - 12-01: Retake notes pinned to a moment (#326): in the war room's item window, **Note here** pauses
   the video and starts a line like `0:12 — cut here`; pinned lines show as marks under the video
   (click to go there). The retake planner gets each one on the stream's clock too (through a
