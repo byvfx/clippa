@@ -10,8 +10,8 @@ Clippa can only use the tools in its catalog (`clippa/catalog.py`), each with a 
 
 | Risk | Tools | What happens |
 |---|---|---|
-| read | releases (what goes out on a day), unslotted, items, item, retakes, health, costs | answers at once |
-| write | approve, reject, retake (a changes note), reopen, hold / release, pin / unpin, retitle, cover text, slot (next open slot), bulk (several items on one card), undo | a card; nothing changes until you tap **Yes** |
+| read | releases (what goes out on a day), unslotted, items, item, retakes (plans waiting for a yes, and notes), health, costs | answers at once |
+| write | approve, reject, retake (a changes note), retake plan (apply, change or cancel it), retake undo, reopen, hold / release, pin / unpin, retitle, cover text, slot (next open slot), bulk (several items on one card), undo | a card; nothing changes until you tap **Yes** |
 | spend | story (a new [story dossier](Story-dossiers)), cover redo (a vision call, a second if the first pick is unusable) | a card with the cost estimate first; **Yes** checks the item again and starts the job |
 
 A write goes through the same path as the war room's buttons (`actions.decide`, so Kitsu is
@@ -34,6 +34,11 @@ left. The whole card is one entry in the war room's undo list.
 
 "undo that" makes a card for the last action made here or in the war room (the war room's
 **Undo**, newest first).
+
+A retake plan waiting for a yes ([Review](Review#retake-plans)) is answered here too: "apply
+c03", "change plan c03 keep the laugh at the end" (it plans again, a model call) or "cancel plan
+c03". "undo retake c03" puts the item's last retake back. Each is a card; the tap checks that the
+plan (or the retake) is still the one the card showed.
 
 ## Renaming a video that's up
 

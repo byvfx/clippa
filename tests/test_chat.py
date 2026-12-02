@@ -84,6 +84,11 @@ def test_parse_when():
     ("new cover s02", ("cover_redo", {"item": "s02"})),
     ("story: the streamer banned from Kick after the call", ("story", {"brief": "the streamer banned from Kick after the call"})),
     ("s02", ("item", {"item": "s02"})),
+    ("apply c03", ("retake_plan", {"item": "c03", "answer": "apply"})),
+    ("cancel plan c03", ("retake_plan", {"item": "c03", "answer": "cancel"})),
+    ("change plan c03 keep the laugh at s02's end", ("retake_plan", {"item": "c03", "answer": "change",
+                                                                    "text": "keep the laugh at s02's end"})),
+    ("undo retake s02", ("retake_undo", {"item": "s02"})),
 ])
 def test_local_matches(text, want):
     assert chat.match(text, MON) == want

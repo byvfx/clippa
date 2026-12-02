@@ -39,6 +39,12 @@ correction, then "apply") are both taken: the correction is planned again and as
 An answer on an older round of the plan (an earlier Discord message) is refused; answer the
 plan that's waiting now.
 
+A plan that moves the cut carries a short preview: for each end it moves, `[retake] preview_s`
+(6 s) of how it is now and how the plan would make it, labelled BEFORE and AFTER (local ffmpeg
+from the stream's source, no model). It plays under the plan in the war room and comes attached
+to the plan's Discord message, so a changed end can be checked before Apply (a card's excerpt
+is only the first minute).
+
 A video that's up on YouTube keeps its cut, layout, cover and description: a plan for it changes
 only the title, and applying it renames the video on YouTube. A plan applied after its video
 went up is asked again with what it can still do. `[retake] confirm = false` applies every plan
@@ -47,6 +53,27 @@ straight away, as before 2026-12.
 A trim's words count what the cut really makes: a segment or a compilation starts on the
 keyframe before its new start (its cut copies the stream), and a compilation's length is its
 parts, not the stream between them.
+
+A **story** ([Story dossiers](Story-dossiers)) is trimmed through its edit: the plan says which
+cards and parts the new start and end leave out and how far the part an end lands in moves in its
+own video (a card is kept whole), and Apply writes `story.json` (the old one kept beside it) and
+cuts the story again. A **Short's cover**, once Shorts' covers go up (`[youtube]
+short_thumbnails` with enquirer covers), is drawn from its clip's: a plan for it says the clip's
+cover changes too.
+
+**Undo** puts an item's last retake back in one step: its cut, layout, title, description,
+hashtags, cover words and the cover itself as they were before it (kept in `review/before/`, so
+no new pick and no model call), sent for review as a new revision. It's on the retake in the war
+room, on the retake's Discord card (**Undo retake**) and in [Clippa chat](Clippa-messenger)
+("undo retake c03"). A description or hashtags that were empty before are cleared again, a
+Short with several scenes gets its scenes back, and a Short's cover comes back with its clip's
+(the cover it is drawn from). Not for a music change (the Music list sets those back) or a video
+that's on YouTube already, nor a Short's cover once its clip is.
+
+A reject never starts a retake. When its reason reads like a fix ("say PPP, not Andy", "starts
+too late", a wrong name in the title), the war room's item window shows **Make it a retake** and
+the bot's reply to the Reject has **Make it a retake instead**: either asks what should change,
+starting from the reason, and sends it back as a retake note. Otherwise the reject stays.
 
 A line of the note that starts with a time is pinned to that moment of the video: `0:12 — cut
 here`. The war room's **Note here** writes the time for you ([War room](War-room#review-queue)),

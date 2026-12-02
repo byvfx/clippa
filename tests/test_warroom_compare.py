@@ -28,7 +28,7 @@ ROW = {"duration_s": 300.0, "title": "Old title", "thumb_text": "OLD WORDS", "re
 
 def test_keep_before_keeps_the_files_and_the_state(sdir):
     out = retake.keep_before(sdir, "s01_x", ST, ROW)
-    assert out == {"revision": 1, "duration_s": 300.0, "title": "Old title", "thumb_text": "OLD WORDS",
+    assert out == {"revision": 1, "duration_s": 300.0, "title": "Old title", "thumb_text": "OLD WORDS", "description": "", "hashtags": "",
                    "window": [100.0, 400.0], "preview": "review/before/s01_x.r1.mp4",
                    "cover": "review/before/s01_x.r1.jpg"}
     # the retake replaces the files (tmp + replace, as render_preview does): the kept ones stay as they were

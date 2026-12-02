@@ -846,6 +846,8 @@ effort = "medium"
 prompt_version = "v3"          # clippa/prompts/retake_<v>.md
 context_s = 90                 # transcript this far around the cut points
 max_per_run = 10               # retakes handled per run
+preview_s = 6                  # #306: a trim plan's preview, this long before and after each end it
+                               # moves (local ffmpeg, no model); 0 = none
 
 [pick]
 # `clippa pick <stream> --from 4:05:00 --to 4:25:00 --about "..."`: Shorts from a stretch you

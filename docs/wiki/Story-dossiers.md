@@ -34,7 +34,8 @@ share or a yt-dlp section of the original, re-encoded with the channel and date 
 and bleeped (the `[receipts]` renderer), joined into one segment of the stream `story-<slug>`
 (meta.json kind "story", on the show's Kick channel). Meta takes its chapters from the parts and
 lists every source with its link in the description (`[story] credit`); then thumbs and the
-Kitsu card, in an episode of its own. A segment retake can't trim a story: edit `story.json` and
+Kitsu card, in an episode of its own. A retake note that trims it is planned as an edit of
+`story.json` and applied on a yes ([Review](Review#retake-plans)), or edit `story.json` by hand and
 cut again (unchanged parts aren't re-rendered). Approved, it goes out as soon as possible
 (`[story] publish = "asap"`), with the hourly uploads.
 

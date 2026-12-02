@@ -50,6 +50,7 @@ from .errors import ClipperError, stops_run
 LOCK_STALE_S = 3600
 
 BEFORE_DIR = "review/before"   # #327: each retaken item as it was, for the war room's Compare
+PLAN_DIR = "review/plans"      # #306: a trim plan's before/after preview
 
 
 # ---------- finding work ----------
@@ -106,7 +107,8 @@ def waiting(sdir: Path, key: str) -> dict | None:
 def has_edits(p: dict) -> bool:
     th = p.get("thumbnail") or {}
     return bool(p.get("trim") or p.get("layout") or p.get("title") or p.get("description")
-                or p.get("hashtags") or p.get("music") or th.get("redo") or th.get("text"))
+                or p.get("hashtags") or p.get("music") or th.get("redo") or th.get("text")
+                or p.get("clear"))
 
 
 def plan_tag(h: dict) -> str:
@@ -153,6 +155,19 @@ def _said(words: str) -> re.Pattern:
 
 YES = _said("apply|apply it|yes|yep|yeah|sure|go|go ahead|ok|okay|do it|looks good|lgtm|sounds good|perfect")
 NO = _said("cancel|cancel it|no|nope|never ?mind|stop|leave it|drop it|forget it")
+
+
+# #306: a reject whose reason asks for a fix ("say PPP, not Andy") is offered as a retake instead
+FIX = re.compile(r"(?i)\b(?:say|should(?:n't)?|instead|cut|trim|start|starts|end|ends|earlier|later|sooner|"
+                 r"title|cover|thumb(?:nail)?|words?|caption|layout|crop|spell(?:ed|ing)?|typo|rename|shorter|"
+                 r"longer|tighter|change|fix|remove|drop the|add|wrong name|misspel\w*|cuts? off|too long|"
+                 r"too short)\b")
+
+
+def reads_like_a_fix(reason: str) -> bool:
+    """A reject's reason that names something a retake could change (the cut, the title, the
+    cover), not why the moment isn't worth a video."""
+    return bool(FIX.search(reason or ""))
 
 
 def _kitsu_note(cfg: dict, sdir: Path, key: str, text: str) -> None:
@@ -444,6 +459,9 @@ def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str,
     rc = cfg["retake"]
     prompts = Prompts(cfg)
     prompts.vars["shorts_max_s"] = cfg["shorts"]["max_s"]
+    prompts.vars["short_thumbnail"] = (
+        "A Short's cover is drawn from its clip's cover (the same frame and words, vertical): a new "
+        "Short cover or new words change its clip's cover too." if short_covers(cfg) else "Shorts have no thumbnail.")
     schema = json.loads(json.dumps(SCHEMA_BASE))
     if st["kind"] == "short":
         schema["properties"]["layout"] = {"anyOf": [{"type": "null"}, {
@@ -464,9 +482,28 @@ def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str,
                "unsupported": f"The model declined this note ({meta.get('refusal')})."}
     if st["kind"] != "short":
         out["layout"] = None
-    if st["kind"] == "short":
+    if st["kind"] == "short" and not short_covers(cfg):
         out["thumbnail"] = None
     return out, claude.cost
+
+
+def short_covers(cfg: dict) -> bool:
+    """#306: Shorts' covers go up ([youtube] short_thumbnails), drawn from their clips' enquirer
+    covers, so a retake may plan one."""
+    return bool(cfg["youtube"]["short_thumbnails"]) and cfg["thumbnail"]["style"] == "enquirer"
+
+
+def clip_of(sdir: Path, st: dict) -> str | None:
+    """The review key of the clip a Short is cut from (its cover is drawn from that one's)."""
+    state = jsonstate.read_or(sdir / "review_state.json", {}) or {}
+    return next((k for k, x in state.items() if x.get("kind") == "pick" and x.get("id") == st["id"]), None)
+
+
+def clip_up(cfg: dict, sdir: Path, clip: str | None) -> bool:
+    """The Short's clip is on YouTube: its cover there can't change (a Short's is drawn from it)."""
+    from . import actions
+
+    return bool(clip and (actions.describe(cfg, sdir, links=False).get(clip) or {}).get("uploaded"))
 
 
 # ---------- applying it ----------
@@ -593,10 +630,20 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
         except (ValueError, ClipperError, KeyError, StopIteration) as e:   # its pick or segment gone too
             win, others, cur = None, [], None
             cant.append(f"Not the trim: {e or type(e).__name__}.")
+        story = None
+        if win and cur and is_story(sdir):   # #306: the trim is an edit of story.json
+            from .story_edit import trim_edit
+            try:
+                story = trim_edit(cfg, sdir, *win)[1]
+            except (ClipperError, OSError, ValueError, KeyError) as e:
+                win = None
+                cant.append(f"Not the trim: {e or type(e).__name__}.")
         if win and cur:
             p["window"] = list(win)
-            lengths, k = trim_lengths(sdir, st, cur, win)
+            lengths, k = trim_lengths(sdir, st, cur, win) if story is None else (None, None)   # a story: its own edit
             lines += trim_words(cur, win, p["trim"], lengths, k)
+            if story is not None:
+                lines += [*story, "The story is cut again from its parts (one from another site is downloaded again)"]
             if others:
                 lines.append(f"{', '.join(others)} keep{'s' if len(others) == 1 else ''} {'its' if len(others) == 1 else 'their'} "
                              "cut (a compilation changes only when it's retaken itself)")
@@ -615,6 +662,21 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
     if p.get("hashtags"):
         lines.append(f"Hashtags: {p['hashtags'].strip()}")
     th = p.get("thumbnail") or {}
+    if st["kind"] == "short" and (th.get("redo") or th.get("text")):   # #306: drawn from its clip's
+        clip = clip_of(sdir, st) if short_covers(cfg) else None
+        up = clip_up(cfg, sdir, clip)
+        if not clip or up:
+            p["thumbnail"] = th = {}
+            cant.append("Not the cover: " + (
+                "a Short's cover is its clip's, and that one is on YouTube already." if up else
+                "a Short's cover is its clip's, and this one has no clip in review." if short_covers(cfg)
+                else "Shorts' covers aren't on ([youtube] short_thumbnails)."))
+        else:
+            th["clip"] = clip
+            lines.append(f"The Short's cover is drawn from its clip's: {sdir.name}/{clip.split('_')[0]}'s cover changes too")
+    if (p.get("cover_restore") or {}).get("clip") and clip_up(cfg, sdir, p["cover_restore"]["clip"]):
+        p.pop("cover_restore")   # an Undo of a Short's cover: its clip went up since
+        cant.append("Not the cover: a Short's cover is its clip's, and that one is on YouTube already.")
     if th.get("redo"):
         lines.append("A new cover" + (f": {th['guidance'].strip()}" if (th.get("guidance") or "").strip() else ""))
     if th.get("text"):
@@ -625,6 +687,97 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
     if (p.get("question") or "").strip():
         lines.append(f"Question: {p['question'].strip()}")
     return lines
+
+
+def preview_pieces(cur: tuple[float, float], win: tuple[float, float], s: float) -> list[tuple[float, str]]:
+    """(stream time, label) of each s-second piece of a trim's preview: for each end the trim
+    moves, its last (or first) s seconds as the video is and as the plan makes it."""
+    (a0, b0), (a, b) = cur, win
+    out = []
+    if abs(a - a0) >= 0.3:
+        out += [(max(0.0, a0), "BEFORE - how it starts now"), (max(0.0, a), "AFTER - how it would start")]
+    if abs(b - b0) >= 0.3:
+        out += [(max(0.0, b0 - s), "BEFORE - how it ends now"), (max(0.0, b - s), "AFTER - how it would end")]
+    return out
+
+
+def trim_preview(cfg: dict, sdir: Path, key: str, cid: str, cur: tuple[float, float],
+                 win: tuple[float, float], src: Path | None = None) -> str | None:
+    """#306: a short low-res video of the trim (preview_pieces, each labelled), from the stream's
+    source with local ffmpeg: PLAN_DIR/<key>.<plan>.mp4, its path in the stream, or None when
+    [retake] preview_s is 0, nothing moves or it can't be made (a plan goes out without it).
+    src: the video the times are in, when it isn't the stream's source (a story's own)."""
+    import subprocess
+
+    from .cut import encode_args
+    from .media import source_file
+    from .receipts import esc, first_font
+
+    s = float(cfg["retake"]["preview_s"] or 0)
+    pieces = preview_pieces(cur, win, s) if s > 0 else []
+    if not pieces:
+        return None
+    try:
+        src = src or source_file(sdir)
+        rc = cfg["review"]
+        codec = rc["preview_codec"] or cfg["cut"]["clip_codec"]
+        codec = "libx264" if codec in ("copy", "h264_vaapi") else codec   # one filter graph, no hwupload
+        try:
+            font = first_font(cfg["receipts"]["text_fonts"])
+        except (ClipperError, KeyError):
+            font = None
+        dst = sdir / PLAN_DIR / f"{key}.{re.sub(r'[^A-Za-z0-9_-]+', '-', cid)}.mp4"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        inputs = [a for x, _ in pieces
+                  for a in ("-protocol_whitelist", "file", "-ss", f"{x:.3f}", "-t", f"{s:.3f}", "-i", str(src))]
+        tmp = dst.with_name(dst.stem + ".tmp.mp4")
+        args = [x if x != "192k" else "96k" for x in encode_args(codec, rc["preview_quality"])]
+        for labelled in ([True, False] if font else [False]):   # an ffmpeg without drawtext: no labels
+            graph = []
+            for i, (_, label) in enumerate(pieces):
+                draw = (f",drawtext=fontfile={esc(font)}:text='{label}':x=(w-tw)/2:y=h-th-24:fontsize=26:"
+                        "fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=8") if labelled else ""
+                graph.append(f"[{i}:v:0]setpts=PTS-STARTPTS,scale=-2:360,fps={rc['preview_fps']},setsar=1{draw}[v{i}];"
+                             f"[{i}:a:0]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
+            graph.append("".join(f"[v{i}][a{i}]" for i in range(len(pieces)))
+                         + f"concat=n={len(pieces)}:v=1:a=1[vc][a];[vc]{'format=nv12' if codec == 'h264_qsv' else 'null'}[v]")
+            try:
+                subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", *args,
+                                "-movflags", "+faststart", str(tmp)], check=True, capture_output=True)
+                break
+            except subprocess.CalledProcessError as e:
+                if not labelled:
+                    tail = (e.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:]
+                    raise ClipperError(f"ffmpeg: {tail[0] if tail else e}") from None
+        tmp.replace(dst)
+        for old in dst.parent.glob(f"{key}.*.mp4"):   # the item's earlier plans' previews
+            if old != dst:
+                old.unlink(missing_ok=True)
+        return dst.relative_to(sdir).as_posix()
+    except (OSError, ClipperError) as e:
+        print(f"  {sdir.name}/{key}: no trim preview: {type(e).__name__}: {e}", flush=True)
+        return None
+
+
+def is_story(sdir: Path) -> bool:
+    return (jsonstate.read_or(sdir / "meta.json", {}) or {}).get("kind") == "story"
+
+
+def trim_story(cfg: dict, sdir: Path, st: dict, a: float, b: float, p: dict) -> None:
+    """#306: a story's video trimmed: story.json edited (story_edit.trim_edit; an Undo puts the
+    kept one back) and the story cut again, its draft's chapters from the new cut."""
+    from . import story_edit
+
+    if p.get("story_restore"):
+        data = jsonstate.read(sdir / p["story_restore"], {})
+        if not data:
+            raise ClipperError(f"the edit before the retake is gone ({p['story_restore']})")
+    else:
+        data, _ = story_edit.trim_edit(cfg, sdir, a, b)
+    story_edit.apply_trim(cfg, sdir, data)
+    seg = next(x for x in jsonstate.read(sdir / "segments.json", {})["segments"] if x["id"] == st["id"])
+    side = jsonstate.read_or((sdir / "segments" / seg["file"]).with_suffix(".json"), {}) or {}
+    rewrite_draft(cfg, sdir / "metadata" / "segments" / f"{Path(seg['file']).stem}.json", side.get("chapters") or [])
 
 
 def trim_pick(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
@@ -689,7 +842,12 @@ def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
         seg["start_s"], seg["end_s"], seg["duration_s"] = a, b, round(b - a, 1)
         for c in data.get("compilations", []):
             if sid in c["segments"]:
-                c.setdefault("parts_override", {}).setdefault(sid, was)
+                over = c.setdefault("parts_override", {})
+                over.setdefault(sid, was)
+                if abs(over[sid][0] - a) < 0.05 and abs(over[sid][1] - b) < 0.05:
+                    del over[sid]   # the segment is back to the compilation's part (an Undo)
+                if not over:
+                    c.pop("parts_override")
     cut_segments(sdir, cfg, ids=[sid])
     draft = sdir / "metadata" / "segments" / f"{Path(seg['file']).stem}.json"
     if draft.exists():
@@ -781,16 +939,36 @@ def keep_before(sdir: Path, key: str, st: dict, row: dict) -> dict:
     """#327: what the item is before a retake changes it (its revision, cut, length, title and
     cover words), with its preview and cover kept in BEFORE_DIR, for the war room's Compare.
     Never stops the retake: a file that can't be kept is left out."""
+    from .thumbs import video_key
+
     rev = st.get("revision")
     out = {"revision": rev, "duration_s": row.get("duration_s"), "title": row.get("title") or "",
-           "thumb_text": row.get("thumb_text") or ""}
+           "thumb_text": row.get("thumb_text") or "", "description": row.get("description") or "",
+           "hashtags": row.get("hashtags") or ""}
+    if st["kind"] != "short":   # #306: the cover's choice, for an Undo (a Short's is its clip's)
+        vk = video_key(sdir / st["file"].replace("\\", "/"))
+        if th := (jsonstate.read_or(sdir / "thumbnails.json", {}) or {}).get(vk):
+            out["thumb"] = {"key": vk, "entry": th}
     try:
         win = window(sdir, st)
         out["window"] = [round(win[0], 3), round(win[1], 3)] if win else None
     except (KeyError, StopIteration, TypeError, IndexError, OSError):
         out["window"] = None
     if st["kind"] == "short":
-        out["layout"] = (jsonstate.read_or(sdir / "shorts.json", {}).get(short_key(st)) or {}).get("layout", "")
+        sh = jsonstate.read_or(sdir / "shorts.json", {}).get(short_key(st)) or {}
+        out["layout"] = sh.get("layout", "")
+        # the label of a Short with several scenes ("cams 0:00 > watch 0:30") isn't a layout:
+        # an Undo puts back what choose_layout reads (Copilot on #489)
+        out["layout_state"] = {k: sh.get(k) for k in ("layout", "scenes", "layout_by")}
+        if (clip := clip_of(sdir, st)) and (cover := keep_clip_cover(sdir, key, rev, clip)):
+            out["clip_thumb"] = cover
+    if is_story(sdir) and (sdir / "story.json").is_file():   # #306: its edit, for an Undo
+        dst = sdir / BEFORE_DIR / f"{key}.r{rev}.story.json"
+        try:
+            keep_file(sdir / "story.json", dst, link=False)
+            out["story"] = dst.relative_to(sdir).as_posix()
+        except OSError as e:
+            print(f"  {sdir.name}/{key}: couldn't keep the story's edit before the retake: {e}", flush=True)
     # the preview is replaced (render_preview: tmp + replace), a cover written into (draw.save)
     for name, src, link in (("preview", sdir / "review" / f"{key}.mp4", True),
                             ("cover", (sdir / st["file"].replace("\\", "/")).with_suffix(".jpg"), False)):
@@ -804,11 +982,34 @@ def keep_before(sdir: Path, key: str, st: dict, row: dict) -> dict:
     return out
 
 
+def keep_clip_cover(sdir: Path, key: str, rev, clip: str) -> dict | None:
+    """#306: a Short's cover is drawn from its clip's thumbnails.json entry: that entry, and the
+    clip's cover picture, for an Undo of a Short's cover (Copilot on #489)."""
+    from .thumbs import video_key
+
+    cst = (jsonstate.read_or(sdir / "review_state.json", {}) or {}).get(clip) or {}
+    if not cst.get("file"):
+        return None
+    clip_file = sdir / cst["file"].replace("\\", "/")
+    vk = video_key(clip_file)
+    th = (jsonstate.read_or(sdir / "thumbnails.json", {}) or {}).get(vk)
+    src = clip_file.with_suffix(".jpg")
+    if not th or not src.is_file():
+        return None
+    dst = sdir / BEFORE_DIR / f"{key}.r{rev}.clip.jpg"
+    try:
+        keep_file(src, dst, link=False)
+    except OSError as e:
+        print(f"  {sdir.name}/{key}: couldn't keep its clip's cover before the retake: {e}", flush=True)
+        return None
+    return {"clip": clip, "key": vk, "entry": th, "file": dst.relative_to(sdir).as_posix()}
+
+
 def prune_before(sdir: Path, key: str, keep: dict) -> None:
     """Once a retake is applied, the files kept for older ones go: only the newest applied
     retake is compared. Not before: a retake that fails or does nothing leaves the last applied
     one's files in place (keep: that retake's "before")."""
-    mine = {keep.get("preview"), keep.get("cover")}
+    mine = {keep.get("preview"), keep.get("cover"), keep.get("story"), (keep.get("clip_thumb") or {}).get("file")}
     for old in (sdir / BEFORE_DIR).glob(f"{key}.r*"):
         if old.relative_to(sdir).as_posix() not in mine:
             old.unlink(missing_ok=True)
@@ -832,6 +1033,8 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
                 trim_pick(cfg, sdir, st, a, b)
             elif st["kind"] == "short":
                 trim_short(cfg, sdir, st, a, b)
+            elif st["kind"] == "segment" and is_story(sdir):
+                trim_story(cfg, sdir, st, a, b, p)
             elif st["kind"] == "segment":
                 trim_segment(cfg, sdir, st, a, b)
             elif st["kind"] == "compilation":
@@ -845,7 +1048,18 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
         done_m, videos_m = recut_music(cfg, sdir, p["music"])
         done += done_m
         videos += [k for k in videos_m if k not in videos]
-    if p.get("layout") and st["kind"] == "short":
+    if p.get("layout_restore") and st["kind"] == "short":   # an Undo: the scenes as they were
+        with jsonstate.update(sdir / "shorts.json", {}) as data:
+            sh = data.setdefault(short_key(st), {})
+            for k, v in p["layout_restore"].items():
+                if v is None:
+                    sh.pop(k, None)
+                else:
+                    sh[k] = v
+        shorts.run(sdir, cfg, ids=[short_key(st).split("_")[0]])
+        videos.append(key)
+        done.append(f"layout back to {p['layout']}")
+    elif p.get("layout") and st["kind"] == "short":
         cur = jsonstate.read(sdir / "shorts.json", {}).get(short_key(st), {}).get("layout")
         if p["layout"] != cur:
             shorts.run(sdir, cfg, ids=[short_key(st).split("_")[0]], layout=p["layout"])
@@ -854,6 +1068,8 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
     meta_values = {col: p[k].strip() for k, col in (("title", "YouTube title"),
                                                    ("description", "YouTube description"),
                                                    ("hashtags", "Hashtags")) if p.get(k)}
+    meta_values.update({{"description": "YouTube description", "hashtags": "Hashtags"}[k]: ""
+                        for k in p.get("clear") or [] if k in ("description", "hashtags")})   # an Undo
     if meta_values:
         actions.edit_meta(cfg, item, meta_values, who, rename_live=rename_live)   # unconfirmed: never renames
         done.append("new " + ", ".join(c.replace("YouTube ", "").lower() for c in meta_values))
@@ -864,6 +1080,13 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
         feedback[thumb_asset_id(st)] = th.get("guidance") or ""
     if videos and st["kind"] != "short":
         captions_only(sdir, cfg)
+    if (p.get("cover_restore") or {}).get("clip"):   # an Undo of a Short's cover: its clip's, both drawn again
+        done += restore_short_cover(cfg, sdir, st, p["cover_restore"], th, who)
+        th = {}
+    elif p.get("cover_restore"):   # an Undo: the cover as it was, no pick
+        restore_cover(sdir, st, p["cover_restore"])
+        thumb_ids = [i for i in thumb_ids if i != thumb_asset_id(st)]
+        done.append("the cover as it was")
     if thumb_ids:
         thumbs.run(sdir, cfg, ids=thumb_ids, force=bool(feedback), kitsu=False, feedback=feedback)
         if feedback:
@@ -873,7 +1096,150 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
     if th.get("text") and st["kind"] != "short":
         actions.thumbtext(cfg, item, th["text"], who)
         done.append(f"thumbnail words {th['text']!r}")
+    if st["kind"] == "short" and th.get("clip") and (th.get("redo") or th.get("text")):
+        done += short_cover(cfg, sdir, st, th, who)
     return done, videos
+
+
+def restore_cover(sdir: Path, st: dict, kept: dict) -> None:
+    """The cover a retake replaced: its thumbnails.json entry and its picture, both kept by
+    keep_before (the entry's cut_key matches the cut put back, so `clippa thumbs` keeps it)."""
+    src = sdir / kept["file"]
+    if not src.is_file():
+        raise ClipperError(f"the cover before the retake is gone ({kept['file']})")
+    with jsonstate.update(sdir / "thumbnails.json", {}) as data:
+        data[kept["key"]] = kept["entry"]
+    keep_file(src, (sdir / st["file"].replace("\\", "/")).with_suffix(".jpg"), link=False)
+
+
+def restore_short_cover(cfg: dict, sdir: Path, st: dict, kept: dict, th: dict, who: str) -> list[str]:
+    """#306: a Short's cover put back: its clip's thumbnails.json entry and picture as they were
+    (keep_clip_cover), the clip's cover words in Kitsu when they changed, and the Short's cover
+    drawn again from it (no model call)."""
+    from . import actions
+    from . import review as kitsu
+    from .thumbs.stage import shorts_only
+
+    clip = actions.Item(sdir, kept["clip"], jsonstate.read(sdir / "review_state.json", {})[kept["clip"]])
+    restore_cover(sdir, clip.state, kept)
+    out = [f"the cover as it was (its clip {clip.key.split('_')[0]}'s too)"]
+    if th.get("text"):   # the column too, or the next sync draws the retake's words again
+        actions.thumbtext(cfg, clip, th["text"], who)
+        out.append(f"cover words {th['text']!r}")
+    shorts_only(sdir, cfg, short_keys={short_key(st)}, kitsu=True)
+    try:
+        kitsu.attach_thumbnails(sdir, for_stream(cfg, sdir), keys=[clip.key])
+    except Exception as e:  # noqa: BLE001 - the cover is back here; Kitsu's thumbnail catches up on the next sync
+        print(f"  {clip.short}: cover not attached in Kitsu: {type(e).__name__}: {e}", flush=True)
+    return out
+
+
+def undoable(sdir: Path, key: str) -> dict | None:
+    """The item's last applied retake, if an Undo can put it back (last_undoable)."""
+    return last_undoable((jsonstate.read_or(sdir / "retakes.json", {}) or {}).get(key) or [])
+
+
+def last_undoable(hs: list[dict]) -> dict | None:
+    """Of an item's retakes (retakes.json's list), the newest applied one if an Undo can put it
+    back: with what it changed kept (keep_before), not a music change (the Music list sets
+    those), and no plan open."""
+    if any(h.get("result") in OPEN for h in hs):
+        return None
+    # the newest that changed something, or may have (an error part way); a cancelled plan or
+    # one with nothing to make changed nothing
+    h = next((h for h in reversed(hs) if h.get("result") in ("applied", "error", "queued")), None)
+    if not h or h.get("result") != "applied" or h.get("undone_by") or (h.get("plan") or {}).get("music"):
+        return None
+    return h if (h.get("before") or {}).get("revision") is not None else None
+
+
+def undo_plan(sdir: Path, st: dict, h: dict) -> tuple[dict, list[str]]:
+    """The plan that puts back what retake h changed, from its "before", and its words."""
+    p, b = h.get("plan") or {}, h["before"]
+    out = {"summary": f"Undo the retake: {h.get('summary') or '; '.join(h.get('applied') or [])}".strip(),
+           "trim": None, "layout": None, "title": None, "description": None, "hashtags": None,
+           "thumbnail": None, "unsupported": None, "question": None, "undo_of": h["comment_id"]}
+    words = []
+    try:
+        cur = window(sdir, st)
+    except (KeyError, StopIteration, ValueError):
+        cur = None
+    if b.get("window") and cur and (abs(cur[0] - b["window"][0]) >= 0.3 or abs(cur[1] - b["window"][1]) >= 0.3):
+        a0, b0 = b["window"]
+        out.update(trim={"start_s": a0, "end_s": b0}, window=[a0, b0])
+        words.append(f"The cut back to {a0:.1f}-{b0:.1f} s ({b0 - a0:.0f} s)")
+        if b.get("story"):   # a story: its edit as it was, cut again
+            out["story_restore"] = b["story"]
+    if p.get("layout") and b.get("layout") and (b.get("layout_state") or " " not in b["layout"]):
+        out["layout"] = b["layout"]   # several scenes: their list (layout_state), not the label
+        if b.get("layout_state"):
+            out["layout_restore"] = b["layout_state"]
+        words.append(f"Layout back to {b['layout']}")
+    for k, what in (("title", "Title"), ("description", "Description"), ("hashtags", "Hashtags")):
+        if not p.get(k) or k not in b:   # not changed, or kept before Undo was (no value to go back to)
+            continue
+        if b[k]:
+            out[k] = b[k]
+            words.append(f"{what} back to {b[k][:80]}" if k != "description" else "The description as it was")
+        elif k != "title":   # it had none: cleared again
+            out.setdefault("clear", []).append(k)
+            words.append(f"{what} cleared, as before the retake")
+    th = p.get("thumbnail") or {}
+    if st.get("kind") == "short" and th.get("clip") and (th.get("redo") or th.get("text")) and b.get("clip_thumb"):
+        ct = b["clip_thumb"]   # a Short's cover: its clip's as it was, both drawn again
+        out["cover_restore"] = ct
+        words.append(f"The cover as it was (its clip {ct['clip'].split('_')[0]}'s too)")
+        old = (ct.get("entry") or {}).get("text") or ""
+        if th.get("text") and old:
+            out["thumbnail"] = {"redo": False, "guidance": "", "text": old, "clip": ct["clip"]}
+            words.append(f"Cover words back to {old}")
+        return out, words
+    if (th.get("redo") or p.get("trim")) and b.get("thumb") and b.get("cover"):
+        out["cover_restore"] = {**b["thumb"], "file": b["cover"]}
+        words.append("The cover as it was")
+    if th.get("text") and b.get("thumb_text"):
+        out["thumbnail"] = {"redo": False, "guidance": "", "text": b["thumb_text"]}
+        words.append(f"Cover words back to {b['thumb_text']}")
+    return out, words
+
+
+def undo(cfg: dict, sdir: Path, key: str, who: str) -> dict:
+    """#306: put the item's last applied retake back (undoable): a new entry, already said yes
+    to (result "go"), that the next `clippa retake` makes and sends for review as a new revision.
+    ClipperError when there's nothing to undo, or the video is on YouTube already."""
+    from . import actions
+
+    h = undoable(sdir, key)
+    if not h:
+        raise ClipperError("there's no retake to undo on this item (only its last one, once it's made)")
+    st = jsonstate.read(sdir / "review_state.json", {})[key]
+    if (actions.describe(for_stream(cfg, sdir), sdir, links=False).get(key) or {}).get("uploaded"):
+        raise ClipperError("it's on YouTube already: its cut can't change there")
+    p, words = undo_plan(sdir, st, h)
+    if not has_edits(p) and not p.get("cover_restore"):
+        raise ClipperError("the retake changed nothing an Undo can put back")
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    entry = {"comment_id": f"undo:{time.time():.3f}", "comment": p["summary"], "at": now, "plan": p,
+             "words": words, "cost_usd": 0, "result": "go", "answered_by": who, "answered_at": now,
+             "undo_of": h["comment_id"]}
+    record(sdir, key, entry)
+    return entry
+
+
+def short_cover(cfg: dict, sdir: Path, st: dict, th: dict, who: str) -> list[str]:
+    """#306: a Short's new cover, made on its clip's (th["clip"]): a new pick for the clip with
+    the note's guidance, or new words in its clip's column; either redraws both covers."""
+    from . import actions, thumbs
+
+    clip = actions.Item(sdir, th["clip"], jsonstate.read(sdir / "review_state.json", {})[th["clip"]])
+    out = []
+    if th.get("redo"):
+        thumbs.run(sdir, cfg, ids=[st["id"]], force=True, kitsu=True, feedback={st["id"]: th.get("guidance") or ""})
+        out.append(f"new cover, picked again for its clip {clip.key.split('_')[0]}")
+    if th.get("text"):
+        actions.thumbtext(cfg, clip, th["text"], who)
+        out.append(f"cover words {th['text']!r} (its clip's too)")
+    return out
 
 
 def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], list[str]]:
@@ -1026,7 +1392,8 @@ def record(sdir: Path, key: str, entry: dict) -> None:
         data.setdefault(key, []).append(entry)
 
 
-def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | None = None) -> None:
+def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | None = None,
+                    files: list[Path] | None = None) -> None:
     from . import actions, notify
 
     if not cfg["discord"]["enabled"] or not cfg["discord"]["review_channel_id"]:
@@ -1036,7 +1403,10 @@ def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | N
     dstate = jsonstate.read(dpath, {})
     thread = notify.ensure_thread(api, cfg, sdir, dstate, list(actions.describe(cfg, sdir).values()))
     notify.save_state(dpath, dstate)
-    api("POST", f"/channels/{thread}/messages", {"content": text[:1900], **({"components": components} if components else {})})
+    payload = {"content": text[:1900], **({"components": components} if components else {})}
+    if files:
+        payload["attachments"] = [{"id": i, "filename": f.name} for i, f in enumerate(files)]
+    api("POST", f"/channels/{thread}/messages", payload, files=files or None)
 
 
 def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
@@ -1068,11 +1438,28 @@ def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
     if dry_run:
         return entry
     if cfg["retake"]["confirm"]:
+        entry["preview"] = plan_preview(cfg, sdir, key, st, entry)
         entry["result"] = "proposed"
         record(sdir, key, entry)
         propose(cfg, sdir, key, entry)
         return entry
     return carry_out(cfg, sdir, key, st, row, entry, "clippa retake", recorded=False, t=t)
+
+
+def plan_preview(cfg: dict, sdir: Path, key: str, st: dict, h: dict) -> str | None:
+    """The trim preview of a plan that moves the cut (trim_preview), else None."""
+    win = (h.get("plan") or {}).get("window")
+    if not win:
+        return None
+    try:
+        cur = window(sdir, st)
+    except (KeyError, StopIteration, ValueError):
+        return None
+    if not cur:
+        return None
+    rounds = len(h.get("talk") or [])
+    src = sdir / st["file"].replace("\\", "/") if is_story(sdir) else None   # its times are its video's own
+    return trim_preview(cfg, sdir, key, f"{h['comment_id']}.{rounds}", cur, tuple(win), src)
 
 
 def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) -> dict:
@@ -1144,10 +1531,15 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
         print(f"{row['short']}: replanned after {h['talk'][-1]['text']!r}\n  plan: "
               f"{json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
         h = _settle(sdir, key, h, plan=p, words=words, result="proposed", error="",
-                    cost_usd=round((h.get("cost_usd") or 0) + cost, 4))
+                    cost_usd=round((h.get("cost_usd") or 0) + cost, 4),
+                    preview=plan_preview(cfg, sdir, key, st, {**h, "plan": p}))
         propose(cfg, sdir, key, h)
         return h
-    if row.get("uploaded"):   # it went up while the plan waited: what it can do there now, asked again (Copilot on #488)
+    plan_clip = ((h["plan"].get("thumbnail") or {}).get("clip") or (h["plan"].get("cover_restore") or {}).get("clip")
+                 if st["kind"] == "short" else None)
+    # it went up while the plan waited, or the Short's clip did (its cover is drawn from that
+    # one's): what it can do there now, asked again (Copilot on #488, #489)
+    if row.get("uploaded") or clip_up(cfg, sdir, plan_clip):
         p = json.loads(json.dumps(h["plan"]))
         try:
             words = settle_plan(cfg, sdir, st, row, p)
@@ -1155,7 +1547,7 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
             _settle(sdir, key, h, result="proposed", answered_by="", error=f"{type(e).__name__}: {e}")
             raise
         if p != h["plan"]:
-            print(f"{row['short']}: on YouTube since the plan was made; asking again", flush=True)
+            print(f"{row['short']}: on YouTube since the plan was made, or its clip is; asking again", flush=True)
             h = _settle(sdir, key, h, plan=p, words=words, result="proposed", answered_by="", error="")
             propose(cfg, sdir, key, h)
             return h
@@ -1171,16 +1563,21 @@ def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
     rounds = len(h.get("talk") or [])
     body = (p.get("summary") or "").strip() + "".join(f"\n- {w}" for w in words)
     _kitsu_note(cfg, sdir, key, f"Retake plan{f' (round {rounds + 1})' if rounds else ''}, waiting for a yes: "
-                f"{body}\nApply, change or cancel it in the war room or on Discord, or reply here: "
+                f"{body}\n" + ("A preview of the trim, before and after, is in the war room and on Discord.\n"
+                               if h.get("preview") else "")
+                + "Apply, change or cancel it in the war room or on Discord, or reply here: "
                 "\"apply\", \"cancel\", or what it should do instead.")
     buttons = [("rtapply", "Apply", 3)] if has_edits(p) else []
     buttons += [("rtchange", "Change it", 1), ("rtcancel", "Cancel", 4)]
+    preview = sdir / h["preview"] if h.get("preview") else None
     try:
         discord_message(cfg, sdir, f"🔁 **Retake plan** `{short}` (${h.get('cost_usd') or 0:.2f} so far): {body}"
-                        f"\n> {(h['talk'][-1]['text'] if rounds else h['comment'])[:300]}",
+                        + ("\n(the video: each end it moves, before and after)" if preview else "")
+                        + f"\n> {(h['talk'][-1]['text'] if rounds else h['comment'])[:300]}",
                         [{"type": 1, "components": [{"type": 2, "style": style, "label": label,
                                                      "custom_id": f"clippa:{action}:{short}~{plan_tag(h)}"}
-                                                    for action, label, style in buttons]}])
+                                                    for action, label, style in buttons]}],
+                        files=[preview] if preview and preview.is_file() else None)
     except Exception as e:  # noqa: BLE001 - the war room and Kitsu have it
         print(f"  {short}: plan not on Discord: {type(e).__name__}: {e}")
 
@@ -1229,6 +1626,8 @@ def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict,
     prune_before(sdir, key, entry.get("before") or {})
     save(result="applied", applied=done, publish="pending", videos=sorted(videos),
          unsupported=unsupported, summary=p.get("summary") or "", seconds=round(time.time() - t))
+    if entry.get("undo_of"):   # that retake is put back: not undone twice
+        _settle(sdir, key, {"comment_id": entry["undo_of"]}, undone_by=entry["comment_id"])
     print(f"  applied: {'; '.join(done)} ({time.time() - t:.0f}s)")
     publish_retake(cfg, sdir, key, entry)
     return entry
@@ -1263,7 +1662,7 @@ def publish_retake(cfg: dict, sdir: Path, key: str, entry: dict) -> None:
                                               f"(retake: {note[:200]})")
     review.sync(sdir, cfg, keys=[key], quiet=True)
     if cfg["discord"]["enabled"] and cfg["discord"]["review_channel_id"]:
-        notify.post(sdir, cfg, keys=[key], force=True,
+        notify.post(sdir, cfg, keys=[key], force=True, undo=not is_music,
                     note=f"🔁 **Retake** `{short}`: {summary}"
                          + (f"\nNot done: {unsupported}" if unsupported else ""))
     with jsonstate.update(sdir / "retakes.json", {}) as data:

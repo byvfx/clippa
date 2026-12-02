@@ -168,6 +168,14 @@ def retake_answer(cfg: dict, body: dict) -> dict:
         note += " (a retake run is going; this one is next)"
     return {"result": h.get("result"), "note": note}
 
+def retake_undo(cfg: dict, body: dict) -> dict:
+    """#306: put an item's last applied retake back, as a new revision for review."""
+    ref = checked_ref(body.get("ref", ""))
+    with LOCK:
+        actions.retake_undo(cfg, actions.resolve(cfg, ref), WHO)
+    note = "Clippa is putting it back" + ("" if start_retake(cfg) else " (a retake run is going; this one is next)")
+    return {"result": "go", "note": note}
+
 BULK = ("approve", "reopen", "hold", "pin", "changes", "reject")
 
 def do_bulk(cfg: dict, body: dict) -> dict:
