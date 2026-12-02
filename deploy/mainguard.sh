@@ -20,8 +20,9 @@ require_main() {
     fi
     branch=$(git -C "$root" symbolic-ref --short -q HEAD || echo "a detached HEAD")
     local t=()
-    command -v timeout >/dev/null 2>&1 && t=(timeout 60)
-    if ! GIT_TERMINAL_PROMPT=0 "${t[@]}" git -C "$root" fetch --quiet origin main 2>/dev/null; then
+    command -v timeout >/dev/null 2>&1 && t=(timeout 60)   # macOS has none
+    # ${t[@]+...}: macOS's bash 3.2 calls an empty array unbound under the scripts' set -u
+    if ! GIT_TERMINAL_PROMPT=0 ${t[@]+"${t[@]}"} git -C "$root" fetch --quiet origin main 2>/dev/null; then
         echo "warning: couldn't fetch origin/main (offline?): checking against the last one fetched" >&2
     fi
     if ! main=$(git -C "$root" rev-parse --short --verify -q refs/remotes/origin/main); then

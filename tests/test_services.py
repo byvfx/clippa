@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from conftest import ROOT
 
 from clippa import daemon, jsonstate, services
 from clippa.errors import ClipperError
@@ -270,8 +271,11 @@ def test_require_main_refuses_a_checkout_behind_origin_main(tmp_path):
     git(work, "reset", "-q", "--hard", "HEAD~1")    # main locally behind too; the fetch must see it
     git(work, "update-ref", "refs/remotes/origin/main", "HEAD")
 
-    def run(force="", flag=""):
-        script = (f'source "{guard.as_posix()}"; require_main "{work.as_posix()}" deploy/x.sh "{force}" {flag};'
+    def run(force="", flag="", strict=False):
+        # strict: as the deploy scripts run it (set -u) on a machine with no `timeout` (macOS)
+        pre = ('set -u; command() { if [ "$1" = -v ] && [ "${2:-}" = timeout ]; then return 1; fi;'
+               ' builtin command "$@"; }; ') if strict else ""
+        script = (f'{pre}source "{guard.as_posix()}"; require_main "{work.as_posix()}" deploy/x.sh "{force}" {flag};'
                   ' echo go')
         return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
                               stdin=subprocess.DEVNULL)
@@ -297,3 +301,15 @@ def test_require_main_refuses_a_checkout_behind_origin_main(tmp_path):
     git(work, "commit", "-q", "--allow-empty", "-m", "three")
     r = run()
     assert r.returncode == 0 and "1 commit(s) that aren't on origin/main" in r.stderr
+    r = run(strict=True)   # macOS's bash 3.2: an empty array under set -u was "unbound"
+    assert r.returncode == 0 and "go" in r.stdout and "unbound" not in r.stderr
+
+
+def test_deploy_scripts_guard_their_arrays():
+    """macOS's bash 3.2 stops on "${x[@]}" of an empty array under set -u (mainguard.sh, 12-02):
+    every expansion of a whole array in deploy/ is written ${x[@]+"${x[@]}"}."""
+    import re
+    bare = re.compile(r'(?<!\+)"\$\{\w+\[@\]\}"(?!\})')
+    found = [f"{p.relative_to(ROOT)}:{i}" for p in (ROOT / "deploy").rglob("*.sh")
+             for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if bare.search(line)]
+    assert found == []
