@@ -14,6 +14,8 @@ Developing#releases.
 
 - 12-02: The deploy scripts (`deploy/*/deploy.sh`) run on a Mac again. macOS's bash 3.2 stopped them at
   `mainguard.sh` with `t[@]: unbound variable`, because a Mac has no `timeout` command.
+- 12-02: Pinning a release time on an item that approved itself no longer counts as undoing the
+  approval, so the nightly checkup and the audit stop flagging it as one the rule got wrong.
 
 ## 0.5.0 (2026-12-02)
 

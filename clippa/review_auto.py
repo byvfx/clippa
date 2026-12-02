@@ -55,16 +55,20 @@ def now_iso(now: datetime | None = None) -> str:
     return (now or datetime.now(UTC)).isoformat(timespec="seconds")
 
 
+KEEPS_APPROVAL = ("approve", "pin")   # actions after an automatic approval that don't undo it
+
+
 def touch(sdir: Path, key: str, what: str, who: str = "") -> None:
     """A person acted on the item (actions.py calls this for every action but an automatic
     approval): it waits for a person from now on, or, approved automatically already, the
-    approval was undone by hand (the audit counts those)."""
+    approval was undone by hand (the audit counts those). A pin isn't an undo: it says when
+    the item goes up, not that the rule let through something it shouldn't have."""
     if who == WHO:
         return
     why = f"{what} by {who}" if who else what
     with jsonstate.update(path(sdir), {}) as state:
         e = state.setdefault(key, {})
-        if e.get("approved_at") and what != "approve":
+        if e.get("approved_at") and what not in KEEPS_APPROVAL:
             e.setdefault("undone", why)
             e.setdefault("undone_at", now_iso())
         if not e.get("out") and not (e.get("approved_at") and what == "approve"):
