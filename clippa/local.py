@@ -180,8 +180,11 @@ def _channel(cfg: dict) -> str:
     return channels[0]
 
 
-def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str = "") -> Path:
-    """Import one video file; returns its stream folder. how: copy, link or move."""
+def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str = "",
+          chat: tuple[Path, list[dict]] | None = None) -> Path:
+    """Import one video file; returns its stream folder. how: copy, link or move. chat: (a chat log,
+    its messages, from chatfile.parse) for the stream's chat.jsonl; a new import's goes in before
+    meta.json, so the worker (take_local) never takes the stream without it (Copilot on #479)."""
     src = Path(path)
     if src.is_dir():
         raise ClipperError(f"{src.name}: a folder; fetch_all() takes folders")
@@ -202,6 +205,7 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
     if old and _has_source(old):
         media.refuse_link_stream(cfg, old)  # Copilot on #466: a link in the folder's place is no stream of ours
         print(f"{old.name}: already imported; `clippa run {old.name}` runs it")
+        _add_chat(cfg, old, chat)
         return old
     d = resume or old or _new_folder(streams, src, fp)
     sid = d.name
@@ -226,6 +230,7 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
                                    f"it again, or drop --move") from None
     if old:  # its video was gone (deleted, or pruned): back now, and its meta.json stays as it was
         print(f"{sid}: video restored; `clippa run {sid}` runs it")
+        _add_chat(cfg, d, chat)
         return d
     meta = {
         "stream_id": sid,
@@ -238,12 +243,29 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
         "source": "" if resume else src.name,  # the name only: meta.json reaches messages and the war room
         "fingerprint": fp,
     }
+    _add_chat(cfg, d, chat, meta)
     jsonstate.write(d / "meta.json", meta)
     print(f"{sid}: {meta['title']} ({duration / 3600:.2f} h); `clippa run {sid}` runs it")
     if start_from != "given":  # the date goes in titles' credits and the schedule: say where it's from
         print(f"  streamed {start[:10]}? That's {STARTED_FROM[start_from]}; if it's wrong, set "
               f"started_at in {sid}/meta.json before `clippa run` (or import with --started)")
     return d
+
+
+def _add_chat(cfg: dict, d: Path, chat: tuple[Path, list[dict]] | None, meta: dict | None = None) -> None:
+    """The chat log, if one was given, as d's chat.jsonl. meta: a new import's, not written yet; when
+    the chat can't go in, it is written anyway (the video is in) and the error goes on."""
+    if not chat:
+        return
+    from . import chatfile
+    if meta is None:
+        chatfile.add(cfg, d, chat[0], jsonstate.load(d / "meta.json"), chat[1])
+        return
+    try:
+        chatfile.add(cfg, d, chat[0], meta, chat[1])
+    except ClipperError:
+        jsonstate.write(d / "meta.json", meta)
+        raise
 
 
 def videos(paths: list[str]) -> tuple[list[Path], list[str]]:
@@ -282,7 +304,7 @@ def videos(paths: list[str]) -> tuple[list[Path], list[str]]:
 
 
 def fetch_all(cfg: dict, paths: list[str], how: str = "copy", title: str = "",
-              started: str = "") -> tuple[list[Path], list[str]]:
+              started: str = "", chat: tuple[Path, list[dict]] | None = None) -> tuple[list[Path], list[str]]:
     """Import every file `paths` names (videos()): (their stream folders, the names of the files
     and folders that failed). One failure is reported and the rest still imported; a single
     file's raises."""
@@ -292,7 +314,7 @@ def fetch_all(cfg: dict, paths: list[str], how: str = "copy", title: str = "",
     done = []
     for f in files:
         try:
-            d = fetch(cfg, str(f), how, title, started)
+            d = fetch(cfg, str(f), how, title, started, chat)
         except (ClipperError, OSError) as e:  # a locked or unreadable file: the others still go in
             if len(files) == 1 and not failed:
                 if isinstance(e, OSError):

@@ -80,8 +80,9 @@ no message inside the video is refused (the video is still imported), and messag
 left out and counted.
 
 The log is read before the video is imported, so one clippa can't read stops the import with
-nothing done. A stream imported without a chat takes one later: fetch the same file again with
-`--chat`. One that already has a `chat.jsonl` keeps it (the same log again changes nothing); remove
+nothing done, and a new import's chat is in before the worker can see the stream (`take_local`). A
+stream imported without a chat takes one later: fetch the same file again with `--chat` (refused
+while a run holds the stream: try again once it's done). One that already has a `chat.jsonl` keeps it (the same log again changes nothing); remove
 the file to put another in its place. If the stream has been run, `clippa run <stream> --from
 signals` scores it again with the chat, which costs what scoring costs.
 

@@ -194,3 +194,34 @@ def test_clock_times_say_they_lean_on_started_at(cfg, tmp_path, capsys):
     fetch(cfg, video(tmp_path, "b.mkv", b"b" * 5000), started=START,
           chat=str(log(tmp_path, "k2.jsonl", json.dumps(rows[0]) + "\n")))
     assert "clock times" not in capsys.readouterr().out  # --started given: nothing to doubt
+
+
+def test_a_new_imports_chat_is_in_before_its_meta(cfg, tmp_path, monkeypatch):
+    # Copilot on #479: with take_local, meta.json is what the worker looks for; the chat comes first
+    seen = []
+    write = jsonstate.write
+
+    def spy(path, data, *a, **kw):
+        if path.name == "meta.json":
+            seen.append((path.parent / "chat.jsonl").exists())
+        return write(path, data, *a, **kw)
+    monkeypatch.setattr(jsonstate, "write", spy)
+    fetch(cfg, video(tmp_path), chat=str(log(tmp_path, "c.json", json.dumps(TWITCH_DL))))
+    assert seen == [True]
+
+
+def test_no_chat_goes_in_while_a_run_holds_the_stream(cfg, tmp_path, capsys):
+    # Copilot on #479: an existing stream's chat waits for the worker's run to end
+    from clippa.timefmt import now_iso
+    f = video(tmp_path)
+    fetch(cfg, f)
+    (d,) = cfg["paths"]["streams"].iterdir()
+    (d / ".run.lock").write_text("box:1")
+    jsonstate.write(d / "run.json", {"worker": "box:1", "heartbeat": now_iso()})
+    c = str(log(tmp_path, "c.json", json.dumps(TWITCH_DL)))
+    with pytest.raises(ClipperError, match="being run now \\(box:1\\)"):
+        fetch(cfg, f, chat=c)
+    assert not (d / "chat.jsonl").exists()
+    jsonstate.write(d / "run.json", {"worker": "box:1", "heartbeat": "2026-01-01T00:00:00+00:00"})  # stale
+    fetch(cfg, f, chat=c)
+    assert (d / "chat.jsonl").exists()

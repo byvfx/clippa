@@ -20,7 +20,9 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
+from . import jsonstate
 from .errors import ClipperError
+from .timefmt import age_s
 
 FORMATS = ("TwitchDownloader JSON (.json or .json.gz), chat-downloader JSON or JSON lines, "
            "yt-dlp's live_chat.json, clippa's chat.jsonl")
@@ -159,12 +161,26 @@ def rows_for(msgs: list[dict], meta: dict) -> tuple[list[dict], bool]:
     return out, by_clock
 
 
-def add(stream_dir: Path, path: Path, meta: dict, msgs: list[dict] | None = None) -> Path:
+def add(cfg: dict, stream_dir: Path, path: Path, meta: dict, msgs: list[dict] | None = None) -> Path:
     """Write the log at `path` as stream_dir/chat.jsonl. A stream that has a chat.jsonl already keeps
-    it: the same log again is a no-op, another one is refused (remove chat.jsonl to replace it)."""
+    it: the same log again is a no-op, another one is refused (remove chat.jsonl to replace it).
+    Done under the lock a worker takes the stream with (Copilot on #479): never while a run holds
+    it, and two imports at once can't both find no chat and the second replace the first's."""
     sid = stream_dir.name
     if msgs is None:
         msgs, _ = parse(path)
+    run_lock = stream_dir / ".run.lock"
+    with jsonstate.locked(run_lock):
+        if run_lock.exists():
+            run = jsonstate.read_or(stream_dir / "run.json", {})
+            if age_s(run.get("heartbeat")) <= cfg["worker"]["stale_minutes"] * 60:
+                raise ClipperError(f"{sid}: being run now ({run.get('worker') or 'a worker'}); add the chat "
+                                   f"once that run is done")
+        return _add(stream_dir, path, meta, msgs)
+
+
+def _add(stream_dir: Path, path: Path, meta: dict, msgs: list[dict]) -> Path:
+    sid = stream_dir.name
     rows, by_clock = rows_for(msgs, meta)
     if not rows:
         hint = (" Its times are clock times, placed by meta.json's started_at: set that to when the "

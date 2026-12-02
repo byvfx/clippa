@@ -210,9 +210,8 @@ def _fetch_file(cfg: dict, args: argparse.Namespace) -> bool:
         msgs, fmt = chatfile.parse(Path(chat))
         print(f"{Path(chat).name}: {len(msgs)} chat messages ({fmt})")
     dirs, failed = local.fetch_all(cfg, paths, "link" if link else "move" if move else "copy",
-                                   title=title or "", started=started or "")
-    if chat and dirs:  # before --run, so the run scores with it
-        chatfile.add(dirs[0], Path(chat), jsonstate.load(dirs[0] / "meta.json"), msgs)
+                                   title=title or "", started=started or "",
+                                   chat=(Path(chat), msgs) if chat else None)
     if run and dirs:
         _run_imported(cfg, args, dirs, yes)
     if failed:
