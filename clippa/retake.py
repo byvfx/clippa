@@ -724,12 +724,19 @@ def keep_before(sdir: Path, key: str, st: dict, row: dict) -> dict:
             if src.is_file():
                 keep_file(src, dst, link)
                 out[name] = dst.relative_to(sdir).as_posix()
-                for old in dst.parent.glob(f"{key}.r*{src.suffix}"):   # only the newest is compared
-                    if old != dst:
-                        old.unlink(missing_ok=True)
         except OSError as e:
             print(f"  {sdir.name}/{key}: couldn't keep the {name} before the retake: {e}", flush=True)
     return out
+
+
+def prune_before(sdir: Path, key: str, keep: dict) -> None:
+    """Once a retake is applied, the files kept for older ones go: only the newest applied
+    retake is compared. Not before: a retake that fails or does nothing leaves the last applied
+    one's files in place (keep: that retake's "before")."""
+    mine = {keep.get("preview"), keep.get("cover")}
+    for old in (sdir / BEFORE_DIR).glob(f"{key}.r*"):
+        if old.relative_to(sdir).as_posix() not in mine:
+            old.unlink(missing_ok=True)
 
 
 def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa: C901
@@ -885,6 +892,7 @@ def run_queued(cfg: dict, sdir: Path, key: str, entry: dict) -> dict:
                          f"{review.NOTE_PREFIX} Music change failed: {type(e).__name__}: {e}")
         discord_message(cfg, sdir, f"⚠️ Music change for `{short}` failed: {type(e).__name__}: {e}")
         raise
+    prune_before(sdir, key, entry.get("before") or {})
     entry = _settle(sdir, key, entry, result="applied", applied=done, publish="pending",
                     videos=videos, summary=done[0], seconds=round(time.time() - t))
     print(f"{short}: {'; '.join(done)} ({time.time() - t:.0f}s)")
@@ -1086,6 +1094,7 @@ def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict,
         return entry
     # #75: recorded as handled now, before Kitsu and Discord: if they're down, the note isn't
     # planned and re-cut again on every pass; finish_pending() retries what follows.
+    prune_before(sdir, key, entry.get("before") or {})
     save(result="applied", applied=done, publish="pending", videos=sorted(videos),
          unsupported=unsupported, summary=p.get("summary") or "", seconds=round(time.time() - t))
     print(f"  applied: {'; '.join(done)} ({time.time() - t:.0f}s)")

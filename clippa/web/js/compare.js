@@ -7,6 +7,7 @@ const cmpWin = win => win === CMPWIN && $("#tool").open && $("#tool").dataset.ki
 
 async function showCompare(ref) {
   const d = $("#tool"), win = ++CMPWIN, i = STATE.items.find(x => x.ref === ref);
+  $("#modal video")?.pause(); stopMusic();   // the item's own player: not under the two cuts
   d.dataset.kind = "compare"; d.classList.remove("cover"); d.classList.add("facesw");
   d.innerHTML = `<div class="m-head"><b>Compare</b><span style="color:var(--faint);font-size:12px">${esc(i?.short || ref)}</span>
     <button class="x" aria-label="Close" title="Close (Esc)" data-close>${ic("close")}</button></div><div class="tbody cmp">Loading…</div>`;

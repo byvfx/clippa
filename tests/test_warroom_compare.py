@@ -70,7 +70,7 @@ def item(sdir, monkeypatch, defaults):
     cfg = {**defaults, "paths": {**defaults["paths"], "streams": sdir.parent}}
     st = {**ST, "revision": 2}
     monkeypatch.setattr(actions, "resolve", lambda cfg, ref: actions.Item(sdir, "s01_x", st))
-    monkeypatch.setattr(actions, "describe", lambda cfg, d: {"s01_x": {**ROW, "revision": 2, "title": "New title",
+    monkeypatch.setattr(actions, "describe", lambda cfg, d, **k: {"s01_x": {**ROW, "revision": 2, "title": "New title",
                                                                        "duration_s": 290.0}})
     return cfg, st
 
@@ -147,17 +147,34 @@ def test_a_cover_written_in_place_keeps_the_old_one(sdir):
     assert (sdir / out["cover"]).read_bytes() == b"cover v1"
 
 
-def test_only_the_newest_before_is_kept(sdir):
-    retake.keep_before(sdir, "s01_x", ST, ROW)
-    retake.keep_before(sdir, "s01_x", {**ST, "revision": 2}, ROW)
-    assert sorted(p.name for p in (sdir / "review" / "before").iterdir()) == ["s01_x.r2.jpg", "s01_x.r2.mp4"]
+def test_only_the_newest_applied_before_is_kept(sdir):
+    """A retake that fails or does nothing leaves the last applied one's files for Compare;
+    the next applied one replaces them."""
+    retake.keep_before(sdir, "s01_x", ST, ROW)                        # r1 -> r2, applied
+    retake.keep_before(sdir, "s01_x", {**ST, "revision": 2}, ROW)     # r2: unsupported, nothing pruned
+    names = lambda: sorted(p.name for p in (sdir / "review" / "before").iterdir())
+    assert names() == ["s01_x.r1.jpg", "s01_x.r1.mp4", "s01_x.r2.jpg", "s01_x.r2.mp4"]
+    retake.prune_before(sdir, "s01_x", {"preview": "review/before/s01_x.r2.mp4", "cover": "review/before/s01_x.r2.jpg"})
+    assert names() == ["s01_x.r2.jpg", "s01_x.r2.mp4"]
+
+
+def test_a_kitsu_error_stays_in_the_log(sdir, item, monkeypatch, caplog):
+    cfg, _ = item
+
+    def down(rc):
+        raise ConnectionError("http://kitsu.lan/api secret path /data/x")
+    monkeypatch.setattr(compare.review, "connect", down)
+    with pytest.raises(ClipperError) as e:
+        compare.compare_get(cfg, "kick-1/s01_x")
+    assert "kitsu.lan" not in str(e.value) and "ConnectionError" in str(e.value)
+    assert "kitsu.lan" in caplog.text
 
 
 def test_a_later_recut_is_compared_with_the_revision_before_it(sdir, item, monkeypatch):
     """The newest retake made r2, but the item is at r3 now: r2 from Kitsu, no retake note."""
     cfg, st = item
     st["revision"] = 3
-    monkeypatch.setattr(actions, "describe", lambda cfg, d: {"s01_x": {**ROW, "revision": 3}})
+    monkeypatch.setattr(actions, "describe", lambda cfg, d, **k: {"s01_x": {**ROW, "revision": 3}})
     before = retake.keep_before(sdir, "s01_x", ST, ROW)
     jsonstate.write(sdir / "retakes.json", {"s01_x": [{"comment": "x", "result": "applied", "revision": 2, "before": before}]})
     files = FakeFiles([{"id": "p2", "revision": 2, "extension": "mp4"}])
