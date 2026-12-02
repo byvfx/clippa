@@ -203,7 +203,7 @@ document.addEventListener("click", e => {
   if (t.dataset.tab) { TAB = t.dataset.tab; SEL = null; renderQueue(); return; }
   if (t.dataset.act) {
     const ref = t.dataset.ref, a = t.dataset.act;
-    if (a === "changes") { const n = ask(`What should change? Clippa will re-cut / re-thumbnail it from this note${retakeCost()}:`, true); if (n) act(ref, "changes", { text: n }); }
+    if (a === "changes") { const n = ask(`What should change? Clippa will ${STATE.retake_cost?.confirm ? "plan a re-cut / new cover from this note and wait for your Apply" : "re-cut / re-thumbnail it from this note"}${retakeCost()}:`, true); if (n) act(ref, "changes", { text: n }); }
     else if (a === "reject") { const n = ask("Why reject it? (kept as a scoring example)", true); if (n) act(ref, "reject", { text: n }); }
     else if (a === "approve" && OPEN === ref) keyAct("a", ref);  // in the item window: then the next item
     else act(ref, a);
@@ -329,11 +329,11 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
           ${i.checks?.length ? `<b>Checks</b><span class="warn-line">${i.checks.map(c => ic("warn") + esc(c)).join("<br>")}</span>` : ""}
         </div>
         ${musicSection(i)}
-        ${hist.length ? `<div class="form"><label>Retakes</label>${hist.map(h => `<div class="ev" style="padding:6px 0"><div class="w">${esc(ago(h.at))}</div><q>${esc(h.comment)}</q><div class="r-${esc(h.result)}">${esc(h.summary || h.unsupported || h.error)}</div></div>`).join("")}</div>` : ""}
+        <div id="mRetakes">${retakeHist(hist)}</div>
       </div>
       <div class="form">
         <div class="row" id="mActs"></div>
-        <label for="fChanges">Ask for changes (Clippa does the retake${STATE.retake_cost?.auto && STATE.retake_cost.avg_usd != null ? `, about ${usd(STATE.retake_cost.avg_usd)}` : ""})</label>
+        <label for="fChanges">Ask for changes (Clippa ${STATE.retake_cost?.confirm ? "plans the retake for your Apply" : "does the retake"}${STATE.retake_cost?.auto && STATE.retake_cost.avg_usd != null ? `, about ${usd(STATE.retake_cost.avg_usd)}` : ""})</label>
         <textarea id="fChanges" placeholder="e.g. start 5 s earlier · the thumbnail shows the back of his head · use the cams layout · or pause the video and Note here: 0:12 — cut here"></textarea>
         <div class="row"><button class="btn" id="bNoteHere" title="Pause the video and start a line of the note pinned to this moment">${ic("pin")}Note here</button><button class="btn warn" id="bChanges">${ic("edit")}Send retake note</button><button class="btn bad" id="bReject">${ic("close")}Reject with this as the reason</button></div>
         <label for="fTitle">YouTube title${i.uploaded ? ` <span style="color:var(--amber)">· on YouTube: saving a new one renames the video there too</span>` : ""}</label><input id="fTitle" maxlength="100" data-check="title"><div class="warn-line" id="w_title"></div>
@@ -407,9 +407,20 @@ function noteHere() {
 // the phone's video is made on Play: its length places the markers
 document.addEventListener("loadedmetadata", e => { if (OPEN && e.target.closest?.("#modal")) renderPins(STATE.items.find(x => x.ref === OPEN)); }, true);
 
+function retakeHist(hist) {  // the item's retakes, newest first; a plan waiting has its buttons
+  return hist.length ? `<div class="form"><label>Retakes</label>${hist.map(h => `<div class="ev" style="padding:6px 0"><div class="w">${esc(ago(h.at))}${h.cost_usd != null ? " · " + usd(h.cost_usd) : ""}</div><q>${esc(h.comment)}</q>${retakeResult(h)}</div>`).join("")}</div>` : "";
+}
+async function retakeAnswer(ref, verb, tag = "") {
+  let text = "";
+  if (verb === "change" && !(text = ask("What should it do instead? (Clippa plans it again: a model call)", true))) return;
+  try { const r = await api("/api/retake/answer", { ref, verb, text, tag }); toast(r.note); refresh(); }
+  catch (e) { toast(e.message, true); }
+}
+document.addEventListener("click", e => { const b = e.target.closest?.("[data-rt]"); if (b) { b.disabled = true; retakeAnswer(b.dataset.ref, b.dataset.rt, b.dataset.tag).finally(() => { b.disabled = false; }); } });
 function fillModalState(i, fields) {
   if (!i || !$("#mActs")) return;
   refreshMusic(i); renderPins(i);
+  if ($("#mRetakes")) $("#mRetakes").innerHTML = retakeHist(STATE.retakes.filter(h => `${h.stream}/${h.key}` === i.ref));
   $("#mState").className = `state ${i.decision}`; $("#mState").textContent = (DEC[i.decision] || i.decision) + (i.hold ? " · held" : "");
   const r = esc(i.ref), queued = NAV.includes(i.ref);
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")

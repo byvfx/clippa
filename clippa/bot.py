@@ -73,7 +73,9 @@ FORMS = {  # action: (modal title, field label, required, max length, multiline)
     "changes": ("Request changes", "What should change?", True, 1000, True),
     "pin": ("Pin release time", "YYYY-MM-DD HH:MM, or a date; empty unpins", False, 16, False),
     "thumbtext": ("Thumbnail text", "2-4 words on the thumbnail", True, 40, False),
+    "rtchange": ("Change the retake plan", "What should it do instead?", True, 1000, True),
 }
+RETAKE_ANSWERS = {"rtapply": "apply", "rtchange": "change", "rtcancel": "cancel"}   # #306: a plan's buttons
 NEWS_POST_S = 300  # how often the bot posts what `clippa news check` (a serve job) found
 BLINDS_POST_S = 300  # ...and asks about the blinds `clippa blinds check` (a serve job) stored
 DONE = {"approve": "Approved", "reject": "Rejected", "changes": "Changes requested for",
@@ -711,6 +713,10 @@ class Bot(discord.Client):
     async def apply(self, interaction: discord.Interaction, action: str, ref: str, text) -> None:
         who = self.who(interaction)
         log.info(f"{who}: {action} {ref} {text!r}")
+        if action in RETAKE_ANSWERS:   # ref~tag: the plan the message shows (retake.plan_tag)
+            ref, _, tag = ref.partition("~")
+            await self.retake_answer(interaction, RETAKE_ANSWERS[action], ref, text, who, tag)
+            return
         try:
             row, note = await self.blocking(self.do, action, ref, text, who)
         except UserError as e:
@@ -745,6 +751,34 @@ class Bot(discord.Client):
             except ClipperError as e:
                 note += f"; retake not started ({e}); serve's next check will"
         await interaction.followup.send(f"{verb} `{row['short']}` in Kitsu{note}.", ephemeral=True)
+
+
+    async def retake_answer(self, interaction: discord.Interaction, verb: str, ref: str, text: str,
+                            who: str, tag: str = "") -> None:
+        """#306: Apply / Change it / Cancel on a retake plan's message. The buttons go once it is
+        answered, and the message says by whom."""
+        def answer() -> dict:
+            return actions.retake_answer(self.cfg, actions.resolve(self.cfg, ref), verb, who, text, tag)
+        try:
+            await self.blocking(answer)
+        except (UserError, ClipperError) as e:
+            await interaction.followup.send(f"Nothing changed: {e}", ephemeral=True)
+            return
+        done = {"apply": "Applied", "change": "Asked for changes", "cancel": "Cancelled"}[verb]
+        if interaction.message:
+            with contextlib.suppress(discord.HTTPException):
+                await interaction.edit_original_response(
+                    content=f"{interaction.message.content}\n**{done}** by {who}"
+                            + (f": {text[:300]}" if verb == "change" else ""), view=None)
+        note = ""
+        if verb != "cancel":
+            try:
+                await asyncio.to_thread(serve.start_retake, self.cfg)
+                note = ("; Clippa is making it and will post the new version here" if verb == "apply"
+                        else "; Clippa is planning it again and will post the new plan here")
+            except ClipperError as e:
+                note = f"; not started ({e}); serve's next check will"
+        await interaction.followup.send(f"{done} the retake plan for `{ref}`{note}.", ephemeral=True)
 
 
 def register_commands(bot: Bot) -> None:  # noqa: C901

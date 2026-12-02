@@ -241,6 +241,12 @@ section.panel { background: var(--win); border: var(--win-border); border-radius
 .ev .w { color: var(--faint); font-family: var(--mono); font-size: 11px; }
 .ev q { color: var(--dim); display: block; margin: 3px 0; quotes: "\201C" "\201D"; }
 .ev .r-applied { color: var(--green); } .ev .r-unsupported { color: var(--amber); } .ev .r-error { color: var(--red); }
+.ev .r-busy { color: var(--amber); } .ev .r-cancelled { color: var(--faint); }
+/* #306: a retake plan waiting for Apply / Change it / Cancel */
+.rplan { display: grid; gap: 4px; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--amber); border-radius: 6px; }
+.rplan ul { margin: 0; padding-left: 18px; line-height: 1.5; }
+.rplan .rtalk { color: var(--dim); } .rplan .rtalk b { color: var(--text); margin-right: 4px; }
+.rplan .row { gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 .health { padding: 10px 14px; font-size: 12px; color: var(--dim); display: grid; gap: 5px; }
 .health .ok { color: var(--green); } .health .bad { color: var(--red); } .health .mid { color: var(--amber); }
 

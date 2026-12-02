@@ -55,6 +55,7 @@ from .review import (
     do_slot,
     do_undo,
     recent_actions,
+    retake_answer,
     start_retake,
 )
 from .search import search_transcripts
@@ -155,6 +156,7 @@ POST_API = {
     "/api/sync": _sync,
     "/api/replan": _replan,
     "/api/retake": lambda cfg, body: {"started": start_retake(cfg)},
+    "/api/retake/answer": retake_answer,
     "/api/faces/name": faces_name,
     "/api/faces/pick": faces_pick,
     "/api/faces/enroll": faces_enroll,

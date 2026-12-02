@@ -14,6 +14,14 @@ and thumbnail), publishes a new Kitsu revision waiting for approval with a "[cli
 Retake applied: ..." note, and posts a fresh Discord card. What it can't do (cutting out
 a middle part, effects) it says in a note on the task, and the item stays in retake.
 
+#306: with [retake] confirm (the default) a note makes a plan and changes nothing yet: the
+plan, in plain words with the times it will really cut at (snapped to word gaps), goes to the
+war room, Discord (Apply / Change it / Cancel) and Kitsu as a note, and waits in retakes.json
+("proposed"). Apply (result "go") makes the stored plan, with no second model call. Change it
+(result "replan") plans again from the note, the plans so far and the replies, as one
+conversation; a reply note in Kitsu does the same, or applies on "apply" / "yes", or cancels
+on "cancel". confirm = false applies a plan straight away, as before.
+
 Each note is handled once (retakes.json per stream records what was done). `clippa bot`
 runs this after every card refresh and right after a Changes button ([retake] auto).
 
@@ -62,7 +70,8 @@ def pending(cfg: dict, stream: str | None = None) -> list[tuple[Path, str, dict]
     dirs = [stream_dir(cfg, stream)] if stream else review_dirs(cfg)
     out = []
     for d in dirs:
-        done = {h["comment_id"] for hs in jsonstate.read(d / "retakes.json", {}).values() for h in hs}
+        done = {c for hs in jsonstate.read(d / "retakes.json", {}).values() for h in hs
+                for c in (h["comment_id"], *h.get("reply_ids", []))}
         for key, r in jsonstate.read(d / "review.json", {}).items():
             if r.get("decision") == "changes_requested" and r.get("comment") \
                     and note_id(r) not in done:
@@ -75,6 +84,88 @@ def queued(cfg: dict, stream: str | None = None) -> list[tuple[Path, str, dict]]
     return [(d, key, h) for d in ([stream_dir(cfg, stream)] if stream else review_dirs(cfg))
             for key, hs in jsonstate.read(d / "retakes.json", {}).items()
             for h in hs if h.get("result") == "queued"]
+
+
+OPEN = ("proposed", "replan", "go")   # #306: a plan not made or dropped yet
+
+
+def answered(cfg: dict, stream: str | None = None) -> list[tuple[Path, str, dict]]:
+    """(stream dir, item key, retakes.json entry) for the plans someone applied ("go") or asked
+    to change ("replan"), which the next run makes or plans again."""
+    return [(d, key, h) for d in ([stream_dir(cfg, stream)] if stream else review_dirs(cfg))
+            for key, hs in jsonstate.read(d / "retakes.json", {}).items()
+            for h in hs if h.get("result") in ("go", "replan")]
+
+
+def waiting(sdir: Path, key: str) -> dict | None:
+    """The item's plan waiting for an answer (result "proposed"), if any."""
+    hs = (jsonstate.read_or(sdir / "retakes.json", {}) or {}).get(key) or []
+    return next((h for h in reversed(hs) if h.get("result") == "proposed"), None)
+
+
+def has_edits(p: dict) -> bool:
+    th = p.get("thumbnail") or {}
+    return bool(p.get("trim") or p.get("layout") or p.get("title") or p.get("description")
+                or p.get("hashtags") or p.get("music") or th.get("redo") or th.get("text"))
+
+
+def plan_tag(h: dict) -> str:
+    """Which plan, and which round of it, an answer is for (Copilot on #488): an Apply on an
+    old message never makes a newer plan."""
+    return hashlib.sha1(h["comment_id"].encode("utf-8")).hexdigest()[:8] + f".{len(h.get('talk') or [])}"
+
+
+def answer(cfg: dict, sdir: Path, key: str, verb: str, who: str, text: str = "", tag: str = "") -> dict:
+    """A person's answer to the item's waiting plan: apply, change (text: what to do instead)
+    or cancel. Returns the entry as written; ClipperError when no plan waits or the answer
+    can't go with it. Apply and change are made by the next `clippa retake`. tag: the plan
+    the answer was given on (plan_tag), refused when another one waits now."""
+    if verb not in ("apply", "change", "cancel"):
+        raise ClipperError(f"unknown answer {verb!r}: apply, change or cancel")
+    if verb == "change" and not text.strip():
+        raise ClipperError("say what it should do instead")
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    with jsonstate.update(sdir / "retakes.json", {}) as data:
+        h = next((h for h in reversed(data.get(key, [])) if h.get("result") == "proposed"), None)
+        if h is None:
+            raise ClipperError("no retake plan is waiting for an answer on this item")
+        if tag and tag != plan_tag(h):
+            raise ClipperError("the plan has changed since that one was shown: answer the one waiting now")
+        if verb == "apply" and not has_edits(h.get("plan") or {}):
+            raise ClipperError("this plan changes nothing: answer it with Change it, or cancel it")
+        if verb == "change":
+            h.setdefault("talk", []).append({"who": who, "text": text.strip(), "at": now,
+                                             "summary": (h.get("plan") or {}).get("summary") or "",
+                                             "words": h.get("words") or []})
+            h["result"] = "replan"
+        else:
+            h.update(result="go" if verb == "apply" else "cancelled", answered_by=who, answered_at=now)
+        out = dict(h)
+    if verb == "cancel":
+        _kitsu_note(cfg, sdir, key, f"Retake plan cancelled{f' by {who}' if who else ''}; nothing was changed.")
+    return out
+
+
+def _said(words: str) -> re.Pattern:
+    """A reply that is only these phrases, one or more ("Yes, do it!", "ok go ahead")."""
+    return re.compile(rf"(?i)\W*(?:{words})(?:\W+(?:{words}))*\W*")
+
+
+YES = _said("apply|apply it|yes|yep|yeah|sure|go|go ahead|ok|okay|do it|looks good|lgtm|sounds good|perfect")
+NO = _said("cancel|cancel it|no|nope|never ?mind|stop|leave it|drop it|forget it")
+
+
+def _kitsu_note(cfg: dict, sdir: Path, key: str, text: str) -> None:
+    """A [clippa] note on the item's task, keeping its status; printed, not raised, when Kitsu
+    is down (the plan is in retakes.json either way)."""
+    from . import actions, review
+
+    try:
+        st = jsonstate.read(sdir / "review_state.json", {})[key]
+        actions._comment(review.connect(cfg["review"]), actions.Item(sdir, key, st), None,
+                         f"{review.NOTE_PREFIX} {text}")
+    except Exception as e:  # noqa: BLE001 - a note, not the record
+        print(f"  {sdir.name}/{key}: note not in Kitsu: {type(e).__name__}: {e}")
 
 
 def queue_music(sdir: Path, key: str, changes: list[dict], line: str, who: str,
@@ -128,7 +219,7 @@ def music_hits(sdir: Path, changes: list[dict]) -> dict[str, tuple[dict, tuple[f
 SCHEMA_BASE = {
     "type": "object", "additionalProperties": False,
     "required": ["summary", "trim", "layout", "title", "description", "hashtags",
-                 "thumbnail", "unsupported"],
+                 "thumbnail", "unsupported", "question"],
     "properties": {
         "summary": {"type": "string"},
         "trim": {"anyOf": [{"type": "null"}, {
@@ -144,22 +235,35 @@ SCHEMA_BASE = {
             "properties": {"redo": {"type": "boolean"}, "guidance": {"type": "string"},
                            "text": {"type": ["string", "null"]}}}]},
         "unsupported": {"type": ["string", "null"]},
+        "question": {"type": ["string", "null"]},   # #306 (retake_v3): asked instead of a guess
     },
 }
 
 
-def comp_segments(sdir: Path, st: dict) -> list[dict]:
-    """A compilation's segments (segments.json rows), in order."""
-    data = jsonstate.read(sdir / "segments.json", {})
+def comp_row(data: dict, st: dict) -> dict:
+    """The compilation's row in segments.json (data)."""
     name = Path(st["file"].replace("\\", "/")).name
-    comp = next(c for c in data.get("compilations", []) if c["file"] == name)
-    by_id = {s["id"]: s for s in data["segments"]}
-    return [by_id[i] for i in comp["segments"]]
+    return next(c for c in data.get("compilations", []) if c["file"] == name)
+
+
+def comp_segments(sdir: Path, st: dict) -> list[dict]:
+    """A compilation's segments (segments.json rows, copies), in order, each with the in and out
+    points its part has in the compilation (#306: parts_override, its own when it was trimmed)."""
+    data = jsonstate.read(sdir / "segments.json", {})
+    comp = comp_row(data, st)
+    by_id, over = {s["id"]: s for s in data["segments"]}, comp.get("parts_override") or {}
+    out = []
+    for i in comp["segments"]:
+        seg = dict(by_id[i])
+        if i in over:
+            seg["start_s"], seg["end_s"] = over[i]
+        out.append(seg)
+    return out
 
 
 def window(sdir: Path, st: dict) -> tuple[float, float] | None:
     """The item's current in/out points in stream seconds; a compilation's are its first
-    segment's start and its last segment's end."""
+    part's start and its last part's end."""
     kind = st["kind"]
     if kind == "pick":
         c = next(r for r in jsonstate.read(sdir / "candidates.json", {})["pass_a"] if r["id"] == st["id"])
@@ -213,8 +317,8 @@ def context(cfg: dict, sdir: Path, key: str, st: dict, row: dict) -> str:
         words = load_words(sdir)
         if st["kind"] == "compilation":
             segs = comp_segments(sdir, st)
-            lines.append(f"Current cut: starts at {a:.1f} s (start of its first segment), ends at "
-                         f"{b:.1f} s (end of its last segment). Segments: " + "; ".join(
+            lines.append(f"Current cut: starts at {a:.1f} s (start of its first part), ends at "
+                         f"{b:.1f} s (end of its last part). Parts: " + "; ".join(
                              f"{s['start_s']:.1f}-{s['end_s']:.1f} s {s['title']!r}" for s in segs))
         else:
             lines.append(f"Current cut: {a:.1f} to {b:.1f} s ({b - a:.0f} s long)")
@@ -330,7 +434,9 @@ def pinned_lines(sdir: Path, st: dict, note: str, preview: Path | None = None) -
             "where the note means):", *out]
 
 
-def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str) -> tuple[dict, float]:
+def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str,
+         talk: list[dict] | None = None) -> tuple[dict, float]:
+    """The model's edits for the note; talk (#306): the plans so far and the replies to them."""
     from .llm import Claude
     from .prompts import Prompts
     from .shorts import layouts_of
@@ -345,10 +451,16 @@ def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str) -> tup
     claude = Claude(cfg)
     user = "\n".join([context(cfg, sdir, key, st, row), *pinned_lines(sdir, st, note, sdir / "review" / f"{key}.mp4")]) \
         + f"\n\nReviewer's retake note:\n{note}"
+    for t in talk or []:
+        user += ("\n\nYour plan:\n" + "\n".join(f"- {w}" for w in [t.get("summary") or "", *t.get("words", [])] if w)
+                 + f"\n\nReviewer's reply:\n{t['text']}")
+    if talk:
+        user += ("\n\nPlan again from the whole conversation: the last reply corrects or adds to "
+                 "your plan. Write the full plan, not only what changed.")
     out, meta = claude.json_call(rc["model"], prompts.get("retake"), user, schema, rc["effort"])
     if out is None:
         out = {"summary": "", "trim": None, "layout": None, "title": None, "description": None,
-               "hashtags": None, "thumbnail": None,
+               "hashtags": None, "thumbnail": None, "question": None,
                "unsupported": f"The model declined this note ({meta.get('refusal')})."}
     if st["kind"] != "short":
         out["layout"] = None
@@ -390,6 +502,129 @@ def snap_trim(cfg: dict, sdir: Path, st: dict, trim: dict) -> tuple[float, float
     if cur and abs(cur[0] - a) < 0.3 and abs(cur[1] - b) < 0.3:
         return None  # what it already is
     return round(a, 3), round(b, 3)
+
+
+def kept_by(sdir: Path, st: dict) -> list[str]:
+    """#306: the compilations with this segment in them, which keep their cut when it's trimmed
+    (each changes only when it is retaken itself)."""
+    if st["kind"] != "segment":
+        return []
+    comps = (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("compilations") or []
+    return [f"comp-{c['file'].removesuffix('.mp4')}" for c in comps if st["id"] in c["segments"]]
+
+
+def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
+               lengths: tuple[float, float] | None = None, k: float | None = None) -> list[str]:
+    """A trim in plain words: which end moves by how much (on the stream's clock), the new
+    length, and whether snapping moved it from what was asked. lengths: (now, after) when they
+    aren't the windows' (trim_lengths); k: the keyframe the new cut starts on."""
+    from .timefmt import clock, length
+
+    (a0, b0), (a, b) = cur, win
+    now, after = lengths or (b0 - a0, b - a)
+    out = []
+    for what, d, t in (("Starts", a - a0, a), ("Ends", b - b0, b)):
+        if abs(d) >= 0.3:
+            out.append(f"{what} {abs(d):.1f} s {'later' if d > 0 else 'earlier'} (at {clock(t)} in the stream)"
+                       + (f"; the video starts {a - k:.1f} s before that, on the keyframe (its cut copies the stream)"
+                          if what == "Starts" and k is not None and a - k >= 0.3 else ""))
+    snapped = (abs(a - a0) >= 0.3 and abs(asked["start_s"] - a) >= 0.3
+               or abs(b - b0) >= 0.3 and abs(asked["end_s"] - b) >= 0.3)   # an end kept as it was isn't
+    out.append(f"Runs {length(after)} instead of {length(now)}"
+               + ("; moved to the nearest clean cut, between words" if snapped else ""))
+    return out
+
+
+def trim_lengths(sdir: Path, st: dict, cur: tuple[float, float],
+                 win: tuple[float, float]) -> tuple[tuple[float, float], float | None]:
+    """((how long it runs now, how long it will), the keyframe the new cut starts on or None)
+    for trim_words. A segment's file, and a compilation's part, starts on the keyframe before
+    its start (the cut copies the stream), and a compilation runs its parts, not the stream
+    between them (Copilot on #488)."""
+    (a0, b0), (a, b) = cur, win
+    if st["kind"] not in ("segment", "compilation"):
+        return (b0 - a0, b - a), None
+    k = None
+    if abs(a - a0) >= 0.3:
+        try:
+            from .cut import keyframe_before
+            from .media import source_file
+
+            k = keyframe_before(sdir, source_file(sdir), a)
+        except Exception:  # noqa: BLE001 - no source or no ffprobe: the words go without it
+            k = None
+    side = jsonstate.read_or(sdir / Path(st["file"].replace("\\", "/")).with_suffix(".json"), {}) or {}
+    if st["kind"] == "segment":
+        lead = side.get("cut_start_s", a0)
+        return (b0 - lead, b - (lead if abs(a - a0) < 0.3 else k if k is not None else a)), k
+    parts = side.get("parts") or []   # [file start, end, offset in the join] each
+    if parts:
+        first, now = parts[0][0], sum(e - f for f, e, _ in parts)
+        start = first if abs(a - a0) < 0.3 else k if k is not None else a
+        return (now, now - (start - first) - (parts[-1][1] - b)), k
+    try:
+        gaps = (b0 - a0) - sum(x["end_s"] - x["start_s"] for x in comp_segments(sdir, st))
+    except (KeyError, StopIteration, ValueError):
+        gaps = 0.0
+    return (b0 - a0 - gaps, b - a - gaps), k
+
+
+def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str]:  # noqa: C901
+    """#306: the plan as it will happen, in plain words, one line an edit. Fixes it in place:
+    the trim's snapped window (p["window"], what apply cuts), no edit a video that's up can't
+    take (only its title changes there), and what it can't do in p["unsupported"]."""
+    cant = [p["unsupported"].strip()] if (p.get("unsupported") or "").strip() else []
+    p.pop("window", None)
+    if row.get("uploaded"):
+        gone = [w for k, w in (("trim", "the cut"), ("layout", "the layout"), ("thumbnail", "the cover"),
+                               ("description", "the description"), ("hashtags", "the hashtags")) if p.get(k)]
+        if gone:
+            p.update(trim=None, layout=None, thumbnail=None, description=None, hashtags=None)
+            cant.append(f"It's on YouTube already, so {' and '.join(gone)} can't change there "
+                        "(only its title can); a new upload would be a new video.")
+    lines = []
+    if p.get("trim"):
+        try:
+            win = snap_trim(cfg, sdir, st, p["trim"])
+            if win and st["kind"] == "compilation":
+                comp_edits(comp_segments(sdir, st), *win)   # refuses a trim that cuts a part away
+            others = kept_by(sdir, st) if win else []
+            cur = window(sdir, st)
+        except (ValueError, ClipperError, KeyError, StopIteration) as e:   # its pick or segment gone too
+            win, others, cur = None, [], None
+            cant.append(f"Not the trim: {e or type(e).__name__}.")
+        if win and cur:
+            p["window"] = list(win)
+            lengths, k = trim_lengths(sdir, st, cur, win)
+            lines += trim_words(cur, win, p["trim"], lengths, k)
+            if others:
+                lines.append(f"{', '.join(others)} keep{'s' if len(others) == 1 else ''} {'its' if len(others) == 1 else 'their'} "
+                             "cut (a compilation changes only when it's retaken itself)")
+        else:
+            p["trim"] = None
+    if p.get("layout"):
+        cur = jsonstate.read_or(sdir / "shorts.json", {}).get(short_key(st), {}).get("layout")
+        if p["layout"] == cur:
+            p["layout"] = None
+        else:
+            lines.append(f"Layout {cur or '?'} -> {p['layout']}")
+    if p.get("title"):
+        lines.append(f"Title: {p['title'].strip()}" + (" (renames the video on YouTube)" if row.get("uploaded") else ""))
+    if p.get("description"):
+        lines.append("A new description")
+    if p.get("hashtags"):
+        lines.append(f"Hashtags: {p['hashtags'].strip()}")
+    th = p.get("thumbnail") or {}
+    if th.get("redo"):
+        lines.append("A new cover" + (f": {th['guidance'].strip()}" if (th.get("guidance") or "").strip() else ""))
+    if th.get("text"):
+        lines.append(f"Cover words: {th['text'].strip()}")
+    p["unsupported"] = " ".join(cant) or None
+    if p["unsupported"]:
+        lines.append(f"Can't do: {p['unsupported']}")
+    if (p.get("question") or "").strip():
+        lines.append(f"Question: {p['question'].strip()}")
+    return lines
 
 
 def trim_pick(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
@@ -435,55 +670,57 @@ def rewrite_draft(cfg: dict, path: Path, chapters: list[dict]) -> None:
     jsonstate.write(path, d)
 
 
-def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> list[str]:
-    """Re-cut the segment, shift its chapters, re-cut the compilations it is part of.
-    Returns the compilation item keys that changed."""
-    return trim_segments(cfg, sdir, {st["id"]: (a, b)})
-
-
-def trim_segments(cfg: dict, sdir: Path, wins: dict[str, tuple[float, float]]) -> list[str]:
-    """trim_segment for several segments at once: each compilation is re-cut only once."""
-    from .cut import cut_compilations, cut_segments
+def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
+    """Re-cut the segment and shift its chapters. #306: the compilations it is part of keep
+    their cut: each gets the segment's old in and out points as its own (parts_override), so
+    it neither changes now nor takes the trim when it is cut again."""
+    from .cut import cut_segments
 
     if (jsonstate.read(sdir / "meta.json", {}) or {}).get("kind") == "story":
         story = sdir.name.removeprefix("story-")
         raise ClipperError(f"a story's video is an edit of other videos: trim its parts in {sdir.name}/story.json, "
                            f"then clippa story cut {story}")
-    deltas = {}
+    sid = st["id"]
     with jsonstate.update(sdir / "segments.json", {}) as data:
-        for seg in data["segments"]:
-            if seg["id"] in wins:
-                a, b = wins[seg["id"]]
-                deltas[seg["id"]] = a - seg["start_s"]
-                seg.setdefault("orig_start_s", seg["start_s"])
-                seg.setdefault("orig_end_s", seg["end_s"])
-                seg["start_s"], seg["end_s"], seg["duration_s"] = a, b, round(b - a, 1)
-    cut_segments(sdir, cfg, ids=list(wins))
-    for seg in data["segments"]:
-        draft = sdir / "metadata" / "segments" / f"{Path(seg['file']).stem}.json"
-        if seg["id"] in wins and draft.exists():
-            rewrite_draft(cfg, draft, shift_chapters(jsonstate.read(draft, {}).get("chapters", []),
-                                                     deltas[seg["id"]], seg["duration_s"]))
-    comps = [c for c in data.get("compilations", []) if set(wins) & set(c["segments"])]
-    if not comps:
-        return []
-    cut_compilations(sdir, cfg, topics=[c["topic"] for c in comps])
-    for c in comps:  # its chapters: each segment's title at its offset, then its chapters
-        side = jsonstate.read(sdir / "compilations" / c["file"].replace(".mp4", ".json"), {})
-        ch = []
-        for part in side.get("chapters", []):
-            ch.append({"t": part["start_s"], "title": part["title"]})
-            sd = next((s for s in data["segments"] if s["id"] == part["id"]), None)
-            sdraft = jsonstate.read(sdir / "metadata" / "segments" / f"{Path(sd['file']).stem}.json", {}) if sd else {}
-            ch += [{"t": round(part["start_s"] + x["t"], 1), "title": x["title"]}
-                   for x in sdraft.get("chapters", [])[1:]]
-        rewrite_draft(cfg, sdir / "metadata" / "compilations" / c["file"].replace(".mp4", ".json"), ch)
-    return [f"comp-{c['file'].removesuffix('.mp4')}" for c in comps]
+        seg = next(x for x in data["segments"] if x["id"] == sid)
+        delta, was = a - seg["start_s"], [seg["start_s"], seg["end_s"]]
+        seg.setdefault("orig_start_s", seg["start_s"])
+        seg.setdefault("orig_end_s", seg["end_s"])
+        seg["start_s"], seg["end_s"], seg["duration_s"] = a, b, round(b - a, 1)
+        for c in data.get("compilations", []):
+            if sid in c["segments"]:
+                c.setdefault("parts_override", {}).setdefault(sid, was)
+    cut_segments(sdir, cfg, ids=[sid])
+    draft = sdir / "metadata" / "segments" / f"{Path(seg['file']).stem}.json"
+    if draft.exists():
+        rewrite_draft(cfg, draft, shift_chapters(jsonstate.read(draft, {}).get("chapters", []),
+                                                 delta, seg["duration_s"]))
+
+
+def comp_chapters(cfg: dict, sdir: Path, c: dict) -> None:
+    """The compilation's description chapters, from its cut (compilations/<topic>.json): each
+    part's title at its offset, then the chapters of that part's segment that fall inside it."""
+    side = jsonstate.read_or(sdir / "compilations" / c["file"].replace(".mp4", ".json"), {}) or {}
+    segs = {x["id"]: x for x in (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("segments", [])}
+    ch = []
+    for part, (src_a, src_b, off) in zip(side.get("chapters", []), side.get("parts") or []):
+        ch.append({"t": part["start_s"], "title": part["title"]})
+        sd = segs.get(part["id"])
+        if not sd:
+            continue
+        sfile = (sdir / "segments" / sd["file"]).with_suffix(".json")
+        file_a = (jsonstate.read_or(sfile, {}) or {}).get("cut_start_s", sd["start_s"])   # where its video starts
+        sdraft = jsonstate.read_or(sdir / "metadata" / "segments" / f"{Path(sd['file']).stem}.json", {}) or {}
+        for x in sdraft.get("chapters", [])[1:]:
+            t = off + file_a + x["t"] - src_a
+            if off + 5 < t < off + (src_b - src_a) - 5:
+                ch.append({"t": round(t, 1), "title": x["title"]})
+    rewrite_draft(cfg, sdir / "metadata" / "compilations" / c["file"].replace(".mp4", ".json"), ch)
 
 
 def comp_edits(segs: list[dict], a: float, b: float) -> list[tuple[dict, float, float]]:
     """(segment, new start, new end) for a compilation trimmed to a-b: its start is the first
-    segment's, its end the last's; the segments between stay as they are."""
+    part's, its end the last's; the parts between stay as they are."""
     first, last = segs[0], segs[-1]
     out = []
     if abs(a - first["start_s"]) >= 0.3:
@@ -492,17 +729,33 @@ def comp_edits(segs: list[dict], a: float, b: float) -> list[tuple[dict, float, 
         out.append((last, last["start_s"], b))
     for seg, x, y in out:
         if y - x < 3:
-            raise ClipperError(f"the trim would cut away all of {seg['id']}; retake the "
-                               f"segment itself or drop it from the compilation")
+            raise ClipperError(f"the trim would cut away all of its part {seg['id']}")
     return out
 
 
-def trim_compilation(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> list[tuple[str, str]]:
-    """Trim the compilation's first and/or last segment (which re-cuts the compilation).
-    Returns (item key, thumbs asset id) of every video that changed."""
+def trim_compilation(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
+    """Trim the compilation's first and/or last part. #306: only the compilation changes: the
+    moved parts get their own in and out points (parts_override) and are cut from the stream
+    for it; the segments' own videos, and other compilations, stay as they are."""
+    from .cut import cut_compilations
+
+    if (jsonstate.read(sdir / "meta.json", {}) or {}).get("kind") == "story":
+        raise ClipperError(f"a story's video is an edit of other videos: trim its parts in {sdir.name}/story.json, "
+                           f"then clippa story cut {sdir.name.removeprefix('story-')}")
     edits = comp_edits(comp_segments(sdir, st), a, b)
-    comps = trim_segments(cfg, sdir, {seg["id"]: (x, y) for seg, x, y in edits})
-    return [(Path(seg["file"]).stem, seg["id"]) for seg, _, _ in edits] + [(k, k) for k in comps]
+    with jsonstate.update(sdir / "segments.json", {}) as data:
+        c = comp_row(data, st)
+        by_id = {x["id"]: x for x in data["segments"]}
+        over = c.setdefault("parts_override", {})
+        for seg, x, y in edits:
+            over[seg["id"]] = [x, y]
+        for sid in [k for k, (x, y) in over.items()   # back to the segment's own: no override
+                    if abs(x - by_id[k]["start_s"]) < 0.05 and abs(y - by_id[k]["end_s"]) < 0.05]:
+            del over[sid]
+        if not over:
+            c.pop("parts_override")
+    cut_compilations(sdir, cfg, topics=[c["topic"]])
+    comp_chapters(cfg, sdir, c)
 
 
 def thumb_asset_id(st: dict) -> str:
@@ -561,15 +814,17 @@ def prune_before(sdir: Path, key: str, keep: dict) -> None:
             old.unlink(missing_ok=True)
 
 
-def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str) -> tuple[list[str], list[str]]:  # noqa: C901
-    """Make the plan's edits. Returns (what changed, item keys whose video changed)."""
+def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa: C901
+          rename_live: bool = False) -> tuple[list[str], list[str]]:
+    """Make the plan's edits. Returns (what changed, item keys whose video changed).
+    rename_live: a person said yes to this plan's title, so a video that's up is renamed too."""
     from . import actions, shorts, thumbs
     from .meta import captions_only
 
     done, videos, thumb_ids, feedback = [], [], [], {}
     item = actions.Item(sdir, key, st)
     if p.get("trim"):
-        win = snap_trim(cfg, sdir, st, p["trim"])
+        win = tuple(p["window"]) if p.get("window") else snap_trim(cfg, sdir, st, p["trim"])
         if win:
             old = window(sdir, st)
             a, b = win
@@ -578,14 +833,9 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str) -> tuple
             elif st["kind"] == "short":
                 trim_short(cfg, sdir, st, a, b)
             elif st["kind"] == "segment":
-                for comp in trim_segment(cfg, sdir, st, a, b):
-                    videos.append(comp)
-                    thumb_ids.append(comp)
+                trim_segment(cfg, sdir, st, a, b)
             elif st["kind"] == "compilation":
-                for k, tid in trim_compilation(cfg, sdir, st, a, b):
-                    if k != key:
-                        videos.append(k)
-                        thumb_ids.append(tid)
+                trim_compilation(cfg, sdir, st, a, b)
             videos.append(key)
             if st["kind"] != "short":
                 thumb_ids.append(thumb_asset_id(st))
@@ -605,7 +855,7 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str) -> tuple
                                                    ("description", "YouTube description"),
                                                    ("hashtags", "Hashtags")) if p.get(k)}
     if meta_values:
-        actions.edit_meta(cfg, item, meta_values, who)   # never renames a video that's up: nobody saw it
+        actions.edit_meta(cfg, item, meta_values, who, rename_live=rename_live)   # unconfirmed: never renames
         done.append("new " + ", ".join(c.replace("YouTube ", "").lower() for c in meta_values))
     th = p.get("thumbnail") or {}
     if th.get("redo") and st["kind"] != "short":
@@ -663,25 +913,37 @@ def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], 
             raise ClipperError("a story's video is an edit of other videos: fix the music in its parts' "
                                f"streams, then clippa story cut {sdir.name.removeprefix('story-')}")
         cut_segments(sdir, cfg, ids=segs)   # the same in and out points: only the sound changes
-    videos += _recut_comps(cfg, sdir, rows, state, over, set(segs), done)
+    videos += _recut_comps(cfg, sdir, rows, state, over, set(segs), done, changes)
     if up:
         done.append(f"not cut again, on YouTube already (Studio's Erase song): {', '.join(sorted(up))}")
     return done, sorted(set(videos))
 
 
 def _recut_comps(cfg: dict, sdir: Path, rows: dict, state: dict, over: set[str], cut: set[str],
-                 done: list[str]) -> list[str]:
+                 done: list[str], changes: list[dict] | None = None) -> list[str]:
     """Join again the compilations with a part over the change (over), from their segments' new
     files (cut). One on YouTube stays as it is, and so does one whose part over the change is on
-    YouTube: its file wasn't cut again, so the join would bring nothing new. Returns their keys."""
-    from .cut import cut_compilations
+    YouTube: its file wasn't cut again, so the join would bring nothing new. #306: a part with a
+    file of its own is over the change by its own in and out points, whatever its segment's are
+    now (a segment trimmed after its compilation kept the old ones). Returns their keys."""
+    from .cut import PARTS_DIR, cut_compilations, own_file, slug
 
     comps, keys = [], []
-    for c in (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("compilations", []):
+    data = jsonstate.read_or(sdir / "segments.json", {}) or {}
+    by_id = {s["id"]: s for s in data.get("segments", [])}
+    for c in data.get("compilations", []):
         ck = f"comp-{c['file'].removesuffix('.mp4')}"
-        if not over & set(c["segments"]) or rows.get(ck, {}).get("uploaded"):
+        # #306: a part with a file of its own is cut again from the stream with the compilation
+        own = {i: (a, b) for i, (a, b) in (c.get("parts_override") or {}).items()
+               if i in by_id and own_file(by_id[i], a, b)}
+        own_hit = False
+        for i, (a, b) in own.items():
+            side = jsonstate.read_or(sdir / "compilations" / PARTS_DIR / f"{slug(c['topic'])}.{i}.json", {}) or {}
+            a = min(a, side.get("cut_start_s", a))   # its file starts on the keyframe before
+            own_hit |= any(min(b, x["end_s"]) - max(a, x["start_s"]) > 0.01 for x in changes or [])
+        if not (over & set(c["segments"]) or own_hit) or rows.get(ck, {}).get("uploaded"):
             continue   # not over it, or up (listed with the others): its file stays as YouTube has it
-        if stale := sorted(over & set(c["segments"]) - cut):
+        if stale := sorted(over & set(c["segments"]) - cut - set(own)):
             done.append(f"{ck} not cut again: its part {', '.join(stale)} is on YouTube already, so that "
                         "part's file stays as it is")
             continue
@@ -736,6 +998,19 @@ def _run_all_queued(cfg: dict, todo: list[tuple[Path, str, dict]], lock: Lock) -
     return out
 
 
+def _run_all_answered(cfg: dict, todo: list[tuple[Path, str, dict]], lock: Lock) -> list[dict]:
+    out = []
+    for sdir, key, h in todo:
+        lock.touch()
+        try:
+            out.append(run_answered(cfg, sdir, key, h))
+        except Exception as e:  # recorded on the entry; the rest go on
+            if stops_run(e):
+                raise
+            print(f"{sdir.name}/{key}: retake failed: {type(e).__name__}: {e}")
+    return out
+
+
 def _settle(sdir: Path, key: str, entry: dict, **values) -> dict:
     """Update a retakes.json entry in place (by its comment_id); returns it as written."""
     with jsonstate.update(sdir / "retakes.json", {}) as data:
@@ -751,7 +1026,7 @@ def record(sdir: Path, key: str, entry: dict) -> None:
         data.setdefault(key, []).append(entry)
 
 
-def discord_message(cfg: dict, sdir: Path, text: str) -> None:
+def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | None = None) -> None:
     from . import actions, notify
 
     if not cfg["discord"]["enabled"] or not cfg["discord"]["review_channel_id"]:
@@ -761,55 +1036,199 @@ def discord_message(cfg: dict, sdir: Path, text: str) -> None:
     dstate = jsonstate.read(dpath, {})
     thread = notify.ensure_thread(api, cfg, sdir, dstate, list(actions.describe(cfg, sdir).values()))
     notify.save_state(dpath, dstate)
-    api("POST", f"/channels/{thread}/messages", {"content": text[:1900]})
+    api("POST", f"/channels/{thread}/messages", {"content": text[:1900], **({"components": components} if components else {})})
 
 
 def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
             dry_run: bool = False) -> dict:
-    from . import actions, review
+    """Plan a new note; with [retake] confirm, propose the plan, otherwise make it. A note on an
+    item whose plan is waiting is a reply to that plan (#306)."""
+    from . import actions
 
     cfg = for_stream(cfg, sdir)
     state = jsonstate.read(sdir / "review_state.json", {})
     st = state[key]
+    if not dry_run and (h := waiting(sdir, key)):
+        return reply(cfg, sdir, key, h, note, comment_id)
     row = actions.describe(cfg, sdir)[key]
-    short = row["short"]
     t = time.time()
     p, cost = plan(cfg, sdir, key, st, row, note)
-    print(f"{short}: {note!r}\n  plan: {json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
+    try:
+        words = settle_plan(cfg, sdir, st, row, p)
+    except Exception as e:   # handled, so not planned (and paid for) again on every run
+        if not dry_run:
+            record(sdir, key, {"comment_id": comment_id, "comment": note, "plan": p, "cost_usd": round(cost, 4),
+                               "at": datetime.now(UTC).isoformat(timespec="seconds"),
+                               "result": "error", "error": f"{type(e).__name__}: {e}"})
+        raise
+    print(f"{row['short']}: {note!r}\n  plan: {json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
     entry = {"comment_id": comment_id, "comment": note,
              "at": datetime.now(UTC).isoformat(timespec="seconds"),
-             "plan": p, "cost_usd": round(cost, 4)}
+             "plan": p, "words": words, "cost_usd": round(cost, 4)}
     if dry_run:
         return entry
-    who = "clippa retake"
-    entry["before"] = keep_before(sdir, key, st, row)
-    try:
-        done, videos = apply(cfg, sdir, key, st, p, who)
-    except Exception as e:
-        entry.update(result="error", error=f"{type(e).__name__}: {e}")
+    if cfg["retake"]["confirm"]:
+        entry["result"] = "proposed"
         record(sdir, key, entry)
+        propose(cfg, sdir, key, entry)
+        return entry
+    return carry_out(cfg, sdir, key, st, row, entry, "clippa retake", recorded=False, t=t)
+
+
+def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) -> dict:
+    """A note left on an item whose plan is waiting (a Kitsu comment, Discord's Changes):
+    "apply" / "yes" applies the plan, "cancel" / "no" drops it, anything else changes it."""
+    verb = reply_verb(note)
+    missed, fixes = [], []
+    if verb != "cancel":   # Copilot on #488: a correction the sync passed over, then "apply"
+        missed = missed_notes(cfg, sdir, key, h, comment_id)
+        fixes = [(i, t) for i, t in missed if reply_verb(t) == "change"]
+    # with a correction among them, every missed reply is taken here: an "apply" left after it
+    # was for the plan before it, and the new one is asked again
+    h = _settle(sdir, key, h, reply_ids=[*h.get("reply_ids", []), *(i for i, _ in missed if fixes), comment_id])
+    if fixes:   # planned again with it, and asked again
+        note = "\n".join([t for _, t in fixes] + ([note] if verb == "change" else []))
+        verb = "change"
+    if verb == "apply" and not has_edits(h.get("plan") or {}):
+        verb = "change"   # "yes" to a plan that only asks: the answer to its question
+    h = answer(cfg, sdir, key, verb, "Kitsu", note)
+    return h if verb == "cancel" else run_answered(cfg, sdir, key, h)
+
+
+def reply_verb(note: str) -> str:
+    """apply, cancel or change: what a reply to a waiting plan says."""
+    bare = re.sub(r"(?i)\b(?:thanks|thank you|please)\b", " ", note)   # "yes please", "no thanks"
+    return ("change" if not re.search(r"\w", bare) else "apply" if YES.fullmatch(bare)
+            else "cancel" if NO.fullmatch(bare) else "change")
+
+
+def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> list[tuple[str, str]]:
+    """(comment id, text), oldest first, of the notes left on the item's Kitsu task since its
+    plan was shown that no answer has taken: the sync keeps only the newest, so a correction
+    followed by "apply" before it ran shows only the "apply". [] when Kitsu can't say."""
+    from . import review
+
+    try:
+        st = jsonstate.read(sdir / "review_state.json", {})[key]
+        gazu = review.connect(cfg["review"])
+        comments = gazu.task.all_comments_for_task(gazu.task.get_task(st["task_id"]))
+    except Exception as e:  # noqa: BLE001 - the reply is taken as it is
+        print(f"  {sdir.name}/{key}: earlier replies not checked in Kitsu: {type(e).__name__}: {e}")
+        return []
+    seen = {h.get("comment_id"), *h.get("reply_ids", []), comment_id}
+    since = max([h.get("at") or ""] + [t.get("at") or "" for t in h.get("talk") or []])[:19]   # Kitsu's are UTC too
+    out = []
+    for c in sorted(comments, key=lambda c: c.get("created_at") or ""):
+        text = (c.get("text") or "").strip()
+        if text and c.get("id") not in seen and not text.startswith(review.NOTE_PREFIXES) \
+                and (c.get("created_at") or "")[:19] > since:
+            out.append((c["id"], text))
+    return out
+
+
+def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
+    """Make a plan someone applied, or plan again one they asked to change."""
+    from . import actions
+
+    cfg = for_stream(cfg, sdir)
+    st = jsonstate.read(sdir / "review_state.json", {})[key]
+    row = actions.describe(cfg, sdir)[key]
+    t = time.time()
+    if h["result"] == "replan":
+        try:
+            p, cost = plan(cfg, sdir, key, st, row, h["comment"], talk=h.get("talk"))
+            words = settle_plan(cfg, sdir, st, row, p)
+        except Exception as e:   # waiting again, not planned on every run: Change it once more
+            _settle(sdir, key, h, result="proposed", error=f"{type(e).__name__}: {e}")
+            raise
+        print(f"{row['short']}: replanned after {h['talk'][-1]['text']!r}\n  plan: "
+              f"{json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
+        h = _settle(sdir, key, h, plan=p, words=words, result="proposed", error="",
+                    cost_usd=round((h.get("cost_usd") or 0) + cost, 4))
+        propose(cfg, sdir, key, h)
+        return h
+    if row.get("uploaded"):   # it went up while the plan waited: what it can do there now, asked again (Copilot on #488)
+        p = json.loads(json.dumps(h["plan"]))
+        try:
+            words = settle_plan(cfg, sdir, st, row, p)
+        except Exception as e:   # waiting again, not tried on every run
+            _settle(sdir, key, h, result="proposed", answered_by="", error=f"{type(e).__name__}: {e}")
+            raise
+        if p != h["plan"]:
+            print(f"{row['short']}: on YouTube since the plan was made; asking again", flush=True)
+            h = _settle(sdir, key, h, plan=p, words=words, result="proposed", answered_by="", error="")
+            propose(cfg, sdir, key, h)
+            return h
+    who = h.get("answered_by") or "clippa retake"
+    return carry_out(cfg, sdir, key, st, row, h, who, recorded=True, t=t, rename_live=True)
+
+
+def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
+    """The waiting plan where the note was left: a note on the Kitsu task and a Discord message
+    with Apply / Change it / Cancel (the war room reads retakes.json)."""
+    p, words = h["plan"], h.get("words") or []
+    short = f"{sdir.name}/{key.split('_')[0]}"   # the card buttons' ref (actions.Item.short)
+    rounds = len(h.get("talk") or [])
+    body = (p.get("summary") or "").strip() + "".join(f"\n- {w}" for w in words)
+    _kitsu_note(cfg, sdir, key, f"Retake plan{f' (round {rounds + 1})' if rounds else ''}, waiting for a yes: "
+                f"{body}\nApply, change or cancel it in the war room or on Discord, or reply here: "
+                "\"apply\", \"cancel\", or what it should do instead.")
+    buttons = [("rtapply", "Apply", 3)] if has_edits(p) else []
+    buttons += [("rtchange", "Change it", 1), ("rtcancel", "Cancel", 4)]
+    try:
+        discord_message(cfg, sdir, f"🔁 **Retake plan** `{short}` (${h.get('cost_usd') or 0:.2f} so far): {body}"
+                        f"\n> {(h['talk'][-1]['text'] if rounds else h['comment'])[:300]}",
+                        [{"type": 1, "components": [{"type": 2, "style": style, "label": label,
+                                                     "custom_id": f"clippa:{action}:{short}~{plan_tag(h)}"}
+                                                    for action, label, style in buttons]}])
+    except Exception as e:  # noqa: BLE001 - the war room and Kitsu have it
+        print(f"  {short}: plan not on Discord: {type(e).__name__}: {e}")
+
+
+def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict, who: str,
+              recorded: bool, t: float, rename_live: bool = False) -> dict:
+    """Make the entry's plan and send the item back for review; recorded: the entry is in
+    retakes.json already (a plan someone applied)."""
+    from . import actions, review
+
+    short = row["short"]
+    p, note = entry["plan"], entry["comment"]
+
+    def save(**values) -> dict:
+        nonlocal entry
+        if recorded:
+            entry = _settle(sdir, key, entry, **values)
+        else:
+            entry.update(values)
+            record(sdir, key, entry)
+        return entry
+
+    entry["before"] = keep_before(sdir, key, st, row)
+    if recorded:
+        entry = _settle(sdir, key, entry, before=entry["before"])
+    try:
+        done, videos = apply(cfg, sdir, key, st, p, who, rename_live=rename_live)
+    except Exception as e:
+        save(result="error", error=f"{type(e).__name__}: {e}")
         gazu = review.connect(cfg["review"])
         actions._comment(gazu, actions.Item(sdir, key, st), None,
                          f"{review.NOTE_PREFIX} Retake failed: {type(e).__name__}: {e}")
         discord_message(cfg, sdir, f"⚠️ Retake for `{short}` failed: {type(e).__name__}: {e}")
         raise
     unsupported = (p.get("unsupported") or "").strip()
-    gazu = review.connect(cfg["review"])
-    item = actions.Item(sdir, key, st)
     if not done:
         msg = unsupported or "Nothing in the note maps to an edit Clippa can make."
-        actions._comment(gazu, item, None, f"{review.NOTE_PREFIX} Retake not applied: {msg}")
+        save(result="unsupported", applied=[])   # handled before Kitsu: never planned again (#75)
+        gazu = review.connect(cfg["review"])
+        actions._comment(gazu, actions.Item(sdir, key, st), None, f"{review.NOTE_PREFIX} Retake not applied: {msg}")
         discord_message(cfg, sdir, f"🔁 Retake for `{short}` not applied: {msg}\n> {note[:300]}")
-        entry.update(result="unsupported", applied=[])
-        record(sdir, key, entry)
         print(f"  not applied: {msg}")
         return entry
     # #75: recorded as handled now, before Kitsu and Discord: if they're down, the note isn't
     # planned and re-cut again on every pass; finish_pending() retries what follows.
     prune_before(sdir, key, entry.get("before") or {})
-    entry.update(result="applied", applied=done, publish="pending", videos=sorted(videos),
-                 unsupported=unsupported, summary=p.get("summary") or "", seconds=round(time.time() - t))
-    record(sdir, key, entry)
+    save(result="applied", applied=done, publish="pending", videos=sorted(videos),
+         unsupported=unsupported, summary=p.get("summary") or "", seconds=round(time.time() - t))
     print(f"  applied: {'; '.join(done)} ({time.time() - t:.0f}s)")
     publish_retake(cfg, sdir, key, entry)
     return entry
@@ -931,20 +1350,52 @@ def run(cfg: dict, stream: str | None = None, item: str | None = None,
         todo = pending(root, stream)
     finish = not item and not dry_run and unpublished(root)
     music_q = [] if item or dry_run else queued(root, stream)
-    if not todo and not finish and not music_q:
+    answers = [] if item or dry_run else answered(root, stream)
+    if not todo and not finish and not music_q and not answers:
         print("no retakes waiting")
         return []
-    out = []
-    with Lock(root) as lock:
-        if finish:
-            finish_pending(root)
-        out += _run_all_queued(root, music_q, lock)
-        for sdir, key, r in todo[:root["retake"]["max_per_run"]]:
-            lock.touch()
-            try:
-                out.append(process(root, sdir, key, r["comment"], note_id(r), dry_run))
-            except Exception as e:  # one bad item shouldn't stop the rest
-                if stops_run(e):
-                    raise  # the rest would be refused the same way (#281)
-                print(f"{sdir.name}/{key}: retake failed: {type(e).__name__}: {e}")
+    out, done = [], set()
+    for again in range(3):
+        try:
+            lock = Lock(root).__enter__()
+        except ClipperError:
+            if not again:
+                raise
+            break   # another run took it after ours: it makes them
+        try:
+            if not item and not dry_run:   # what waits now: a run that ended since we looked made some (Copilot on #488)
+                music_q, answers = queued(root, stream), answered(root, stream)
+                todo = [] if again else pending(root, stream)   # notes come with a sync: the first pass has them
+                done |= {work_id(d, k, h) for d, k, h in music_q + answers}
+            out += _one_pass(root, lock, finish and not again, music_q, answers, todo, dry_run)
+        finally:
+            lock.__exit__(None, None, None)
+        # An answer given while this ran found the lock taken (the war room's start_retake, the
+        # bot's): made now. Looked for after the lock is let go, so one given later starts its own.
+        if item or dry_run or not {work_id(d, k, h) for d, k, h in queued(root, stream) + answered(root, stream)} - done:
+            break
     return out
+
+
+def _one_pass(root: dict, lock: Lock, finish: bool, music_q: list, answers: list, todo: list,
+              dry_run: bool) -> list[dict]:
+    out = []
+    if finish:
+        finish_pending(root)
+    out += _run_all_queued(root, music_q, lock)
+    out += _run_all_answered(root, answers, lock)   # #306: before new notes, so a reply finds its plan
+    for sdir, key, r in todo[:root["retake"]["max_per_run"]]:
+        lock.touch()
+        try:
+            out.append(process(root, sdir, key, r["comment"], note_id(r), dry_run))
+        except Exception as e:  # one bad item shouldn't stop the rest
+            if stops_run(e):
+                raise  # the rest would be refused the same way (#281)
+            print(f"{sdir.name}/{key}: retake failed: {type(e).__name__}: {e}")
+    return out
+
+
+def work_id(sdir: Path, key: str, h: dict) -> tuple:
+    """A queued or answered retake, as a run took it: the same plan answered again (a second
+    Change it) is new work."""
+    return sdir.name, key, h.get("comment_id"), h.get("result"), len(h.get("talk") or [])

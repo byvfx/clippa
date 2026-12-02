@@ -839,9 +839,11 @@ tailnet = false
 # A "retake" note in Kitsu or Discord -> Clippa re-cuts / re-thumbnails the item and sends
 # it back for review (clippa retake; the bot runs it on its own).
 auto = true
+confirm = true                 # #306: a note makes a plan that waits for Apply (war room, Discord, a
+                               # Kitsu reply); false makes it straight away
 model = "claude-sonnet-5-5"
 effort = "medium"
-prompt_version = "v2"          # clippa/prompts/retake_<v>.md
+prompt_version = "v3"          # clippa/prompts/retake_<v>.md
 context_s = 90                 # transcript this far around the cut points
 max_per_run = 10               # retakes handled per run
 

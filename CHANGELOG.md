@@ -12,6 +12,18 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-02: A retake note makes a plan and changes nothing until you say yes (#306). The plan says
+  what it will do, one line an edit, with the times it will really cut at, the other videos a trim
+  cuts again and what it can't do, and asks when a note could mean two things. **Apply** makes it
+  (no second model call), **Change it** plans again from the whole conversation (about $0.02 a
+  round), **Cancel** drops it: in the war room, on the plan's Discord message, or as a reply comment
+  in Kitsu ("apply", "cancel", or what to do instead). A video on YouTube keeps its cut; only its
+  title changes, renamed on YouTube on Apply. `[retake] confirm = false` applies at once, as before
+  (wiki Review#retake-plans).
+- 12-02: A retake changes only the video it was asked for (#306). Trimming a compilation moves its
+  first or last part in the compilation alone, cut from the stream for it; the segment's own
+  video and the other compilations with it stay as they are and don't come back for review.
+  Trimming a segment leaves its compilations as they were (wiki Review#decisions).
 - 12-01: Compare a retake with the cut before it (#327): an item window's **compare** (any item
   past its first revision) plays the two cuts side by side and in sync (one at a time with
   Before / After on a phone), lists what changed (in/out points, length, title, cover words and

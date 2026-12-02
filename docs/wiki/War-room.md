@@ -100,7 +100,9 @@ low-res copies; until it's there, a desktop shows the video's frame and a phone 
 
 The tabs along the top are Waiting, Changes, Approved, Uploaded, Rejected, All and **Retakes**:
 the items with a retake, newest first, each card with its last note, when it ran, what it cost and
-what it did (the Retakes panel before 2026-11-18). When Waiting is empty it says "Nothing
+what it did (the Retakes panel before 2026-11-18). A retake plan waiting for an answer shows on
+its card and in the open item, with the replies so far: **Apply**, **Change it** (asks what it
+should do instead) and **Cancel** ([Review](Review#retake-plans)). When Waiting is empty it says "Nothing
 waiting" and when the next upload goes out.
 
 It works from the keyboard:
