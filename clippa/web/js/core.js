@@ -8,7 +8,9 @@ const KIND = { pick: "Clip", short: "Short", segment: "Segment", compilation: "C
 const DEC = { pending: "waiting", changes_requested: "changes", approved: "approved", rejected: "rejected" };
 let STATE = null, TAB = "waiting", SHOW = "", KINDF = "", Q = "", BUSY = new Set(), OPEN = null;
 let ST = "", FROM = "", TO = "", SORT = "", THITS = {}, THQ = "", PICK = new Set(), LASTPICK = null;
-let VISIBLE = [], SEL = null, SEL_AT = 0;  // the queue in display order; the keyboard's item
+let GROUP = "", FOLDED = new Set();  // #325: the queue one stream at a time; streams folded (open, on a phone)
+let VISIBLE = [], SEL = null, SEL_AT = 0;  // the queue's cards in display order; the keyboard's item
+let NAV = [];  // what J/K step through: VISIBLE, and the open item where its stream is folded
 const PHONE = matchMedia("(max-width: 700px)");
 
 function mmss(s) { if (s == null) return ""; s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
@@ -332,7 +334,7 @@ function searchTranscripts() {
 }
 function saveHash() {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries({ tab: TAB === "waiting" ? "" : TAB, show: SHOW, kind: KINDF, q: Q, st: ST, from: FROM, to: TO, sort: SORT })) if (v) p.set(k, v);
+  for (const [k, v] of Object.entries({ tab: TAB === "waiting" ? "" : TAB, show: SHOW, kind: KINDF, q: Q, st: ST, from: FROM, to: TO, sort: SORT, group: GROUP })) if (v) p.set(k, v);
   const was = new URLSearchParams(location.hash.slice(1));  // an investigation link (investigate.js) stays
   for (const k of ["inv", "run", "lead"]) if (was.get(k)) p.set(k, was.get(k));
   const h = p.toString();
@@ -343,6 +345,7 @@ function loadHash() {
   TAB = TABS[p.get("tab")] ? p.get("tab") : "waiting"; SHOW = p.get("show") || ""; KINDF = p.get("kind") || "";
   Q = p.get("q") || ""; ST = p.get("st") || ""; FROM = p.get("from") || ""; TO = p.get("to") || "";
   SORT = Object.hasOwn(SORTS, p.get("sort") || "") ? p.get("sort") || "" : "";
+  GROUP = Object.hasOwn(GROUPS, p.get("group") || "") ? p.get("group") || "" : "";
   if (Q) searchTranscripts();
 }
 window.addEventListener("hashchange", () => { loadHash(); if (STATE) renderQueue(); });
@@ -360,13 +363,28 @@ const SORTS = { "": ["Newest stream", newest], old: ["Oldest stream", (a, b) => 
   long: ["Longest", (a, b) => (b.duration_s || 0) - (a.duration_s || 0) || newest(a, b)],
   short: ["Shortest", (a, b) => (a.duration_s || Infinity) - (b.duration_s || Infinity) || newest(a, b)],  // no length: last
   kind: ["Kind", (a, b) => Object.keys(KIND).indexOf(a.kind) - Object.keys(KIND).indexOf(b.kind) || newest(a, b)] };
+const GROUPS = { "": "One list", stream: "By stream" };
+// a stream's header is folded by a tap; on a phone they start folded, so FOLDED holds the open ones there
+const folded = s => PHONE.matches !== FOLDED.has(s);
+PHONE.addEventListener("change", () => { FOLDED.clear(); if (STATE && GROUP) renderQueue(); });  // each width starts from its own default
+function groupHead(s, its, all) {
+  const i = its[0], w = all.filter(x => x.stream === s && x.decision === "pending").length, f = folded(s);
+  const title = (STATE.streams || []).find(x => x.id === s)?.title || "";
+  return `<button class="ghead ${f ? "folded" : ""}" data-fold="${esc(s)}" aria-expanded="${!f}" title="${esc(title || s)}">${ic("down")}
+    ${showTag(i.show, i.show_name)}<b>${esc((i.date || "").slice(5) || s)}</b><span class="gn">${its.length} item${its.length === 1 ? "" : "s"}${w ? ` · ${w} waiting` : ""}</span>${title ? `<i class="gt">${esc(title)}</i>` : ""}</button>`;
+}
+function grouped(items) {  // [stream, its items] in the queue's order: a stream sits where its first item would
+  const g = new Map();
+  for (const i of items) { if (!g.has(i.stream)) g.set(i.stream, []); g.get(i.stream).push(i); }
+  return [...g];
+}
 const TAB_LABEL = { waiting: "Waiting", changes: "Changes", approved: "Approved", live: "Uploaded", rejected: "Rejected", all: "All", retakes: "Retakes" };
 // Show, kind, status, order and dates sit behind one Filters button; what is on shows as chips.
 let FOPEN = false;
 function filterChips() {
   const show = STATE.shows.find(s => s.key === SHOW);
   return [[SHOW, "show", show ? show.name : SHOW], [KINDF, "kind", (KIND[KINDF] || KINDF) + "s"], [ST, "st", STATUS_LABEL[ST] || ST],
-    [SORT, "sort", SORTS[SORT]?.[0]], [FROM, "from", "from " + FROM], [TO, "to", "to " + TO]].filter(([v]) => v);
+    [SORT, "sort", SORTS[SORT]?.[0]], [GROUP, "group", GROUPS[GROUP]], [FROM, "from", "from " + FROM], [TO, "to", "to " + TO]].filter(([v]) => v);
 }
 
 function renderQueue() {
@@ -392,22 +410,27 @@ function renderQueue() {
        <select id="kindSel"><option value="">All kinds</option>${Object.entries(KIND).map(([k, v]) => `<option value="${k}" ${KINDF === k ? "selected" : ""}>${v}s</option>`).join("")}</select>
        <select id="stSel"><option value="">Any status</option>${Object.keys(STATUS).map(k => `<option value="${k}" ${ST === k ? "selected" : ""}>${STATUS_LABEL[k]}</option>`).join("")}</select>
        <select id="sortSel" aria-label="Sort the queue" title="Order">${Object.entries(SORTS).map(([k, [l]]) => `<option value="${k}" ${SORT === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+       <select id="groupSel" aria-label="Group the queue" title="One list, or one stream at a time">${Object.entries(GROUPS).map(([k, l]) => `<option value="${k}" ${GROUP === k ? "selected" : ""}>${l}</option>`).join("")}</select>
        <label class="dl">From <input type="date" class="date" id="fromD" value="${esc(FROM)}" title="Streams from this day"></label>
        <label class="dl">To <input type="date" class="date" id="toD" value="${esc(TO)}" title="...to this day"></label>
        ${chips.length ? `<button class="btn" data-unfilter="all">Clear all</button>` : ""}</div>`;
   }
   const byRetake = (a, b) => (RETAKEN.get(b.ref)?.at || "").localeCompare(RETAKEN.get(a.ref)?.at || "");
   const items = base.filter(TABS[TAB]).sort(TAB === "retakes" && !SORT ? byRetake : SORTS[SORT][1]);
-  VISIBLE = items.map(i => i.ref);
-  if (SEL && !VISIBLE.includes(SEL)) SEL = VISIBLE[Math.min(SEL_AT, VISIBLE.length - 1)] || null;  // acted on: the next one
-  SEL_AT = SEL ? VISIBLE.indexOf(SEL) : 0;
+  const groups = GROUP === "stream" ? grouped(items) : null;
+  // J/K, Select shown and bulk actions skip a folded stream's items; J/K go on from the open one
+  VISIBLE = (groups ? groups.flatMap(([s, its]) => folded(s) ? [] : its) : items).map(i => i.ref);
+  NAV = (groups ? groups.flatMap(([s, its]) => folded(s) ? its.filter(i => i.ref === OPEN) : its) : items).map(i => i.ref);
+  if (SEL && !NAV.includes(SEL)) SEL = NAV[Math.min(SEL_AT, NAV.length - 1)] || null;  // acted on: the next one
+  SEL_AT = SEL ? NAV.indexOf(SEL) : 0;
   // a retake at work shows on every tab, as the Retakes panel did; the month's cost on the Retakes tab
   const rs = TAB === "retakes" || STATE.health.retake_running ? retakeSub() : "";
   $("#queueSub").textContent = `${items.length} shown` + (rs ? " · " + rs : "")
     + (Q.trim().length >= 3 && THQ !== Q ? " · searching transcripts…" : "");
   renderBulk(); saveHash();
   $("#vnQueue").textContent = STATE.counts.pending || "";
-  $("#grid").innerHTML = items.map(card).join("") || emptyQueue(base);
+  $("#grid").innerHTML = (groups ? groups.map(([s, its]) => groupHead(s, its, base) + (folded(s) ? "" : its.map(card).join(""))).join("")
+    : items.map(card).join("")) || emptyQueue(base);
 }
 function emptyQueue(base) {  // all caught up: say what goes out next rather than show an empty grid
   if (TAB === "retakes") return `<div class="empty">No retakes yet. Ask for changes with a note and Clippa re-cuts the item.</div>`;
@@ -417,12 +440,16 @@ function emptyQueue(base) {  // all caught up: say what goes out next rather tha
 }
 
 function card(i) {
+  // #325: a Short's card is phone-shaped and shows the Short itself (a still with its captions), not its cover
   const vertical = i.kind === "short";
-  const media = i.thumbnail_url ? `<img loading="lazy" src="${i.thumbnail_url}" alt="">`
-    : i.video_url ? `<video muted preload="${PHONE.matches ? "none" : "metadata"}" src="${i.video_url}#t=3"></video>` : "";
+  // (the war room makes the still for Shorts waiting for review; a phone shows the cover until then, sparing its data)
+  const still = vertical ? i.poster_url || (PHONE.matches ? i.thumbnail_url : "") : i.thumbnail_url;
+  const media = still ? `<img loading="lazy" src="${still}" alt="">`
+    : i.video_url ? `<video muted preload="${PHONE.matches ? "none" : "metadata"}" src="${i.video_url}#t=${vertical ? 2.5 : 3}"></video>`
+    : i.thumbnail_url ? `<img loading="lazy" src="${i.thumbnail_url}" alt="">` : "";
   const sched = i.scheduled ? `${ic("clock")}${new Date(i.scheduled).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : i.publish_at ? `${ic("pin")}${esc(i.publish_at)}` : "";
   const hit = THQ === Q && THITS[i.ref] && !textOf(i).includes(Q.toLowerCase().split(/\s+/)[0]) ? THITS[i.ref] : "";
-  return `<div class="card ${BUSY.has(i.ref) ? "busy" : ""} ${SEL === i.ref ? "sel" : ""} ${PICK.has(i.ref) ? "picked" : ""}" data-ref="${esc(i.ref)}">
+  return `<div class="card ${vertical ? "vertical" : ""} ${BUSY.has(i.ref) ? "busy" : ""} ${SEL === i.ref ? "sel" : ""} ${PICK.has(i.ref) ? "picked" : ""}" data-ref="${esc(i.ref)}">
     <div class="thumb ${vertical ? "vertical" : ""}" data-open="${esc(i.ref)}">${media}
       <span class="kind ${esc(i.kind)}">${esc(KIND[i.kind] || i.kind)}</span>
       <span class="state ${esc(i.decision)}">${esc(DEC[i.decision] || i.decision)}${i.hold ? " · held" : ""}</span>

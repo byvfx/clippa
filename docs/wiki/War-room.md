@@ -93,6 +93,11 @@ Each card shows its show as a small tag in that show's colour, the same colour o
 (`--show-1` to `--show-6` in each look, in `[shows]` order; a show not in `[shows]` is grey), and
 the title without its "SHOW NAME |" prefix, which the tag already says (hover for the full title).
 
+A Short's card is phone-shaped: a 9:16 still of the Short itself, captions burned in as they'll go
+out, with its words beside it, rather than its cover. The war room makes the still (`lowres/<key>.jpg`
+beside the preview, from its low-res copy, 2.5 s in) for each Short waiting for review, with the
+low-res copies; until it's there, a desktop shows the video's frame and a phone its cover, if it has one.
+
 The tabs along the top are Waiting, Changes, Approved, Uploaded, Rejected, All and **Retakes**:
 the items with a retake, newest first, each card with its last note, when it ran, what it cost and
 what it did (the Retakes panel before 2026-11-18). When Waiting is empty it says "Nothing
@@ -132,15 +137,23 @@ link where the disk allows, so it costs nothing; a copy otherwise) and a copy of
 revision with no retake behind it (made before 2026-12, or by a re-cut since) is compared with
 the one before it, fetched from Kitsu the first time and kept there too.
 
+In the open item, **Note here** pauses the video and starts a line of the retake note at that
+moment (`0:12 — `; on a phone, play it, tap the scrubber, then Note here). Each pinned line is a
+mark under the video, amber for the note being written and grey for the last one sent; click
+one to go there. The retake planner uses the times ([Review](Review#decisions)).
+
 <kbd>Tab</kbd> reaches the card titles, schedule slots and live chips too; <kbd>Enter</kbd> or
 <kbd>Space</kbd> opens them. The card buttons name their key on hover.
 
 The search box looks through every stream's titles, descriptions, topics and hashtags, and
-what is said in each video (its captions). Show, kind, status, order and dates sit behind
+what is said in each video (its captions). Show, kind, status, order, grouping and dates sit behind
 **Filters**; each one that is on shows as a chip beside it (× clears it, "Clear all" clears them
 all), and they combine with the search. The queue is newest stream first; the order filter sorts
-by score, length or kind instead. The view,
-order included, is in the page's URL, so it can be bookmarked.
+by score, length or kind instead. **By stream** groups it one stream at a time: a header per
+stream (its show, day, how many items and how many are waiting, and its title), its items under
+it in the queue's order. A tap on the header folds it; on a phone they start folded. <kbd>J</kbd> /
+<kbd>K</kbd> and Select shown skip a folded stream. The view, order and grouping included, is in
+the page's URL, so it can be bookmarked.
 
 Tick items (shift-click for a range, "Fill the gaps" on a phone, or "Select shown") to approve, reject, hold, release,
 pin, reopen or send the same retake note to all of them, or to find and replace in their

@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import time
@@ -235,6 +236,100 @@ def context(cfg: dict, sdir: Path, key: str, st: dict, row: dict) -> str:
     return "\n".join(lines)
 
 
+# #326: a line of a note that starts with a time is pinned to that moment of the video, as
+# the war room's Note here writes it ("0:12 — cut here"); typed by hand in Kitsu or Discord too.
+PIN = re.compile(r"^\s*(?:(\d+):)?(\d{1,2}):(\d{2}(?:\.\d+)?)\b\s*(?:[—–-]+|:)?\s*(.*?)\s*$")
+
+
+def pins(note: str) -> list[tuple[float, str]]:
+    """(seconds into the video, what it says) for each line of the note pinned to a moment."""
+    out = []
+    for line in (note or "").splitlines():
+        m = PIN.match(line)
+        if m and not re.match(r"(?i)[ap]\.?m\b", m.group(4)):   # "10:30 pm": a time of day
+            h, mi, s, text = m.groups()
+            out.append((int(h or 0) * 3600 + int(mi) * 60 + float(s), text))
+    return out
+
+
+PAST_END = -1.0   # stream_time: the time is past the video's end
+
+
+def compilation_timeline(sdir: Path, side: dict, preview: Path | None) -> list[list[float]]:
+    """[stream start, end, offset] per part of the compilation as the reviewer saw it. The cut
+    (its sidecar's parts) stops each part where the next one's file begins; its review preview,
+    when review.render_previews joined the segments' own previews, plays every segment file
+    whole, so back-to-back segments replay their keyframe lead-ins and it runs longer. The
+    preview's length says which it is (a preview made again to fit the upload size is the cut's)."""
+    parts = [list(p) for p in side.get("parts") or []]
+    segs = {}
+    for f in (sdir / "segments").glob("*.json"):
+        d = jsonstate.read_or(f, {})
+        if isinstance(d, dict):
+            segs[d.get("id")] = d
+    whole, t = [], 0.0
+    for sid in side.get("segments") or []:
+        s = segs.get(sid) or {}
+        a, b = s.get("cut_start_s", s.get("start_s")), s.get("end_s")
+        if not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+            return parts
+        whole.append([a, b, round(t, 3)])
+        t += b - a
+    if not whole or not preview or not preview.is_file():
+        return parts or whole
+    from .media import duration
+
+    try:
+        d = duration(preview)
+    except Exception:  # noqa: BLE001 - an unreadable preview: the cut's own timeline
+        return parts or whole
+    cut = sum(b - a for a, b, _ in parts) if parts else None
+    return whole if cut is None or abs(d - t) < abs(d - cut) else parts
+
+
+def stream_time(sdir: Path, st: dict, v: float, preview: Path | None = None) -> float | None:
+    """Time v into the item's video on the stream's clock, from its cut sidecar: where its file
+    starts (a segment's keyframe lead-in included), through a Short's cut pauses and a
+    compilation's parts (as preview, the video the reviewer watched, has them). PAST_END past the end; None when the sidecar can't say."""
+    side = jsonstate.read_or(sdir / Path(st["file"].replace("\\", "/")).with_suffix(".json"), {})
+    if not isinstance(side, dict):
+        return None
+    if st["kind"] == "compilation":
+        parts = compilation_timeline(sdir, side, preview)
+        for a, b, off in parts:
+            if v < off + (b - a):
+                return round(a + max(0.0, v - off), 3)
+        return PAST_END if parts else None
+    start = side.get("cut_start_s", side.get("in_s", side.get("start_s")))
+    end = side.get("out_s", side.get("end_s"))
+    if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
+        return None
+    pauses = (side.get("tightened") or {}).get("pauses") or []
+    if pauses:
+        from .tighten import Timeline
+
+        v = Timeline(pauses, end - start).source(v)
+    return round(start + v, 3) if start + v <= end + 0.5 else PAST_END
+
+
+def pinned_lines(sdir: Path, st: dict, note: str, preview: Path | None = None) -> list[str]:
+    """The note's pinned moments for the planner, each on both clocks, so it needn't work out
+    where "here" is."""
+    from .timefmt import clock
+
+    out = []
+    for v, text in pins(note):
+        t = stream_time(sdir, st, v, preview)
+        where = ("its stream time is unknown" if t is None else "past the end of the video" if t == PAST_END
+                 else f"{t:.1f} s in the stream")
+        out.append(f"- {clock(v)} into the video = {where}: {text or '(no words)'}")
+    if not out:
+        return []
+    return ["", "Moments the reviewer pinned (they paused the video there and wrote this; the "
+            "stream time is exact, so use it, snapped to the nearest line, rather than guessing "
+            "where the note means):", *out]
+
+
 def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str) -> tuple[dict, float]:
     from .llm import Claude
     from .prompts import Prompts
@@ -248,7 +343,8 @@ def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str) -> tup
         schema["properties"]["layout"] = {"anyOf": [{"type": "null"}, {
             "type": "string", "enum": list(layouts_of(cfg["shorts"]))}]}
     claude = Claude(cfg)
-    user = context(cfg, sdir, key, st, row) + f"\n\nReviewer's retake note:\n{note}"
+    user = "\n".join([context(cfg, sdir, key, st, row), *pinned_lines(sdir, st, note, sdir / "review" / f"{key}.mp4")]) \
+        + f"\n\nReviewer's retake note:\n{note}"
     out, meta = claude.json_call(rc["model"], prompts.get("retake"), user, schema, rc["effort"])
     if out is None:
         out = {"summary": "", "trim": None, "layout": None, "title": None, "description": None,
