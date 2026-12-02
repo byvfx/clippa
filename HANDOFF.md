@@ -198,7 +198,7 @@ the callback's OSError), so don't chase it again.
   (11/15/18/20, the 4-a-day test since 11-19; 9 before: 09/11/13/15/16/18/19/20/21) and 9 segments (08/10/12/13/14/17/19/21/22;
   13/19/21 added 11-29 when 20 approved Kino segments went stale with no free slot), `stale_days = 4` (3 before;
   backup `backups/clipper.toml.before_segment_slots_2026-11-29`). Back to 9 Shorts means taking 13/19/21 out of segments, compilation 23:00 for big-story nights only (`docs/big-story.toml` into the stream's
-  config.toml). If good items still go stale, more segment slots come before a higher `stale_days`.
+  config.toml). If good items still go stale, it is a check-in call: more segment slots or a higher `stale_days`.
 - **Chud overnight test: over (11-20).** All 71 chud segments pinned 23:00-07:00 went out on time with no `uploadLimitExceeded`
   (peak 7,203 units a day); caps back to 15 (`backups/clipper.toml.before_chud_overnight_end_2026-11-20`); more than 15 is the user's
   call. The 71 carry `captions_error = "deferred: ..."` for the hourly backfill from spare quota (400 units each, a week or two); drop
