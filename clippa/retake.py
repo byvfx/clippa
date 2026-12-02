@@ -147,6 +147,19 @@ YES = _said("apply|apply it|yes|yep|yeah|sure|go|go ahead|ok|okay|do it|looks go
 NO = _said("cancel|cancel it|no|nope|never ?mind|stop|leave it|drop it|forget it")
 
 
+# #306: a reject whose reason asks for a fix ("say PPP, not Andy") is offered as a retake instead
+FIX = re.compile(r"(?i)\b(?:say|should(?:n't)?|instead|cut|trim|start|starts|end|ends|earlier|later|sooner|"
+                 r"title|cover|thumb(?:nail)?|words?|caption|layout|crop|spell(?:ed|ing)?|typo|rename|shorter|"
+                 r"longer|tighter|change|fix|remove|drop the|add|wrong name|misspel\w*|cuts? off|too long|"
+                 r"too short)\b")
+
+
+def reads_like_a_fix(reason: str) -> bool:
+    """A reject's reason that names something a retake could change (the cut, the title, the
+    cover), not why the moment isn't worth a video."""
+    return bool(FIX.search(reason or ""))
+
+
 def _kitsu_note(cfg: dict, sdir: Path, key: str, text: str) -> None:
     """A [clippa] note on the item's task, keeping its status; printed, not raised, when Kitsu
     is down (the plan is in retakes.json either way)."""

@@ -342,3 +342,14 @@ def test_a_trim_plan_carries_its_preview(stream, monkeypatch):
     retake.answer(cfg, sdir, KEY, "change", "Brandon", "a bit more")
     retake.run(cfg, sync=False)
     assert asked[-1][0] == "n1.1"
+
+
+# ---------- #306: a reject with a fixable reason is offered as a retake ----------
+
+def test_a_reject_reason_that_reads_like_a_fix():
+    assert retake.reads_like_a_fix("say PPP, not Andy")
+    assert retake.reads_like_a_fix("Starts too late, the setup is missing")
+    assert retake.reads_like_a_fix("wrong name in the title")
+    assert not retake.reads_like_a_fix("not funny")
+    assert not retake.reads_like_a_fix("we already posted this moment")
+    assert not retake.reads_like_a_fix("")

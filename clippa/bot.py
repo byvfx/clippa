@@ -74,6 +74,7 @@ FORMS = {  # action: (modal title, field label, required, max length, multiline)
     "pin": ("Pin release time", "YYYY-MM-DD HH:MM, or a date; empty unpins", False, 16, False),
     "thumbtext": ("Thumbnail text", "2-4 words on the thumbnail", True, 40, False),
     "rtchange": ("Change the retake plan", "What should it do instead?", True, 1000, True),
+    "rtfix": ("Make it a retake instead", "What should change?", True, 1000, True),   # #306: after a reject
 }
 RETAKE_ANSWERS = {"rtapply": "apply", "rtchange": "change", "rtcancel": "cancel",   # #306: a plan's buttons
                   "rtundo": "undo"}   # and a retake card's Undo
@@ -682,11 +683,11 @@ class Bot(discord.Client):
             return
         if action in FORMS:
             default = ""
-            if action in ("pin", "thumbtext"):
+            if action in ("pin", "thumbtext", "rtfix"):
                 try:
                     item = actions.resolve(self.cfg, ref)
                     row = actions.describe(self.cfg, item.stream_dir)[item.key]
-                    default = row[{"pin": "publish_at", "thumbtext": "thumb_text"}[action]]
+                    default = row[{"pin": "publish_at", "thumbtext": "thumb_text", "rtfix": "comment"}[action]]
                 except (ClipperError, KeyError):
                     pass
             await interaction.response.send_modal(Form(self, action, ref, default[:100]))
@@ -717,6 +718,9 @@ class Bot(discord.Client):
         if action in RETAKE_ANSWERS:
             await self.retake_answer(interaction, RETAKE_ANSWERS[action], ref, text, who)
             return
+        offered = action == "rtfix"   # #306: the reject's offer, on a message of its own
+        if offered:
+            action = "changes"
         try:
             row, note = await self.blocking(self.do, action, ref, text, who)
         except UserError as e:
@@ -726,7 +730,7 @@ class Bot(discord.Client):
             await interaction.followup.send(note, ephemeral=True)
             return
         embed, _ = notify.card(row)
-        if interaction.message:
+        if interaction.message and not offered:
             kwargs = {}
             thumb = action == "thumbtext" and row["thumbnail"] is not None
             if thumb:  # the re-rendered .jpg in place of the old one, preview kept
@@ -750,6 +754,14 @@ class Bot(discord.Client):
                 note += "; Clippa is working on it and will post the new version here"
             except ClipperError as e:
                 note += f"; retake not started ({e}); serve's next check will"
+        if action == "reject" and row.get("retake_offer"):   # #306: a reason that reads like a fix
+            view = discord.ui.View(timeout=None)
+            view.add_item(CardButton("rtfix", row["short"], label="Make it a retake instead",
+                                     style=discord.ButtonStyle.primary))
+            await interaction.followup.send(f"{verb} `{row['short']}` in Kitsu{note}. The reason reads like "
+                                            "something a retake could fix: make it one instead?",
+                                            view=view, ephemeral=True)
+            return
         await interaction.followup.send(f"{verb} `{row['short']}` in Kitsu{note}.", ephemeral=True)
 
 

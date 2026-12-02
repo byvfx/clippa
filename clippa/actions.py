@@ -647,6 +647,7 @@ def describe(cfg: dict, sdir: Path, gazu=None, links: bool = True) -> dict[str, 
     autos = (review_auto.verdicts(cfg, sdir, state=state, decisions=decisions, checks=checks)
              if cfg["review"]["auto_approve"] else {})
     limit, flagged = _segment_flags(cfg, sdir)
+    from . import retake as retake_mod
     from .notify import is_resplit
 
     ls = review.Listing()
@@ -700,6 +701,9 @@ def describe(cfg: dict, sdir: Path, gazu=None, links: bool = True) -> dict[str, 
             "auto_at": v.at.isoformat(timespec="seconds") if v and v.at else "",
             "resplit": flag,
             "resplit_limit_s": limit if flag else 0,
+            # #306: a reject whose reason reads like a fix: "make it a retake instead?"
+            "retake_offer": r.get("decision") == "rejected" and not (entry and entry.get("status") == "uploaded")
+            and retake_mod.reads_like_a_fix(r.get("comment", "")),
         }
     from . import music
 
