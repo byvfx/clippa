@@ -890,7 +890,8 @@ clip_order = "score"           # score (best first) or stream (oldest stream fir
 mix_shows = true              # shows take turns for slots of each kind; false = one queue, oldest stream first
 # Backfill (#483): slots still free after everything current go to leftovers that scored
 # well, best first: stale items, and over-budget ones once their stream's window has closed.
-# For quiet weeks, e.g. while only one show records. Compilations are never backfilled.
+# For quiet weeks, e.g. while only one show records. Compilations are never backfilled, nor a
+# segment whose compilation has a slot. Global: read here only, not per show or stream.
 backfill = false
 backfill_min_short = 6         # Shorts and clips: Kitsu Score at least this
 backfill_min_segment = 4       # segments: model score at least this (#258; unscored ones stay out)

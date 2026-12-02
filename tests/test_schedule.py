@@ -363,3 +363,13 @@ def test_backfill_keeps_its_slot_on_a_rerun(sc):
 def test_number():
     assert schedule.number("6.5") == 6.5 and schedule.number(7) == 7.0
     assert schedule.number("") is None and schedule.number(None) is None and schedule.number("x") is None
+
+
+def test_backfill_skips_a_segment_its_compilation_went_without(sc):
+    sc = bf(sc, horizon_days=5, compilation_days=["sat"])
+    items = [item("s/a", score=5, budget=1, backfill_score=8),
+             item("s/b", score=1, budget=1, backfill_score=8),                 # over, never stale
+             item("s/comp", "compilation", segment_keys=["s/a", "s/b"])]
+    _, skipped, when = plan(items, sc)
+    assert "s/comp" in when and "s/b" not in when
+    assert skipped["s/b"] == "over the stream's segment budget (1)"

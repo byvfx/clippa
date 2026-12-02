@@ -579,12 +579,18 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
     backfill_min_segment or more by their model score (none: left out), from streams no
     older than backfill_max_age_days (0: any age). Best score first, then the newest stream;
     shows take turns with mix_shows. A slot given on an earlier run is kept while it is
-    still ahead and the item still qualifies. Returns skipped without the ones placed."""
+    still ahead and the item still qualifies. A segment in a compilation that has a slot
+    stays out: the compilation went on without it. The keys are global ([schedule] only).
+    Returns skipped without the ones placed."""
     floor = {"clip": sc["backfill_min_short"], "short": sc["backfill_min_short"],
              "segment": sc["backfill_min_segment"]}
     oldest = now - timedelta(days=sc["backfill_max_age_days"]) if sc["backfill_max_age_days"] else None
+    # a compilation placed without a segment it holds counted on that one never going
+    in_comp = {k for it in items if it["kind"] == "compilation" and it["key"] in p
+               for k in it.get("segment_keys", [])}
     pool = [it for it in items
-            if it["kind"] in floor and it["key"] not in p and not it.get("bad") and leftover(it, now)
+            if it["kind"] in floor and it["key"] not in p and it["key"] not in in_comp
+            and not it.get("bad") and leftover(it, now)
             and it.get("backfill_score") is not None and it["backfill_score"] >= floor[it["kind"]]
             and (oldest is None or it["stream_start"] >= oldest)]
     for it in list(pool):
