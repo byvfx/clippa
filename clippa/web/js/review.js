@@ -373,7 +373,7 @@ function fillModalState(i, fields) {
   if (!i || !$("#mActs")) return;
   refreshMusic(i);
   $("#mState").className = `state ${i.decision}`; $("#mState").textContent = (DEC[i.decision] || i.decision) + (i.hold ? " · held" : "");
-  const r = esc(i.ref), queued = VISIBLE.includes(i.ref);
+  const r = esc(i.ref), queued = NAV.includes(i.ref);
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
     + (i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${r}" title="Approve, then the next item (A)">${ic("check")}Approve</button>` : `<button class="btn" data-act="reopen" data-ref="${r}">${ic("reopen")}Reopen</button>`)
     + `<button class="btn warn" data-act="changes" data-ref="${r}" title="Retake note (C)" aria-label="Retake note">${ic("edit")}</button>`

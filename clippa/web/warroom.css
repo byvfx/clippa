@@ -260,7 +260,7 @@ input.search { margin-left: auto; width: 180px; }
 .thumb { position: relative; aspect-ratio: 16/9; background: #05070a; color: #e6e9ee; cursor: pointer; overflow: hidden; }
 .thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* #325: a Short's card is phone-shaped: the Short (a still with its captions) beside its words */
-.card.vertical { display: grid; grid-template-columns: 40% 1fr; grid-template-rows: 1fr auto; }
+.card.vertical { display: grid; grid-template-columns: 40% minmax(0, 1fr); grid-template-rows: 1fr auto; }
 .card.vertical .thumb { aspect-ratio: 9/16; }
 .card.vertical .acts { grid-column: 1 / -1; padding-top: 9px; }
 .card.vertical .thumb .state { top: 31px; right: auto; left: 7px; }  /* under the kind: a narrow Short has no room beside it */

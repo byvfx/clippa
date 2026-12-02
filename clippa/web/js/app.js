@@ -84,10 +84,10 @@ function showKeys() {
 $("#keysBtn").onclick = showKeys;
 
 function move(d) {
-  if (!VISIBLE.length) return;
-  const at = VISIBLE.indexOf(OPEN || SEL);
+  if (!NAV.length) return;
+  const at = NAV.indexOf(OPEN || SEL);
   if (OPEN && at < 0) return;  // opened from the schedule: not in the queue list
-  const to = VISIBLE[at < 0 ? 0 : Math.max(0, Math.min(VISIBLE.length - 1, at + d))];
+  const to = NAV[at < 0 ? 0 : Math.max(0, Math.min(NAV.length - 1, at + d))];
   if (OPEN && to !== OPEN && !discardOk()) return;
   SEL = to;
   renderQueue();
@@ -100,7 +100,7 @@ function keyAct(key, ref) {
   if (key === "a") {
     if (i.decision === "approved") return toast("Already approved.");
     if (OPEN && !discardOk()) return;  // approving moves on to the next item
-    const at = VISIBLE.indexOf(ref), next = VISIBLE[at + 1] || VISIBLE[at - 1];
+    const at = NAV.indexOf(ref), next = NAV[at + 1] || NAV[at - 1];
     act(ref, "approve");
     if (OPEN) { if (next && next !== ref) { SEL = next; openModal(next, true); } else closeModal(true); }
   } else if (key === "u") { if (i.decision === "approved") act(ref, "reopen"); else toast("Only approved items reopen."); }

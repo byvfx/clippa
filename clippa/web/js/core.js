@@ -9,7 +9,8 @@ const DEC = { pending: "waiting", changes_requested: "changes", approved: "appro
 let STATE = null, TAB = "waiting", SHOW = "", KINDF = "", Q = "", BUSY = new Set(), OPEN = null;
 let ST = "", FROM = "", TO = "", SORT = "", THITS = {}, THQ = "", PICK = new Set(), LASTPICK = null;
 let GROUP = "", FOLDED = new Set();  // #325: the queue one stream at a time; streams folded (open, on a phone)
-let VISIBLE = [], SEL = null, SEL_AT = 0;  // the queue in display order; the keyboard's item
+let VISIBLE = [], SEL = null, SEL_AT = 0;  // the queue's cards in display order; the keyboard's item
+let NAV = [];  // what J/K step through: VISIBLE, and the open item where its stream is folded
 const PHONE = matchMedia("(max-width: 700px)");
 
 function mmss(s) { if (s == null) return ""; s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
@@ -417,10 +418,11 @@ function renderQueue() {
   const byRetake = (a, b) => (RETAKEN.get(b.ref)?.at || "").localeCompare(RETAKEN.get(a.ref)?.at || "");
   const items = base.filter(TABS[TAB]).sort(TAB === "retakes" && !SORT ? byRetake : SORTS[SORT][1]);
   const groups = GROUP === "stream" ? grouped(items) : null;
-  // J/K and Select shown skip a folded stream's items, but for the open one, so J/K go on from it
-  VISIBLE = (groups ? groups.flatMap(([s, its]) => folded(s) ? its.filter(i => i.ref === OPEN) : its) : items).map(i => i.ref);
-  if (SEL && !VISIBLE.includes(SEL)) SEL = VISIBLE[Math.min(SEL_AT, VISIBLE.length - 1)] || null;  // acted on: the next one
-  SEL_AT = SEL ? VISIBLE.indexOf(SEL) : 0;
+  // J/K, Select shown and bulk actions skip a folded stream's items; J/K go on from the open one
+  VISIBLE = (groups ? groups.flatMap(([s, its]) => folded(s) ? [] : its) : items).map(i => i.ref);
+  NAV = (groups ? groups.flatMap(([s, its]) => folded(s) ? its.filter(i => i.ref === OPEN) : its) : items).map(i => i.ref);
+  if (SEL && !NAV.includes(SEL)) SEL = NAV[Math.min(SEL_AT, NAV.length - 1)] || null;  // acted on: the next one
+  SEL_AT = SEL ? NAV.indexOf(SEL) : 0;
   // a retake at work shows on every tab, as the Retakes panel did; the month's cost on the Retakes tab
   const rs = TAB === "retakes" || STATE.health.retake_running ? retakeSub() : "";
   $("#queueSub").textContent = `${items.length} shown` + (rs ? " · " + rs : "")
