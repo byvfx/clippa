@@ -25,7 +25,7 @@ runs as a pipeline stage. Clippa also takes videos you already have.
 - **Reviewing (#325, #326, #327):** phone-shaped Short cards and the queue grouped by stream.
   Notes can be pinned to a moment of the video, and a retake can be compared with the cut before
   it, side by side.
-- **Music (#396):** `clippa music` finds the music in segments. The cut mutes, erases or replaces
+- **Music (#396):** `clippa music` finds the music in segments. The cut mutes or erases
   it, the review check holds a known song, and the war room's Music list sets a fix by hand.
   `clippa songs learn` and `clippa claims import` teach it from YouTube's claims.
 - **Bringing your own video:** `clippa fetch` takes a file, several files or a folder, with
