@@ -17,6 +17,7 @@ from .data import media_url
 from .review import checked_ref
 
 log = logging.getLogger("clippa.warroom")
+KITSU_S = 60   # each Kitsu connect and wait for data, fetching an older revision
 
 
 def last_retake(sdir: Path, key: str) -> dict:
@@ -36,20 +37,21 @@ def kitsu_before(cfg: dict, sdir: Path, key: str, st: dict, rev: int) -> tuple[P
         return kept, rev - 1
     if not st.get("task_id"):
         return None
-    gazu = review.connect(for_stream(cfg, sdir)["review"])
-    files = [f for f in gazu.files.get_all_preview_files_for_task(st["task_id"])
-             if isinstance(f.get("revision"), int) and f["revision"] < rev and f.get("extension") == "mp4"]
-    if not files:
-        return None
-    f = max(files, key=lambda f: (f["revision"], f.get("created_at") or ""))
-    dst = folder / f"{key}.r{f['revision']}.mp4"
-    folder.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f"{dst.name}.{uuid.uuid4().hex[:8]}.tmp")   # two pages at once: one file each
-    try:
-        gazu.files.download_preview_movie(f, str(tmp))
-        tmp.replace(dst)
-    finally:
-        tmp.unlink(missing_ok=True)
+    with review.kitsu_deadline(KITSU_S):   # a stalled Kitsu fails the request, not holds it
+        gazu = review.connect(for_stream(cfg, sdir)["review"])
+        files = [f for f in gazu.files.get_all_preview_files_for_task(st["task_id"])
+                 if isinstance(f.get("revision"), int) and f["revision"] < rev and f.get("extension") == "mp4"]
+        if not files:
+            return None
+        f = max(files, key=lambda f: (f["revision"], f.get("created_at") or ""))
+        dst = folder / f"{key}.r{f['revision']}.mp4"
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(f"{dst.name}.{uuid.uuid4().hex[:8]}.tmp")   # two pages at once: one file each
+        try:
+            gazu.files.download_preview_movie(f, str(tmp))
+            tmp.replace(dst)
+        finally:
+            tmp.unlink(missing_ok=True)
     return dst, f["revision"]
 
 
@@ -92,7 +94,7 @@ def compare_get(cfg: dict, ref: str) -> dict:
     side's video (and cover) url, revision, cut, length and title."""
     item = actions.resolve(cfg, checked_ref(ref))
     sdir, key, st = item.stream_dir, item.key, item.state
-    row = actions.describe(cfg, sdir)[key]
+    row = actions.describe(cfg, sdir, links=False)[key]   # files only: no Kitsu unless a revision is missing
     rev = row.get("revision")
     h = last_retake(sdir, key)
     if h.get("revision") not in (None, rev):   # a later revision came from something else (a re-cut)
@@ -105,11 +107,11 @@ def compare_get(cfg: dict, ref: str) -> dict:
     if not before["video_url"] and isinstance(rev, int) and rev > 1:
         try:
             got = kitsu_before(cfg, sdir, key, st, rev)
-        except ClipperError as e:
-            raise ClipperError(f"the earlier revision isn't kept here, and Kitsu didn't give it: {e}") from e
-        except Exception as e:  # Kitsu down (gazu, requests): say so on the page
-            raise ClipperError(f"the earlier revision isn't kept here, and Kitsu didn't give it: "
-                               f"{type(e).__name__}: {e}") from e
+        except Exception as e:  # Kitsu down (gazu, requests): the page says so; the details (paths,
+            # Kitsu's reply) go to the log only, as Handler.fail keeps them out of answers
+            log.warning(f"compare {item.ref}: no revision {rev - 1} from Kitsu: {type(e).__name__}: {e}")
+            raise ClipperError("the earlier revision isn't kept here, and Kitsu didn't give it "
+                               f"({type(e).__name__}; details in the serve log)") from e
         if got:
             before.update(video_url=_url(sdir, got[0]), revision=got[1])
             if got[1] != was.get("revision"):   # an older retake's state doesn't describe this one
