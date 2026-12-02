@@ -10,6 +10,11 @@ Developing#releases.
 
 ## Unreleased
 
+### 2026-12
+
+- 12-02: The deploy scripts (`deploy/*/deploy.sh`) run on a Mac again. macOS's bash 3.2 stopped them at
+  `mainguard.sh` with `t[@]: unbound variable`, because a Mac has no `timeout` command.
+
 ## 0.5.0 (2026-12-02)
 
 Review and retakes. A retake note now makes a plan that waits for your yes, and a retake changes
