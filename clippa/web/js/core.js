@@ -256,8 +256,24 @@ function renderStreams() {
 let RETAKEN = new Map();  // ref -> its newest retake (STATE.retakes comes newest first)
 function retaken() { RETAKEN = new Map(); for (const h of STATE.retakes || []) { const r = `${h.stream}/${h.key}`; if (!RETAKEN.has(r)) RETAKEN.set(r, h); } }
 function retakeResult(h) {
+  if (h.result === "proposed") return retakePlan(h);
+  if (h.result === "replan") return `<div class="r-busy">Planning it again…</div>`;
+  if (h.result === "go") return `<div class="r-busy">Making it${h.answered_by ? ` (applied by ${esc(h.answered_by)})` : ""}…</div>`;
+  if (h.result === "cancelled") return `<div class="r-cancelled">Plan cancelled${h.answered_by ? ` by ${esc(h.answered_by)}` : ""}; nothing changed</div>`;
   return `<div class="r-${esc(h.result)}">${h.result === "applied" ? ic("check") + esc(h.summary || (h.applied || []).join("; "))
     : h.result === "unsupported" ? ic("warn") + esc(h.unsupported || "not applied") : h.result === "error" ? ic("close") + esc(h.error) : esc(h.result)}</div>`;
+}
+// #306: a retake's plan waits for a yes: what it will do, the replies so far, and the answers
+function retakePlan(h) {
+  const ref = esc(`${h.stream}/${h.key}`);
+  return `<div class="rplan">
+    ${(h.talk || []).map(t => `<div class="rtalk"><b>${esc(t.who || "Reply")}</b> ${esc(t.text)}</div>`).join("")}
+    <div><b>Plan, waiting for a yes</b>${h.summary ? `: ${esc(h.summary)}` : ""}</div>
+    ${h.words?.length ? `<ul>${h.words.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+    ${h.error ? `<div class="r-error">${ic("close")}${esc(h.error)}</div>` : ""}
+    <div class="row">${h.can_apply ? `<button class="btn good" data-rt="apply" data-ref="${ref}" title="Make this plan; the item goes back for review">${ic("check")}Apply</button>` : ""}
+      <button class="btn" data-rt="change" data-ref="${ref}" title="Say what it should do instead; it plans again (a model call)">${ic("edit")}Change it</button>
+      <button class="btn bad" data-rt="cancel" data-ref="${ref}" title="Drop the plan; nothing changes">${ic("close")}Cancel</button></div></div>`;
 }
 function retakeSub() {  // #203: what retakes cost
   const rc = STATE.retake_cost || {};

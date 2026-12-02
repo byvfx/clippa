@@ -43,7 +43,8 @@ segment over the limit that has no card yet gets a Re-split notice in the thread
 records the ask (`resplit_asks.json`, a second press says it was already flagged) and names
 `clippa segments <stream> --force`, the model call that splits it again.
 **Approve**. **Reject…** with a reason. **Changes…** says what to change:
-Clippa starts a retake: the item is cut again or re-covered and comes back as a new card. **Hold** keeps it out of the
+Clippa writes a retake plan and posts it in the thread with **Apply**, **Change it…** and
+**Cancel** ([Review](Review#retake-plans)); on Apply the item is cut again or re-covered and comes back as a new card. **Hold** keeps it out of the
 schedule until you unhold it. **Reopen** undoes a decision. **Pin time…** sets its publish time.
 **Retitle…** edits the YouTube title, description, hashtags, tags and playlist in one form.
 **Thumbnail text…** changes the cover's words; the new cover replaces the old one. Slash

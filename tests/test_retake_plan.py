@@ -1,0 +1,177 @@
+"""#306: a retake note makes a plan that waits for a yes; Apply makes it, Change it plans again
+in the same conversation, Cancel drops it, and a Kitsu reply does any of the three."""
+import pytest
+
+from clippa import actions, jsonstate, llm, retake
+from clippa.errors import ClipperError
+
+KEY = "c03_t12"
+ST = {"kind": "pick", "id": "t12", "file": "clips/03_t12_x.mp4", "task_id": "task"}
+ROW = {"short": "kick-1/c03", "title": "Old title", "uploaded": False}
+PLAN = {"summary": "Start 6 s later.", "trim": {"start_s": 106.0, "end_s": 160.0}, "layout": None,
+        "title": None, "description": None, "hashtags": None, "thumbnail": None, "unsupported": None,
+        "question": None}
+
+
+@pytest.fixture
+def stream(defaults, tmp_path, monkeypatch):
+    sdir = tmp_path / "streams" / "kick-1"
+    sdir.mkdir(parents=True)
+    defaults["paths"]["streams"] = sdir.parent
+    jsonstate.write(sdir / "review_state.json", {KEY: ST})
+    jsonstate.write(sdir / "candidates.json", {"pass_a": [{"id": "t12", "in_s": 100.0, "out_s": 160.0}]})
+    monkeypatch.setattr(actions, "describe", lambda cfg, sdir, *a, **k: {KEY: dict(ROW)})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
+    monkeypatch.setattr(retake, "keep_before", lambda *a: {})
+    seen = {"notes": [], "discord": [], "plans": [], "applied": [], "published": []}
+    monkeypatch.setattr(retake, "_kitsu_note", lambda cfg, sdir, key, text: seen["notes"].append(text))
+    monkeypatch.setattr(retake, "discord_message",
+                        lambda cfg, sdir, text, components=None: seen["discord"].append((text, components)))
+
+    def plan(cfg, sdir, key, st, row, note, talk=None):
+        seen["plans"].append((note, talk))
+        return dict(PLAN), 0.02
+    monkeypatch.setattr(retake, "plan", plan)
+
+    def apply(cfg, sdir, key, st, p, who, rename_live=False):
+        seen["applied"].append((p.get("window"), who, rename_live))
+        return ["cut 100.0-160.0 s -> 106.0-160.0 s (54 s)"], [key]
+    monkeypatch.setattr(retake, "apply", apply)
+    monkeypatch.setattr(retake, "publish_retake", lambda cfg, sdir, key, entry: seen["published"].append(key))
+    return defaults, sdir, seen
+
+
+def entries(sdir):
+    return jsonstate.read(sdir / "retakes.json", {})[KEY]
+
+
+def test_a_note_makes_a_plan_and_changes_nothing(stream):
+    cfg, sdir, seen = stream
+    h = retake.process(cfg, sdir, KEY, "start later", "n1")
+    assert h["result"] == "proposed" and seen["applied"] == [] and seen["published"] == []
+    assert h["plan"]["window"] == [106.0, 160.0]   # what apply will cut, snapped at plan time
+    assert h["words"][0].startswith("Starts 6.0 s later")
+    assert "waiting for a yes" in seen["notes"][0]
+    _, components = seen["discord"][0]
+    assert [c["custom_id"] for c in components[0]["components"]] == [
+        "clippa:rtapply:kick-1/c03", "clippa:rtchange:kick-1/c03", "clippa:rtcancel:kick-1/c03"]
+    assert retake.pending(cfg) == []   # the note is handled: not planned again
+
+
+def test_apply_makes_the_stored_plan_without_a_second_model_call(stream):
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    assert retake.answer(cfg, sdir, KEY, "apply", "Brandon")["result"] == "go"
+    with pytest.raises(ClipperError, match="no retake plan is waiting"):
+        retake.answer(cfg, sdir, KEY, "apply", "Brandon")   # once
+    retake.run(cfg, sync=False)
+    assert len(seen["plans"]) == 1
+    assert seen["applied"] == [([106.0, 160.0], "Brandon", True)]   # a title would rename a live video
+    assert entries(sdir)[0]["result"] == "applied" and seen["published"] == [KEY]
+
+
+def test_change_it_plans_again_with_the_conversation(stream):
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    with pytest.raises(ClipperError, match="say what"):
+        retake.answer(cfg, sdir, KEY, "change", "Brandon", "  ")
+    assert retake.answer(cfg, sdir, KEY, "change", "Brandon", "no, the cover")["result"] == "replan"
+    retake.run(cfg, sync=False)
+    note, talk = seen["plans"][-1]
+    assert note == "start later" and talk[0]["text"] == "no, the cover" and talk[0]["summary"] == "Start 6 s later."
+    h = entries(sdir)[0]
+    assert h["result"] == "proposed" and h["cost_usd"] == 0.04 and seen["applied"] == []
+    assert "round 2" in seen["notes"][-1]
+
+
+def test_cancel_drops_the_plan(stream):
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    assert retake.answer(cfg, sdir, KEY, "cancel", "Brandon")["result"] == "cancelled"
+    assert "cancelled by Brandon" in seen["notes"][-1]
+    assert retake.answered(cfg) == [] and retake.waiting(sdir, KEY) is None
+
+
+def test_a_plan_that_only_asks_cannot_be_applied(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    monkeypatch.setattr(retake, "plan", lambda *a, **k: (
+        {**PLAN, "trim": None, "question": "The cover or the length?"}, 0.02))
+    h = retake.process(cfg, sdir, KEY, "single issue", "n1")
+    assert h["words"] == ["Question: The cover or the length?"]
+    assert [c["custom_id"].split(":")[1] for c in seen["discord"][0][1][0]["components"]] == ["rtchange", "rtcancel"]
+    with pytest.raises(ClipperError, match="changes nothing"):
+        retake.answer(cfg, sdir, KEY, "apply", "Brandon")
+
+
+def test_a_kitsu_reply_applies_changes_or_cancels(stream):
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    jsonstate.write(sdir / "review.json", {KEY: {"decision": "changes_requested", "comment": "Yes, do it!",
+                                                 "comment_id": "n2"}})
+    assert [k for _, k, _ in retake.pending(cfg)] == [KEY]
+    retake.run(cfg, sync=False)
+    assert seen["applied"] and entries(sdir)[0]["result"] == "applied"
+    assert entries(sdir)[0]["reply_ids"] == ["n2"] and retake.pending(cfg) == []
+
+    retake.process(cfg, sdir, KEY, "end earlier", "n3")
+    retake.process(cfg, sdir, KEY, "and keep the laugh", "n4")   # a reply that changes it
+    h = entries(sdir)[-1]
+    assert h["result"] == "proposed" and h["talk"][0]["text"] == "and keep the laugh" and h["talk"][0]["who"] == "Kitsu"
+    retake.process(cfg, sdir, KEY, "cancel", "n5")
+    assert entries(sdir)[-1]["result"] == "cancelled"
+
+
+def test_confirm_off_applies_straight_away(stream):
+    cfg, sdir, seen = stream
+    cfg["retake"]["confirm"] = False
+    h = retake.process(cfg, sdir, KEY, "start later", "n1")
+    assert h["result"] == "applied" and seen["applied"] == [([106.0, 160.0], "clippa retake", False)]
+    assert seen["notes"] == []
+
+
+def test_a_video_on_youtube_keeps_its_cut_in_the_plan(stream, monkeypatch):
+    cfg, sdir, _ = stream
+    p = {**PLAN, "title": "New title", "thumbnail": {"redo": True, "guidance": "Jer", "text": None}}
+    words = retake.settle_plan(cfg, sdir, ST, {**ROW, "uploaded": True}, p)
+    assert p["trim"] is None and p["thumbnail"] is None and p["title"] == "New title"
+    assert words[0] == "Title: New title (renames the video on YouTube)"
+    assert "the cut and the cover can't change there" in words[-1]
+
+
+def test_the_plan_says_where_snapping_moved_the_cut(stream, monkeypatch):
+    cfg, sdir, _ = stream
+    monkeypatch.setattr(retake, "snap_trim", lambda *a: (108.3, 160.0))
+    p = dict(PLAN, trim={"start_s": 110.0, "end_s": 160.0})
+    assert retake.settle_plan(cfg, sdir, ST, ROW, p) == [
+        "Starts 8.3 s later (at 1:48 in the stream)", "Runs 0:52 instead of 1:00; moved to the nearest clean cut, between words"]
+    monkeypatch.setattr(retake, "snap_trim", lambda *a: None)   # what it already is
+    p = dict(PLAN)
+    assert retake.settle_plan(cfg, sdir, ST, ROW, p) == [] and p["trim"] is None
+
+
+def test_a_segment_trim_names_the_compilations_it_cuts_again(tmp_path):
+    jsonstate.write(tmp_path / "segments.json", {"segments": [], "compilations": [
+        {"file": "c1.mp4", "segments": ["s01", "s02"]}, {"file": "c2.mp4", "segments": ["s03"]}]})
+    assert retake.ripple(tmp_path, {"kind": "segment", "id": "s01"}, 0, 9) == ["comp-c1"]
+    assert retake.ripple(tmp_path, {"kind": "pick", "id": "t1"}, 0, 9) == []
+
+
+def test_the_planner_gets_the_conversation(defaults, tmp_path, monkeypatch):
+    sent = {}
+
+    class Fake:
+        cost = 0.01
+
+        def __init__(self, cfg):
+            pass
+
+        def json_call(self, model, system, user, schema, effort):
+            sent["user"], sent["schema"] = user, schema
+            return dict(PLAN), {}
+    monkeypatch.setattr(llm, "Claude", Fake)
+    monkeypatch.setattr(retake, "context", lambda *a: "CONTEXT")
+    talk = [{"who": "Brandon", "text": "no, the cover", "summary": "Start 6 s later.", "words": ["Starts 6.0 s later"]}]
+    retake.plan(defaults, tmp_path, KEY, ST, ROW, "start later", talk)
+    assert sent["user"].index("start later") < sent["user"].index("Your plan:\n- Start 6 s later.\n- Starts 6.0 s later") \
+        < sent["user"].index("Reviewer's reply:\nno, the cover") < sent["user"].index("Plan again")
+    assert "question" in sent["schema"]["required"]

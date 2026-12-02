@@ -14,6 +14,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from .. import actions, daemon, jsonstate, review, schedule, worker
+from .. import retake as retake_mod
 from ..config import base, for_stream
 from ..timefmt import age_s
 from .state import SYNC, TAILNET
@@ -219,11 +220,22 @@ def all_retakes(cfg: dict) -> list[dict]:
                             "summary": (h.get("plan") or {}).get("summary", ""),
                             "unsupported": (h.get("plan") or {}).get("unsupported") or "",
                             "error": h.get("error", ""), "at": h.get("at", ""),
-                            "cost_usd": h.get("cost_usd")})
+                            "cost_usd": h.get("cost_usd"),
+                            # #306: a plan waiting for a yes, in plain words, and the replies so far
+                            "words": h.get("words") or [],
+                            "question": (h.get("plan") or {}).get("question") or "",
+                            "can_apply": retake_mod.has_edits(h.get("plan") or {}),
+                            "talk": [{"who": t.get("who", ""), "text": t.get("text", ""), "at": t.get("at", "")}
+                                     for t in h.get("talk") or []],
+                            "answered_by": h.get("answered_by", "")})
     return sorted(out, key=lambda h: h["at"], reverse=True)
 
 def retakes(cfg: dict, limit: int = 12) -> list[dict]:
-    return all_retakes(cfg)[:limit]
+    return newest_and_open(all_retakes(cfg), limit)
+
+def newest_and_open(hs: list[dict], limit: int = 12) -> list[dict]:
+    """The newest retakes, and every plan still open (#306) however old: the page answers them."""
+    return hs[:limit] + [h for h in hs[limit:] if h["result"] in retake_mod.OPEN]
 
 def _month(at: str, tz) -> str:
     try:
@@ -383,7 +395,7 @@ def overview(cfg: dict) -> dict:
                 "uploaded": sum(e.get("status") == "uploaded" for e in sched.get("entries", []))},
             "streams": infos[:20],
             "items": rows, "schedule": entries, "schedule_generated_at": sched.get("generated_at"),
-            "retakes": hs[:12], "retake_cost": {**retake_cost(hs, now.strftime("%Y-%m"), tz),
+            "retakes": newest_and_open(hs), "retake_cost": {**retake_cost(hs, now.strftime("%Y-%m"), tz),
                                                 "auto": bool(cfg["retake"]["auto"])},
             "health": health(cfg), "stages": worker.STAGES,
             "uploads": upload_status(cfg, sched)}

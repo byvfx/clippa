@@ -325,7 +325,7 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
           ${i.checks?.length ? `<b>Checks</b><span class="warn-line">${i.checks.map(c => ic("warn") + esc(c)).join("<br>")}</span>` : ""}
         </div>
         ${musicSection(i)}
-        ${hist.length ? `<div class="form"><label>Retakes</label>${hist.map(h => `<div class="ev" style="padding:6px 0"><div class="w">${esc(ago(h.at))}</div><q>${esc(h.comment)}</q><div class="r-${esc(h.result)}">${esc(h.summary || h.unsupported || h.error)}</div></div>`).join("")}</div>` : ""}
+        <div id="mRetakes">${retakeHist(hist)}</div>
       </div>
       <div class="form">
         <div class="row" id="mActs"></div>
@@ -403,9 +403,20 @@ function noteHere() {
 // the phone's video is made on Play: its length places the markers
 document.addEventListener("loadedmetadata", e => { if (OPEN && e.target.closest?.("#modal")) renderPins(STATE.items.find(x => x.ref === OPEN)); }, true);
 
+function retakeHist(hist) {  // the item's retakes, newest first; a plan waiting has its buttons
+  return hist.length ? `<div class="form"><label>Retakes</label>${hist.map(h => `<div class="ev" style="padding:6px 0"><div class="w">${esc(ago(h.at))}${h.cost_usd != null ? " · " + usd(h.cost_usd) : ""}</div><q>${esc(h.comment)}</q>${retakeResult(h)}</div>`).join("")}</div>` : "";
+}
+async function retakeAnswer(ref, verb) {
+  let text = "";
+  if (verb === "change" && !(text = ask("What should it do instead? (Clippa plans it again: a model call)", true))) return;
+  try { const r = await api("/api/retake/answer", { ref, verb, text }); toast(r.note); refresh(); }
+  catch (e) { toast(e.message, true); }
+}
+document.addEventListener("click", e => { const b = e.target.closest?.("[data-rt]"); if (b) { b.disabled = true; retakeAnswer(b.dataset.ref, b.dataset.rt).finally(() => { b.disabled = false; }); } });
 function fillModalState(i, fields) {
   if (!i || !$("#mActs")) return;
   refreshMusic(i); renderPins(i);
+  if ($("#mRetakes")) $("#mRetakes").innerHTML = retakeHist(STATE.retakes.filter(h => `${h.stream}/${h.key}` === i.ref));
   $("#mState").className = `state ${i.decision}`; $("#mState").textContent = (DEC[i.decision] || i.decision) + (i.hold ? " · held" : "");
   const r = esc(i.ref), queued = VISIBLE.includes(i.ref);
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")

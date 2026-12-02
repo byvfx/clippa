@@ -53,8 +53,9 @@ can comment. What they see and do is on [Reviewing](Reviewing).
 
 ## What Clippa writes and reads
 
-Statuses: **approved** (or **done**) approves, **retake** with a comment asks for a change (the
-item is re-cut or re-covered and comes back), **rejected** drops it; anything else stays
+Statuses: **approved** (or **done**) approves, **retake** with a comment asks for a change (Clippa
+answers with a plan as a `[clippa]` note; reply "apply", "cancel" or what to do instead, and on
+apply the item is re-cut or re-covered and comes back: [Review](Review#retake-plans)), **rejected** drops it; anything else stays
 pending. Columns on a segment (sequence) or clip (shot): YouTube title, YouTube description,
 Hashtags, Tags and Playlist (what `clippa upload` sends), Hook, Category, Score and Found by
 (how the clip was chosen; on a segment, Score is its [segment score](Pipeline#segment-scores),
