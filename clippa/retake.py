@@ -1374,11 +1374,13 @@ def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) 
     """A note left on an item whose plan is waiting (a Kitsu comment, Discord's Changes):
     "apply" / "yes" applies the plan, "cancel" / "no" drops it, anything else changes it."""
     verb = reply_verb(note)
-    fixes = []
+    missed, fixes = [], []
     if verb != "cancel":   # Copilot on #488: a correction the sync passed over, then "apply"
         missed = missed_notes(cfg, sdir, key, h, comment_id)
         fixes = [(i, t) for i, t in missed if reply_verb(t) == "change"]
-    h = _settle(sdir, key, h, reply_ids=[*h.get("reply_ids", []), *(i for i, _ in fixes), comment_id])
+    # with a correction among them, every missed reply is taken here: an "apply" left after it
+    # was for the plan before it, and the new one is asked again
+    h = _settle(sdir, key, h, reply_ids=[*h.get("reply_ids", []), *(i for i, _ in missed if fixes), comment_id])
     if fixes:   # planned again with it, and asked again
         note = "\n".join([t for _, t in fixes] + ([note] if verb == "change" else []))
         verb = "change"
@@ -1443,7 +1445,11 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
         return h
     if row.get("uploaded"):   # it went up while the plan waited: what it can do there now, asked again (Copilot on #488)
         p = json.loads(json.dumps(h["plan"]))
-        words = settle_plan(cfg, sdir, st, row, p)
+        try:
+            words = settle_plan(cfg, sdir, st, row, p)
+        except Exception as e:   # waiting again, not tried on every run
+            _settle(sdir, key, h, result="proposed", answered_by="", error=f"{type(e).__name__}: {e}")
+            raise
         if p != h["plan"]:
             print(f"{row['short']}: on YouTube since the plan was made; asking again", flush=True)
             h = _settle(sdir, key, h, plan=p, words=words, result="proposed", answered_by="", error="")
