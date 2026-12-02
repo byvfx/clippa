@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import os
+import uuid
 from pathlib import Path
 
 from .. import actions, jsonstate, retake, review
@@ -26,14 +27,13 @@ def last_retake(sdir: Path, key: str) -> dict:
 
 
 def kitsu_before(cfg: dict, sdir: Path, key: str, st: dict, rev: int) -> tuple[Path, int] | None:
-    """The newest revision before rev as a local file: one already kept, else its preview movie
-    downloaded from Kitsu once (BEFORE_DIR/<key>.r<N>.mp4). None when Kitsu has none."""
+    """The revision before rev as a local file: one already kept, else its preview movie
+    downloaded from Kitsu once (BEFORE_DIR/<key>.r<N>.mp4; the newest Kitsu has before rev).
+    None when Kitsu has none."""
     folder = sdir / retake.BEFORE_DIR
-    kept = sorted(((int(p.stem.rsplit(".r", 1)[1]), p) for p in folder.glob(f"{key}.r*.mp4")
-                   if p.stem.rsplit(".r", 1)[1].isdigit() and int(p.stem.rsplit(".r", 1)[1]) < rev),
-                  reverse=True) if folder.is_dir() else []
-    if kept:
-        return kept[0][1], kept[0][0]
+    kept = folder / f"{key}.r{rev - 1}.mp4"
+    if kept.is_file():
+        return kept, rev - 1
     if not st.get("task_id"):
         return None
     gazu = review.connect(for_stream(cfg, sdir)["review"])
@@ -44,9 +44,12 @@ def kitsu_before(cfg: dict, sdir: Path, key: str, st: dict, rev: int) -> tuple[P
     f = max(files, key=lambda f: (f["revision"], f.get("created_at") or ""))
     dst = folder / f"{key}.r{f['revision']}.mp4"
     folder.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(dst.name + ".tmp")
-    gazu.files.download_preview_movie(f, str(tmp))
-    tmp.replace(dst)
+    tmp = dst.with_name(f"{dst.name}.{uuid.uuid4().hex[:8]}.tmp")   # two pages at once: one file each
+    try:
+        gazu.files.download_preview_movie(f, str(tmp))
+        tmp.replace(dst)
+    finally:
+        tmp.unlink(missing_ok=True)
     return dst, f["revision"]
 
 
@@ -90,9 +93,11 @@ def compare_get(cfg: dict, ref: str) -> dict:
     item = actions.resolve(cfg, checked_ref(ref))
     sdir, key, st = item.stream_dir, item.key, item.state
     row = actions.describe(cfg, sdir)[key]
-    h = last_retake(sdir, key)
-    was = h.get("before") or {}
     rev = row.get("revision")
+    h = last_retake(sdir, key)
+    if h.get("revision") not in (None, rev):   # a later revision came from something else (a re-cut)
+        h = {}
+    was = h.get("before") or {}
     before = {"revision": was.get("revision"), "window": was.get("window"), "duration_s": was.get("duration_s"),
               "title": was.get("title"), "thumb_text": was.get("thumb_text"), "layout": was.get("layout"),
               "video_url": _url(sdir, sdir / was["preview"]) if was.get("preview") else "",

@@ -138,3 +138,29 @@ def test_nothing_to_compare(sdir, item, monkeypatch):
     monkeypatch.setattr(compare.review, "connect", down)
     with pytest.raises(ClipperError, match="Kitsu didn't give it"):
         compare.compare_get(cfg, "kick-1/s01_x")
+
+
+def test_a_cover_written_in_place_keeps_the_old_one(sdir):
+    """draw.save writes into the cover's file: the kept one is a copy, not a link."""
+    out = retake.keep_before(sdir, "s01_x", ST, ROW)
+    (sdir / "segments" / "s01_x.jpg").write_bytes(b"cover v2")
+    assert (sdir / out["cover"]).read_bytes() == b"cover v1"
+
+
+def test_only_the_newest_before_is_kept(sdir):
+    retake.keep_before(sdir, "s01_x", ST, ROW)
+    retake.keep_before(sdir, "s01_x", {**ST, "revision": 2}, ROW)
+    assert sorted(p.name for p in (sdir / "review" / "before").iterdir()) == ["s01_x.r2.jpg", "s01_x.r2.mp4"]
+
+
+def test_a_later_recut_is_compared_with_the_revision_before_it(sdir, item, monkeypatch):
+    """The newest retake made r2, but the item is at r3 now: r2 from Kitsu, no retake note."""
+    cfg, st = item
+    st["revision"] = 3
+    monkeypatch.setattr(actions, "describe", lambda cfg, d: {"s01_x": {**ROW, "revision": 3}})
+    before = retake.keep_before(sdir, "s01_x", ST, ROW)
+    jsonstate.write(sdir / "retakes.json", {"s01_x": [{"comment": "x", "result": "applied", "revision": 2, "before": before}]})
+    files = FakeFiles([{"id": "p2", "revision": 2, "extension": "mp4"}])
+    monkeypatch.setattr(compare.review, "connect", lambda rc: type("G", (), {"files": files}))
+    r = compare.compare_get(cfg, "kick-1/s01_x")
+    assert r["before"]["revision"] == 2 and r["note"] == "" and files.got == ["p2"]

@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import shutil
 import socket
@@ -42,8 +41,6 @@ from .errors import ClipperError, stops_run
 LOCK_STALE_S = 3600
 
 BEFORE_DIR = "review/before"   # #327: each retaken item as it was, for the war room's Compare
-
-log = logging.getLogger("clippa.retake")
 
 
 # ---------- finding work ----------
@@ -416,13 +413,15 @@ def thumb_asset_id(st: dict) -> str:
     return st["id"]  # thumbs asset ids: s02, t20, comp-<topic>
 
 
-def keep_file(src: Path, dst: Path) -> None:
-    """dst as src is now: a hard link (free; a new preview or cover replaces the file rather than
-    writing into it), or a copy with its times where the share can't link."""
+def keep_file(src: Path, dst: Path, link: bool) -> None:
+    """dst as src is now: with link, a hard link (free; only for a file that is replaced rather
+    than written into, as a preview is) where the share allows; else a copy with its times."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".tmp")
     tmp.unlink(missing_ok=True)
     try:
+        if not link:
+            raise OSError
         os.link(src, tmp)
     except OSError:
         shutil.copy2(src, tmp)
@@ -443,15 +442,19 @@ def keep_before(sdir: Path, key: str, st: dict, row: dict) -> dict:
         out["window"] = None
     if st["kind"] == "short":
         out["layout"] = (jsonstate.read_or(sdir / "shorts.json", {}).get(short_key(st)) or {}).get("layout", "")
-    for name, src in (("preview", sdir / "review" / f"{key}.mp4"),
-                      ("cover", (sdir / st["file"].replace("\\", "/")).with_suffix(".jpg"))):
+    # the preview is replaced (render_preview: tmp + replace), a cover written into (draw.save)
+    for name, src, link in (("preview", sdir / "review" / f"{key}.mp4", True),
+                            ("cover", (sdir / st["file"].replace("\\", "/")).with_suffix(".jpg"), False)):
         dst = sdir / BEFORE_DIR / f"{key}.r{rev}{src.suffix}"
         try:
             if src.is_file():
-                keep_file(src, dst)
+                keep_file(src, dst, link)
                 out[name] = dst.relative_to(sdir).as_posix()
+                for old in dst.parent.glob(f"{key}.r*{src.suffix}"):   # only the newest is compared
+                    if old != dst:
+                        old.unlink(missing_ok=True)
         except OSError as e:
-            log.warning(f"{sdir.name}/{key}: couldn't keep the {name} before the retake: {e}")
+            print(f"  {sdir.name}/{key}: couldn't keep the {name} before the retake: {e}", flush=True)
     return out
 
 

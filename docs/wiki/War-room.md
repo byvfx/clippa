@@ -127,9 +127,10 @@ its last retake and the new one, side by side and playing together from the star
 at a time, **Before** / **After** switching at the same moment), with what changed above them
 (in and out points moved by how much, the length, the title, the cover words, a new cover, a
 Short's layout) and the note that asked for it, and **Approve the new cut** under them. A retake
-keeps the item as it was (`review/before/<key>.r<revision>.mp4` and its cover, hard links
-where the disk allows, so they cost nothing); for a revision made before 2026-12, its preview is
-fetched from Kitsu the first time and kept there too.
+keeps the item as it was, its last one only: `review/before/<key>.r<revision>.mp4` (a hard
+link where the disk allows, so it costs nothing; a copy otherwise) and a copy of its cover. A
+revision with no retake behind it (made before 2026-12, or by a re-cut since) is compared with
+the one before it, fetched from Kitsu the first time and kept there too.
 
 <kbd>Tab</kbd> reaches the card titles, schedule slots and live chips too; <kbd>Enter</kbd> or
 <kbd>Space</kbd> opens them. The card buttons name their key on hover.
