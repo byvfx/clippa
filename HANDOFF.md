@@ -167,14 +167,15 @@ the callback's OSError), so don't chase it again.
   Other PRs (wiki, `uv.lock`, `clipper.example.toml`, `streamers.json`) have CI but no review, notes-only ones neither; both merge on
   the user's word. A fork's PR: read the diff by hand, then the user's word.
 
-## State now (2026-11-26)
+## State now (2026-12-02)
 - **Hub on the NAS** since 2026-11-05 (wiki NAS-hub): compose project `clippa-hub` in `~/clippa-hub` (since pass 3, 11-22), containers
   `serve` (war room on 127.0.0.1:8765, on the tailnet as https://clipper.taile415cd.ts.net/; heartbeat
   `streams/.serve/status.json`), `bot` (`streams/.bot/status.json`) and `worker` (cuts with QSV on the iGPU).
   Code changes go out with `bash deploy/hub/deploy.sh` from a main checkout (since 11-25 every deploy script refuses from a
   checkout behind origin/main, `--force` overrides, `--any-branch` on the recorder; `--env PATH` deploys from a worktree of main with `C:\clipper`'s env.local); `clippa services status|restart ...`
-  runs docker compose there (`[serve] hub`). Last deploy 2026-11-26 21:49 PT: all three at a1e7cbb (`clippa
-  0.4.0+107.ga1e7cbb`, #457 on top of #452/#453/#455), no restarts, the recorder untouched. **The config and
+  runs docker compose there (`[serve] hub`). **The hub is at 230d228 (checked 12-01), before v0.5.0:** everything merged
+  since (#476, #479 local VODs, #485-#490 the review and retake work, the 0.5.0 bump) waits for `bash deploy/hub/deploy.sh`,
+  the user's to run; the recorder untouched. **The config and
   all state are on the NAS:** `//192.168.0.155/docker/clipper` (`/data`) holds `clipper.toml` (the one copy;
   `CLIPPER_CONFIG` on the laptop points at it), `schedule.json`, secrets/, backups/, logs/, faces/, voices/,
   news/, weekly/, archive/, layouts/, people.json, fonts/. The laptop's old copies: `backups/laptop-state-2026-11-05/`.
@@ -237,10 +238,13 @@ the callback's OSError), so don't chase it again.
   `claude remote-control` on `clippa-claude`; Option B would be a loopback OpenCode server on
   127.0.0.1:4096 with no password in the environment and no published port. Do not merge until
   that call, and do not edit production `clipper.toml`. `deploy/claude` stays for the burn-in.
-- v0.4.0 is released (PR #395, tag 11-23 on 7f6f4ed, the user: "can we tag a v0.4.0 tonight?"; Release "Clippa 0.4.0";
-  #259 and #258 step D moved to v0.5.0, the v0.4.0 milestone closed). The hub has been redeployed from main since (all three
-  at a1e7cbb 11-26; serve and the bot at 85239e6 11-27). v0.3.0 was PR #372, 11-21. The recorder is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it
-  when no show is live. The claude container was deployed 11-20 at bd1369b (#356); the nightly checkup is on (`CHECKUP_AT=08:30`).
+- **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
+  retakes" closed with #306/#325/#326/#327 closed and #396/#258 moved to v0.6.0). **Deploy the hub** (`bash deploy/hub/deploy.sh`)
+  so serve, the bot and the worker run it and report `0.5.0`. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
+  is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);
+  the nightly checkup is on (`CHECKUP_AT=08:30`).
+- Delete the merged branch `feat/retake-one-video` on origin (#488's; the agent's delete was refused). `uv lock` warns that
+  `av==19.0.1` is yanked (double free decoding audio with custom channel layouts; 19.0.2+ fixes it): a lock bump, not done.
 - Clippa chat works on the phone (user, 11-20). `[chat] model` is Haiku (`claude-haiku-5-5`) by default; any provider's model string
   works there, so BYOK is `[chat] model = "openrouter:<vendor>/<model>"` with `OPENROUTER_API_KEY` (wiki Model-providers); the
   Discord bot doesn't use the chat. The cloud environment named "clipper" (11-18) holds an OpenRouter key for cloud Grok reviews: kept (user).
@@ -309,7 +313,7 @@ the callback's OSError), so don't chase it again.
   on; that bot change is a draft and is not deployed. Do not set 3000 in production `clipper.toml`
   until the segments prompt that goes with it is in.
 
-- **Local VODs (#434; PR 1 #466 and PR 2 #476 merged 12-01, PR 3 on `feat/local-vod-chat`):** `clippa fetch <path>...` (`clippa/local.py`)
+- **Local VODs (#434; PRs #466, #476 and #479 merged 12-01, not on the hub yet):** `clippa fetch <path>...` (`clippa/local.py`)
   imports video files or folders of them as `local-<slug>-<6 hex>` (copy, `--link`, `--move`; `--title`, `--started`,
   `clippa --show <key>`); the id's hash is the size + first/last MiB, and meta.json's `fingerprint` makes a re-import
   a no-op. `--run` asks with an estimate from `costs.usd_per_hour` (~$0.55/h on Kino), `--yes` skips it;
@@ -319,29 +323,28 @@ the callback's OSError), so don't chase it again.
   scan alone, 0 picks in 10 minutes; NVENC failed on the laptop (driver < 610), QSV worked. PR 3: `--chat FILE`
   (`clippa/chatfile.py`: TwitchDownloader, chat-downloader, yt-dlp live_chat, clippa rows → chat.jsonl; offsets where
   the log has them, else clock times by started_at). Open: `[worker]` keys per show/stream are ignored (#478).
-- **Music and the editor (planned 11-23; build started 11-29, user: "Start #396"):** v0.5.0's key feature is #396 (the music check:
-  `[music] strip = off | all | identified`, default handling per span, claims import, a Music list in the item window). Step 1,
-  `clippa/audioedit.py` with bleeps moved onto it (same graph byte for byte; overlapping edits flattened), merged 11-30
-  (PR #467). Step 2, `clippa claims import` / `claims todo` (`clippa/claims.py`, `[paths] claims`, `[music] claims_from`,
-  digest lines, the chat's `claims` read), is on `feat/music-claims`. Not yet done: the first real import of
-  `claims/studio_2026-11-23.json` on the NAS (tried in a scratch folder: 37 uploads, 4 blocked, as the issue says) and the
-  weekly Studio pane task (`claims_from = "studio_pane"`), both waiting on the user. Step 3a, the `music` stage
-  (`clippa/music.py`, `clippa/modal_music.py`: PANNs CNN14 tagger + Demucs on the Modal app `clippa-music` or `run_on = "local"`
-  with the `music` extra; music.json spans in #408's shape; off by default), is on `feat/music-detect`. The app is
-  deployed (11-30), and the first run on the test stream kick-131151926 (6:57 of picked audio, $0.037 on an L4, 136 s call; 16 min
-  encoding the opus from the laptop over the share) found 43 stretches, 9.6 min, including both Free Bird claims (41 of 42 s,
-  23 of 26 s). Turning it on here needs
-  `[music] detector = "tagger"` and `"music"` added to the NAS clipper.toml's own `[worker] stages` (it lists them all). Step 3b: the cut applies the fixes
-  (erase/cut/replace in audioedit), strip "off" byte-identical, then this install to `strip = "all"`. The editor moved to v0.6.0 as #408: one reusable Descript-style editor for one video,
-  span kinds as plugins, `spans.py`, `/api/edit/<ref>`. Under #401 in build order: #408, #309 (in/out and cut-outs, the first new
-  kinds), #403 Find a quote, #402 stream library, #404 custom cut, #405 Ask for a moment and marks, #406 GIFs, #407 paste a link.
-  Each action is also a catalog tool (#365's rules: agents propose, a person saves). Every feature gets an Options table with safe
-  defaults and a no-cost path (user: "options options options"). YouTube has no API for claims or Erase song: assisted only.
+- **Retakes (#306, in v0.5.0, not on the hub yet):** a retake note makes a plan that waits for Apply / Change it / Cancel
+  (war room, the plan's Discord message, a Kitsu reply, Clippa chat; `[retake] confirm = false` applies at once). A retake
+  changes only its own video: a trimmed compilation part gets `parts_override` and its own file in `compilations/parts/`; a
+  segment trimmed after keeps the compilation's old in/out. Undo puts back the last applied retake from `review/before/`
+  (cut, layout and scenes, title, description, hashtags, cover, a Short's cover with its clip's, a story's story.json).
+  Answers carry the plan's tag (`retake.plan_tag`): an old message's Apply is refused. A run re-reads its work under
+  `.retake.lock` and picks up answers given while it ran. First real use after the deploy: watch a trim plan's preview
+  (`review/plans/`, `[retake] preview_s`) and one Undo end to end on the test stream `kick-131151926` first.
+- **Music (#396, v0.6.0 now):** shipped in 0.5.0 and on the hub since 230d228: `clippa music` (PANNs tagger + Demucs on Modal
+  `clippa-music`), the cut applying mute/erase (`replace` erases until there's a library to lay under it), `clippa songs
+  learn`, `clippa claims import|todo` (the weekly Studio task imports, log 12-01), the review check's music findings and the war
+  room's Music tile and list. A compilation keeps its parts' fixes as joined (`part_music`). Left in #396: replace with a
+  track. The editor is #408 in v0.6.0: one reusable Descript-style editor for one video, span kinds as plugins, `spans.py`,
+  `/api/edit/<ref>`. Under #401 in build order: #408, #309 (in/out and cut-outs), #403 Find a quote, #402 stream library, #404
+  custom cut, #405 Ask for a moment and marks, #406 GIFs, #407 paste a link. Each action is also a catalog tool (#365's rules:
+  agents propose, a person saves). Every feature gets an Options table with safe defaults and a no-cost path (user: "options
+  options options"). YouTube has no API for claims or Erase song: assisted only.
 
 **Priority labels (user, 2026-11-13):** every open issue carries one: `p1-now` (the queue, `gh issue list --label p1-now`),
 `p2-dated` (#258, #259, #158), `p3-track` (one big track at a time, the user picks: desktop install #46 →
 #44/#47/#45/#78; Udder Truth #58-#60; archive tooling #221-#227 before the next mini-doc; b-roll #229), `waiting` (#80, #48,
-#45), `parked` (the rest). **Milestones are versions (#370, set up 11-21):** v0.4.0 Runs itself (12-06), v0.5.0 Review and retakes (12-20), v0.6.0
+#45), `parked` (the rest). **Milestones are versions (#370, set up 11-21):** v0.4.0 and v0.5.0 released (11-23, 12-02), v0.6.0
 Agent-first (01-15), v0.7.0 Second channel (02-05), v0.8.0 Next mini-doc toolkit (02-26), v0.9.0 The Udder Truth (03-31), v1.0.0
 Clippa 1.0 (05-31); #370 lists the issues. A release closes its milestone (wiki Developing#releases). A new issue gets a priority
 label, and the milestone of the version it is meant for (none for `parked` and `waiting`).
