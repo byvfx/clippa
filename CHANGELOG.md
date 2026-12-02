@@ -50,6 +50,11 @@ Developing#releases.
   shows it, and `clippa claims todo` lists the uploads still claimed, blocked ones first, with
   each claim's time and the video's Studio link (#396). The daily digest lists new claims, the
   chat can read the list, and `[music] claims_from` says how they arrive (wiki YouTube-channel#claims).
+- 11-28: `clippa fetch` takes several files or a folder of videos, and `--run` runs them after showing
+  what they should cost (`--yes` skips the question). `[worker] take_local = true` has the worker run
+  imported files itself. An import says where its date came from. The credit line in descriptions
+  now names the platform a Twitch or YouTube VOD was streamed on, not Kick, and a file of no show
+  gets none (#434).
 - 11-27: `clippa fetch <path>` takes a video file you already have and makes it a stream
   (`local-<name>-<hash>`), copied by default or with `--link`/`--move`, and `--title`, `--started`
   and `clippa --show <key>` set its details (#434). Fetching the same file again does nothing. Without

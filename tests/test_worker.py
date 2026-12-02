@@ -284,6 +284,24 @@ def test_nothing_cut_in_the_slow_lane_keeps_the_clips_no_kitsu_flag(tmp_path, de
     assert run["review_off"] and "clips_ready" not in run
 
 
+def test_take_local_runs_imported_files(tmp_path, defaults):
+    # #434: off by default (run by hand); on, an import of a show's (or of any, without shows)
+    cfg = {**defaults, "shows": {}, "paths": {**defaults["paths"], "streams": tmp_path}}
+    d = tmp_path / "local-night-abc123"
+    d.mkdir()
+    jsonstate.write(d / "meta.json", {"platform": "local", "channel": "local"})
+    (tmp_path / "local-unfinished-abc123").mkdir()  # no meta.json: still importing
+    assert worker.pending(cfg) == []
+    cfg["worker"] = {**cfg["worker"], "take_local": True}
+    assert worker.pending(cfg) == [d]
+    cfg["shows"] = {"kino": {"channels": ["kino"], "overrides": {}}}
+    assert worker.pending(cfg) == []  # a file of no show's, with shows set up
+    jsonstate.write(d / "meta.json", {"platform": "local", "channel": "kino"})
+    assert worker.pending(cfg) == [d]
+    jsonstate.write(d / "meta.json", ["not", "an", "object"])  # PR 2 review: skipped, not a crash
+    assert worker.pending(cfg) == []
+
+
 def test_a_broken_stream_config_doesnt_stop_the_run_before_review(tmp_path, defaults, monkeypatch):
     # review: kitsu_on runs in the worker, not a stage child; the stage's own log says what's wrong
     from clippa import errors

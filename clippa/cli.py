@@ -175,20 +175,80 @@ def _stream_for_vod(cfg: dict, url: str) -> Path | None:
 
 
 def _fetch_file(cfg: dict, args: argparse.Namespace) -> bool:
-    """#434: `clippa fetch <path>` imports a video already on disk. True when args.url was one."""
+    """#434: `clippa fetch <path>...` imports videos already on disk (files, or folders of them).
+    True when args.url named files; for a url, args.url is left as that one url."""
     from . import local
 
+    urls = args.url if isinstance(args.url, list) else [args.url]
     # the file flags: a Namespace built elsewhere (a tool, a test) may leave them out
-    link, move, title, started = (getattr(args, k, None) for k in ("link", "move", "title", "started"))
-    if not local.is_path(args.url):
-        if link or move or title or started:
-            raise ClipperError("--link, --move, --title and --started are for a file on disk, not a url")
+    link, move, title, started, run, yes = (getattr(args, k, None)
+                                            for k in ("link", "move", "title", "started", "run", "yes"))
+    paths = [u for u in urls if local.is_path(u)]
+    if not paths:
+        if link or move or title or started or run or yes:
+            raise ClipperError("--link, --move, --title, --started, --run and --yes are for files on disk, "
+                               "not a url")
+        if len(urls) > 1:
+            raise ClipperError("fetch: one url at a time (several are for files on disk)")
+        args.url = urls[0]
         return False
+    if len(paths) < len(urls):
+        missing = next(u for u in urls if u not in paths)
+        raise ClipperError(f"{missing}: no such file (a url is fetched on its own, not with files)")
     if args.fixup or args.no_video or args.no_chat:
         raise ClipperError("--fixup, --no-video and --no-chat are for urls; a file is imported as it is")
-    local.fetch(cfg, args.url, "link" if link else "move" if move else "copy",
-                title=title or "", started=started or "")
+    if yes and not run:
+        raise ClipperError("--yes goes with --run: it says yes to running the imports")
+    dirs, failed = local.fetch_all(cfg, paths, "link" if link else "move" if move else "copy",
+                                   title=title or "", started=started or "")
+    if run and dirs:
+        _run_imported(cfg, args, dirs, yes)
+    if failed:
+        raise ClipperError(f"{len(failed)} not imported ({', '.join(failed)}); "
+                           + ("the rest are in" if dirs else "none were"))
     return True
+
+
+def _run_imported(cfg: dict, args: argparse.Namespace, dirs: list[Path], yes: bool) -> None:
+    """`fetch <path> --run`: `clippa run` each imported stream with stages left, once the cost
+    estimate is shown and said yes to (--yes says it)."""
+    from . import costs, worker
+
+    paid = [d for d in dirs if worker.waiting(cfg, d)]
+    # done without Kitsu, which is set up now: only the review is left, and it costs nothing
+    review = [d for d in dirs if d not in paid and worker.review_due(cfg, d)]
+    todo = [d for d in dirs if d in paid or d in review]
+    if not todo:
+        print("nothing left to run: every stage of these is done")
+        return
+    if review:
+        print(f"{len(review)} to send to review (Kitsu is set up now): {', '.join(d.name for d in review)}")
+    if paid:
+        hours = sum(jsonstate.read_or(d / "meta.json", {}).get("duration_s") or 0 for d in paid) / 3600
+        rate = costs.usd_per_hour(cfg)
+        what = f"{len(paid)} stream{'s' * (len(paid) > 1)}, {hours:.1f} h of video"
+        print(f"run {what}: " + (f"about ${rate[0] * hours:.2f} (${rate[0]:.2f} an hour, the last "
+                                 f"{rate[1]} streams' average)" if rate else
+                                 "no cost history to estimate from yet; the model calls and transcription "
+                                 "cost money"))
+    if paid and not yes:
+        if not sys.stdin.isatty():
+            raise ClipperError("--run asks before spending; add --yes to run without asking")
+        if input("run them? [y/N]: ").strip().lower() not in ("y", "yes"):
+            print("not run; `clippa run <stream>` runs one")
+            return
+    worker.setup_logging()
+    failed = []
+    for d in todo:
+        try:
+            if not worker.run_stream(cfg, d, config_path(args)):
+                failed.append(d.name)
+        except (worker.Busy, ClipperError, OSError, ValueError) as e:  # (a broken config.toml is a
+            # ValueError): one stream's trouble doesn't stop the others
+            print(f"{d.name}: {e}")
+            failed.append(d.name)
+    if failed:
+        raise ClipperError(f"run: {', '.join(failed)} stopped; `clippa worker --status` or its run.json says why")
 
 
 def cmd_fetch(cfg: dict, args: argparse.Namespace) -> None:
@@ -1507,9 +1567,9 @@ def add_pipeline(sub) -> None:
     """Pipeline: a stream from recording to review, in run order."""
     p = sub.add_parser("fetch", help="resolve a Kick, Twitch or YouTube VOD url, pull chat and video; "
                                      "or import a video file already on disk")
-    p.add_argument("url", help="the VOD url (kick.com/<channel>/videos/<id>, twitch.tv/videos/<id>, "
-                               "youtube.com/watch?v=<id>), or the path of a video file (#434; "
-                               "`clippa --show <key> fetch <file>` sets its show)")
+    p.add_argument("url", nargs="+", help="the VOD url (kick.com/<channel>/videos/<id>, twitch.tv/videos/<id>, "
+                                          "youtube.com/watch?v=<id>), or video files or folders of them "
+                                          "(#434; `clippa --show <key> fetch <file>` sets their show)")
     how = p.add_mutually_exclusive_group()
     how.add_argument("--link", action="store_true", help="a file: hardlink it into the stream folder "
                                                          "instead of copying (same drive only)")
@@ -1517,6 +1577,9 @@ def add_pipeline(sub) -> None:
     p.add_argument("--title", help="a file: its title (default: the file name)")
     p.add_argument("--started", metavar="WHEN", help="a file: when it was streamed, e.g. 2026-11-24T20:00 "
                                                      "(default: the video's own date, else the file's)")
+    p.add_argument("--run", action="store_true", help="files: then `clippa run` each one, once you say yes "
+                                                      "to the cost estimate")
+    p.add_argument("--yes", action="store_true", help="with --run: run without asking")
     p.add_argument("--no-video", action="store_true", help="chat and meta only; no video download")
     p.add_argument("--no-chat", action="store_true", help="video and meta only; no chat replay")
     p.add_argument("--fixup", action="store_true",
