@@ -90,6 +90,15 @@ class Timeline:
                 out -= t - x
         return round(out, 3)
 
+    def source(self, v: float) -> float:
+        """The other way: time v in the Short -> its time in the cut (the moment after a pause
+        that ends there)."""
+        t = v
+        for x, y in sorted(self.cuts):
+            if t >= x:
+                t += y - x
+        return round(t, 3)
+
     def keeps(self) -> list[tuple[float, float]]:
         edges = [0.0, *(v for c in self.cuts for v in c), self.dur]
         return list(zip(edges[::2], edges[1::2]))

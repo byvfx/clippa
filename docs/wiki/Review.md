@@ -11,7 +11,14 @@ reviewing from a phone starts at [Reviewing](Reviewing).
 Approve, reject, hold, or leave a note asking for a change. A note becomes a retake: the item
 is re-cut or re-thumbnailed and comes back for review. A note to start or end a compilation
 earlier or later trims its first or last segment, which comes back for review too; the middle
-of a compilation can't be changed by a note. Approved items are scheduled and
+of a compilation can't be changed by a note.
+
+A line of the note that starts with a time is pinned to that moment of the video: `0:12 — cut
+here`. The war room's **Note here** writes the time for you ([War room](War-room#review-queue)),
+and a line typed that way in Kitsu or on Discord counts the same. The retake planner gets each
+pinned moment on the stream's clock as well as the video's (through a Short's cut pauses and a
+compilation's parts), so it cuts where you paused rather than guessing from words like "around
+when he laughs". Approved items are scheduled and
 uploaded ([Scheduling and uploads](Scheduling-and-uploads)). `clippa review status` shows the
 decisions and what's scheduled.
 
