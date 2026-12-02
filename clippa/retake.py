@@ -665,7 +665,8 @@ def trim_preview(cfg: dict, sdir: Path, key: str, cid: str, cur: tuple[float, fl
             font = None
         dst = sdir / PLAN_DIR / f"{key}.{re.sub(r'[^A-Za-z0-9_-]+', '-', cid)}.mp4"
         dst.parent.mkdir(parents=True, exist_ok=True)
-        inputs = [a for x, _ in pieces for a in ("-ss", f"{x:.3f}", "-t", f"{s:.3f}", "-i", str(src))]
+        inputs = [a for x, _ in pieces
+                  for a in ("-protocol_whitelist", "file", "-ss", f"{x:.3f}", "-t", f"{s:.3f}", "-i", str(src))]
         tmp = dst.with_name(dst.stem + ".tmp.mp4")
         args = [x if x != "192k" else "96k" for x in encode_args(codec, rc["preview_quality"])]
         for labelled in ([True, False] if font else [False]):   # an ffmpeg without drawtext: no labels
@@ -678,8 +679,7 @@ def trim_preview(cfg: dict, sdir: Path, key: str, cid: str, cur: tuple[float, fl
             graph.append("".join(f"[v{i}][a{i}]" for i in range(len(pieces)))
                          + f"concat=n={len(pieces)}:v=1:a=1[vc][a];[vc]{'format=nv12' if codec == 'h264_qsv' else 'null'}[v]")
             try:
-                subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
-                                *inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", *args,
+                subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", *args,
                                 "-movflags", "+faststart", str(tmp)], check=True, capture_output=True)
                 break
             except subprocess.CalledProcessError as e:
