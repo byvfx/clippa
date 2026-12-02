@@ -17,6 +17,10 @@ Developing#releases.
   (click to go there). The retake planner gets each one on the stream's clock too (through a
   Short's cut pauses and a compilation's parts) and cuts there instead of guessing. A line typed
   that way in Kitsu or Discord works too (wiki Review#decisions).
+- 12-01: The war room's Review grid (#325): a Short's card is phone-shaped, a 9:16 still of the
+  Short with its captions burned in (made beside its low-res copy) rather than its cover, and
+  **Filters** can group the queue **By stream**, a foldable header per stream with how many of its
+  items are waiting (folded on a phone) (wiki War-room#review-queue).
 - 12-01: `clippa fetch <file> --chat <log>` brings an imported video's chat with it: a TwitchDownloader
   or chat-downloader JSON, yt-dlp's YouTube `live_chat.json`, or another stream's `chat.jsonl`. The
   chat's spikes then count in the picks, as on any VOD. A log that doesn't line up with the video is

@@ -189,10 +189,13 @@ document.addEventListener("click", e => {
     const k = uf.dataset.unfilter, all = k === "all";
     if (all || k === "show") SHOW = ""; if (all || k === "kind") KINDF = ""; if (all || k === "st") ST = "";
     if (all || k === "sort") SORT = ""; if (all || k === "from") FROM = ""; if (all || k === "to") TO = "";
+    if (all || k === "group") GROUP = "";
     document.activeElement?.blur(); SEL = null; renderQueue(); return;
   }
   const sk = e.target.closest("[data-seek]");
   if (sk) { const v = $("#modal video"); if (v) v.currentTime = +sk.dataset.seek; else toast("Play the video first."); return; }
+  const fd = e.target.closest("[data-fold]");
+  if (fd) { const s = fd.dataset.fold; FOLDED.has(s) ? FOLDED.delete(s) : FOLDED.add(s); renderQueue(); return; }
   if (e.target.id === "pickAll") { VISIBLE.forEach(r => PICK.add(r)); renderQueue(); return; }
   if (e.target.closest("a[href]")) return;  // links inside a clickable row (YouTube) just open
   const t = e.target.closest("[data-tab],[data-act],[data-open]");
@@ -214,11 +217,12 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", e => {
   // a filter changed: leave the box so the bar redraws with its chip (it doesn't while focus is in it)
-  if (["showSel", "kindSel", "stSel", "sortSel", "fromD", "toD"].includes(e.target.id)) e.target.blur();
+  if (["showSel", "kindSel", "stSel", "sortSel", "groupSel", "fromD", "toD"].includes(e.target.id)) e.target.blur();
   if (e.target.id === "showSel") { SHOW = e.target.value; renderQueue(); }
   if (e.target.id === "kindSel") { KINDF = e.target.value; renderQueue(); }
   if (e.target.id === "stSel") { ST = e.target.value; renderQueue(); }
   if (e.target.id === "sortSel") { SORT = e.target.value; renderQueue(); }
+  if (e.target.id === "groupSel") { GROUP = e.target.value; SEL = null; renderQueue(); }
   if (e.target.id === "fromD") { FROM = e.target.value; renderQueue(); }
   if (e.target.id === "toD") { TO = e.target.value; renderQueue(); }
 });
@@ -407,7 +411,7 @@ function fillModalState(i, fields) {
   if (!i || !$("#mActs")) return;
   refreshMusic(i); renderPins(i);
   $("#mState").className = `state ${i.decision}`; $("#mState").textContent = (DEC[i.decision] || i.decision) + (i.hold ? " · held" : "");
-  const r = esc(i.ref), queued = VISIBLE.includes(i.ref);
+  const r = esc(i.ref), queued = NAV.includes(i.ref);
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
     + (i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${r}" title="Approve, then the next item (A)">${ic("check")}Approve</button>` : `<button class="btn" data-act="reopen" data-ref="${r}">${ic("reopen")}Reopen</button>`)
     + `<button class="btn warn" data-act="changes" data-ref="${r}" title="Retake note (C)" aria-label="Retake note">${ic("edit")}</button>`
