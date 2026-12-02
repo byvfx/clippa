@@ -22,7 +22,7 @@ function inTime(iso) {
 function entryState(e) {
   const err = (STATE.uploads?.next || []).find(x => x.key === e.key)?.last_error;
   if (err) return `the last upload failed: ${err}`;
-  if (e.status !== "uploaded") return `not uploaded yet${e.source === "pinned" ? ", pinned" : e.source === "asap" ? ", as soon as it may" : ""}`;
+  if (e.status !== "uploaded") return `not uploaded yet${e.source === "pinned" ? ", pinned" : e.source === "asap" ? ", as soon as it may" : e.source === "backfill" ? ", backfill (an older item in a free slot)" : ""}`;
   const pub = new Date(e.publish_at) <= Date.now();
   return `${e.uploaded_at ? `uploaded ${ago(e.uploaded_at)}` : "uploaded"}, ${pub ? "public" : "private until it goes public"}${e.views != null ? ` · ${Number(e.views).toLocaleString()} views` : ""}`;
 }

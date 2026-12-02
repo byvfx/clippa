@@ -29,6 +29,18 @@ first go. Items let go stay approved in Kitsu (war room filter "Not going out");
 can jump the queue with `[schedule] priority = true` in its stream config
 ([Configuration](Configuration)).
 
+### Backfill
+
+In a quiet week (only one show recording, say) most slots go empty. With `[schedule] backfill =
+true`, slots still free after everything current go to items that were let go but scored well:
+stale ones, and over-budget ones once their stream's window has closed (`stale_days`). Shorts and
+clips need a Kitsu Score of `backfill_min_short` (6) or more, segments a
+[segment score](Pipeline#segment-scores) of `backfill_min_segment` (4) or more (a segment without
+one stays out), and streams older than `backfill_max_age_days` (45) are left out. The best go
+first, the newest stream breaking ties, the shows taking turns. They show in the schedule as
+`backfill`, keep their slot on the next run while they still qualify, and give it up to anything
+current that wants it before they're uploaded. Compilations are never backfilled.
+
 In the [war room](War-room) the schedule shows the open slots of the next two weeks; drag an
 item onto a slot to pin it.
 

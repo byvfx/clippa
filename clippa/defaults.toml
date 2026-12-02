@@ -888,6 +888,13 @@ budget_hours = 8.0             # a stream this long gets the whole budget; other
 stale_days = 0                 # an item not out this many days after its first allowed slot never goes; 0 = off
 clip_order = "score"           # score (best first) or stream (oldest stream first)
 mix_shows = true              # shows take turns for slots of each kind; false = one queue, oldest stream first
+# Backfill (#483): slots still free after everything current go to leftovers that scored
+# well, best first: stale items, and over-budget ones once their stream's window has closed.
+# For quiet weeks, e.g. while only one show records. Compilations are never backfilled.
+backfill = false
+backfill_min_short = 6         # Shorts and clips: Kitsu Score at least this
+backfill_min_segment = 4       # segments: model score at least this (#258; unscored ones stay out)
+backfill_max_age_days = 45     # leave out streams older than this; 0 = any age
 # priority = true: set only in a stream's own streams/<id>/config.toml; its items go ahead of
 # every other stream's, freeing their automatic slots that are not uploaded yet.
 priority = false

@@ -12,6 +12,9 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-01: `[schedule] backfill` (off by default) fills slots left empty with well-scored items that went
+  over budget or stale: Shorts 6+, segments 4+, streams up to 45 days old (#483; wiki
+  Scheduling-and-uploads#backfill).
 - 12-01: `clippa fetch <file> --chat <log>` brings an imported video's chat with it: a TwitchDownloader
   or chat-downloader JSON, yt-dlp's YouTube `live_chat.json`, or another stream's `chat.jsonl`. The
   chat's spikes then count in the picks, as on any VOD. A log that doesn't line up with the video is

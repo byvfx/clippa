@@ -17,7 +17,9 @@ stream_budget caps how many of each kind one stream releases (scaled by its leng
 budget_hours): the best go, Shorts by score and segments and compilations by mean chat
 heat over their span; pinned, pre-show and uploaded items count first. stale_days drops
 whatever hasn't gone out that many days after its first allowed slot, so releases stay
-current instead of piling into a backlog.
+current instead of piling into a backlog. With backfill (#483), slots still free after that
+go to such leftovers (over budget or stale) that scored well: a quiet week's empty slots
+release the best of what didn't make it.
 
 With mix_shows, the shows take turns for each kind's slots (each show keeps its own
 order), so one show's backlog can't hold back another's.
@@ -179,6 +181,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         # The model score where the stream has one (#258 C), else the heat; never the Kitsu
         # Score column for a segment, which only shows the score.
         rank, by_score = segment_rank(seg_data, heat) if ranked else ({}, False)
+        model = {s["id"]: s["score"] for s in seg_data.get("segments", []) if s.get("score") is not None}
         approved_segments = set()
         from .music import held_songs
         from .retake import music_held
@@ -198,7 +201,10 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                     "score": float(score), "stream_start": started,
                     "earliest": earliest, "entity": (ENTITY[r["kind"]], state[key]["entity_id"]),
                     "override_text": fields.get("Publish at") or "", "asap": asap,
-                    "priority": priority, "budget": budget.get(kind), "expires": expires}
+                    "priority": priority, "budget": budget.get(kind), "expires": expires,
+                    # backfill's floor: the segment's own model score, a Short's Kitsu Score
+                    "backfill_score": number(model.get(r["id"]) if kind == "segment"
+                                             else fields.get("Score"))}
             if r["decision"] != "approved":
                 skipped.append({"key": item["key"], "reason": r["decision"]})
             elif truthy(fields.get("Hold")):
@@ -243,6 +249,14 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                           "segment_keys": seg_keys(comp), "priority": priority,
                           "budget": budget.get("compilation"), "expires": expires})
     return items, skipped
+
+
+def number(v) -> float | None:
+    """A score as a number; None for none (missing, empty or not a number)."""
+    try:
+        return float(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
 
 
 def slots(sc: dict, tz: ZoneInfo, start: date) -> list[tuple[datetime, str]]:
@@ -404,6 +418,8 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
                      f"stale: no free {kind} slot by {it['expires'].astimezone(tz):%m-%d %H:%M}"
                      if it.get("expires")
                      else f"no free {kind} slot in {sc['horizon_days']} days"} for it in rest]
+    if sc["backfill"]:
+        skipped = backfill(p, items, skipped, all_slots, sc, now, now + lead, reshuffle)
     keep_platforms(p, platforms, skipped)
     return p.entries, skipped
 
@@ -463,7 +479,9 @@ def over_budget(p: Placed, items: list[dict], skipped: list[dict]) -> None:
         if it.get("budget") is not None and not it.get("bad"):
             groups.setdefault((it["stream"], it["kind"]), []).append(it)
     for (_, kind), group in groups.items():
-        kept = [it for it in group if it["key"] in p or it["override_text"]]
+        # a backfilled one doesn't count: it went in a slot nothing current wanted
+        kept = [it for it in group if (it["key"] in p and p.entries[it["key"]]["source"] != "backfill")
+                or it["override_text"]]
         room = group[0]["budget"] - len(kept)
         rest = sorted((it for it in group if it not in kept),
                       key=lambda it: (-it["score"], it["key"]))
@@ -481,12 +499,12 @@ def keep_earlier(p: Placed, items: list[dict], tz: ZoneInfo, now: datetime,
     jump = {it["kind"] for it in items if it["priority"] and it["key"] not in p.old}
     for it in items:
         prev = p.old.get(it["key"])
-        if it["key"] in p or it.get("bad") or it.get("over") or not prev or (prev["source"] == "auto" and (
+        if it["key"] in p or it.get("bad") or it.get("over") or not prev or (prev["source"] in ("auto", "backfill") and (
                 reshuffle or (it["kind"] in jump and not it["priority"]))):
             continue
         when = datetime.fromisoformat(prev["publish_at"]).astimezone(tz)
         if when > now and when >= it["earliest"] and current(it, when):
-            p.place(it, when, prev["source"] if prev["source"] != "pinned" else "auto")
+            p.place(it, when, prev["source"] if prev["source"] not in ("pinned", "backfill") else "auto")
     return jump
 
 
@@ -543,6 +561,53 @@ def after_segments(p: Placed, items: list[dict], queue: dict[str, list[dict]],
                    default=None)
         if last:
             it["earliest"] = max(it["earliest"], last + timedelta(minutes=1))
+
+
+def leftover(it: dict, now: datetime) -> bool:
+    """Won't go out on its own: stale, or over budget in a stream that never goes stale.
+    Over budget while its stream is still current waits for the window to close."""
+    expires = it.get("expires")
+    if expires:
+        return now > expires and not it.get("override_text")
+    return bool(it.get("over"))
+
+
+def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[tuple[datetime, str]],
+             sc: dict, now: datetime, after: datetime, reshuffle: bool) -> list[dict]:
+    """4. Slots still free after everything current go to leftovers that scored well (#483):
+    Shorts and clips at backfill_min_short or more by Kitsu Score, segments at
+    backfill_min_segment or more by their model score (none: left out), from streams no
+    older than backfill_max_age_days (0: any age). Best score first, then the newest stream;
+    shows take turns with mix_shows. A slot given on an earlier run is kept while it is
+    still ahead and the item still qualifies. Returns skipped without the ones placed."""
+    floor = {"clip": sc["backfill_min_short"], "short": sc["backfill_min_short"],
+             "segment": sc["backfill_min_segment"]}
+    oldest = now - timedelta(days=sc["backfill_max_age_days"]) if sc["backfill_max_age_days"] else None
+    pool = [it for it in items
+            if it["kind"] in floor and it["key"] not in p and not it.get("bad") and leftover(it, now)
+            and it.get("backfill_score") is not None and it["backfill_score"] >= floor[it["kind"]]
+            and (oldest is None or it["stream_start"] >= oldest)]
+    for it in list(pool):
+        prev = p.old.get(it["key"])
+        if prev and prev["source"] == "backfill" and not reshuffle:
+            when = datetime.fromisoformat(prev["publish_at"])
+            if when > after and fits(when, p.taken, sc):
+                p.place(it, when, "backfill")
+                pool.remove(it)
+    pool.sort(key=lambda it: (-it["backfill_score"], -it["stream_start"].timestamp(), it["key"]))
+    queue = {k: [it for it in pool if it["kind"] == k] for k in floor}
+    if sc["mix_shows"]:
+        queue = {k: take_turns(q) for k, q in queue.items()}
+    for when, kind in all_slots:
+        if queue.get(kind) and when > after and fits(when, p.taken, sc):
+            p.place(queue[kind].pop(0), when, "backfill")
+    waiting = {it["key"] for q in queue.values() for it in q}
+    out = []
+    for s in skipped:
+        if s["key"] in p:
+            continue
+        out.append({**s, "reason": s["reason"] + "; backfill: no free slot"} if s["key"] in waiting else s)
+    return out
 
 
 def keep_platforms(p: Placed, platforms: dict, skipped: list[dict]) -> None:

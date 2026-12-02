@@ -293,3 +293,73 @@ def test_fill_leaves_slots_inside_the_upload_lead_time():
     item = {"earliest": now - timedelta(days=1), "key": "k"}
     schedule.fill(P(), {"short": [item]}, slots, ("short",), sc, now + timedelta(minutes=20))
     assert placed == [now + timedelta(hours=2)]
+
+
+def bf(sc, **kw):
+    return {**sc, "backfill": True, **kw}
+
+
+GONE = NOW - timedelta(days=1)                               # its stream's window closed
+
+
+def test_backfill_is_off_by_default(sc):
+    _, skipped, when = plan([item("s/a", "short", expires=GONE, backfill_score=9)], sc)
+    assert when == {} and skipped["s/a"].startswith("stale:")
+
+
+def test_backfill_fills_free_slots_with_good_leftovers(sc):
+    items = [item("s/good", "short", expires=GONE, backfill_score=7),
+             item("s/meh", "short", expires=GONE, backfill_score=5),            # under the floor
+             item("s/seg", expires=GONE, backfill_score=4),
+             item("s/unscored", expires=GONE, backfill_score=None),
+             item("o/old", "short", expires=GONE, backfill_score=9,
+                  started=NOW - timedelta(days=60)),                          # past max age
+             item("c/comp", "compilation", expires=GONE, segment_keys=[])]
+    placed, skipped, when = plan(items, bf(sc))
+    assert when == {"s/good": "Tue 10:00", "s/seg": "Tue 16:00"}
+    assert {placed[k]["source"] for k in when} == {"backfill"}
+    assert "s/good" not in skipped and "s/seg" not in skipped
+    assert {"s/meh", "s/unscored", "o/old", "c/comp"} <= skipped.keys()
+
+
+def test_backfill_takes_only_what_current_items_leave(sc):
+    sc = bf(sc, horizon_days=1)                              # one Short slot: Tue 10:00
+    items = [item("n/new", "short", expires=NOW + timedelta(days=3)),
+             item("s/old", "short", expires=GONE, backfill_score=9)]
+    _, skipped, when = plan(items, sc)
+    assert when == {"n/new": "Tue 10:00"}
+    assert skipped["s/old"].endswith("; backfill: no free slot")
+
+
+def test_backfill_best_first_then_newest(sc):
+    sc = bf(sc, short_times=["10:00", "15:00", "20:00"], horizon_days=1, mix_shows=False)
+    items = [item("a/x", "short", expires=GONE, backfill_score=6, started=NOW - timedelta(days=9)),
+             item("b/x", "short", expires=GONE, backfill_score=6, started=NOW - timedelta(days=3)),
+             item("c/x", "short", expires=GONE, backfill_score=8, started=NOW - timedelta(days=20))]
+    _, _, when = plan(items, sc)
+    assert when == {"c/x": "Tue 10:00", "b/x": "Tue 15:00", "a/x": "Tue 20:00"}
+
+
+def test_backfill_waits_for_an_over_budget_streams_window(sc):
+    open_ = NOW + timedelta(days=2)
+    items = [item("s/top", score=9, budget=1, expires=open_, backfill_score=9),
+             item("s/over", score=1, budget=1, expires=open_, backfill_score=8),   # stream still current
+             item("t/top", score=9, budget=1, backfill_score=9),
+             item("t/over", score=1, budget=1, backfill_score=8)]                 # never goes stale
+    _, skipped, when = plan(items, bf(sc))
+    assert "t/over" in when and "s/over" not in when
+    assert skipped["s/over"] == "over the stream's segment budget (1)"
+
+
+def test_backfill_keeps_its_slot_on_a_rerun(sc):
+    sc = bf(sc, short_times=["10:00", "15:00"])
+    old = {"s/b": {"key": "s/b", "stream": "s", "kind": "short", "id": "s/b", "title": "", "file": "",
+                   "publish_at": datetime(2026, 11, 4, 15, 0, tzinfo=TZ).isoformat(),
+                   "source": "backfill", "status": "scheduled"}}
+    placed, _, when = plan([item("s/b", "short", expires=GONE, backfill_score=7)], sc, old)
+    assert when == {"s/b": "Wed 15:00"} and placed["s/b"]["source"] == "backfill"
+
+
+def test_number():
+    assert schedule.number("6.5") == 6.5 and schedule.number(7) == 7.0
+    assert schedule.number("") is None and schedule.number(None) is None and schedule.number("x") is None
