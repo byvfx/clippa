@@ -181,13 +181,13 @@ def _fetch_file(cfg: dict, args: argparse.Namespace) -> bool:
 
     urls = args.url if isinstance(args.url, list) else [args.url]
     # the file flags: a Namespace built elsewhere (a tool, a test) may leave them out
-    link, move, title, started, run, yes = (getattr(args, k, None)
-                                            for k in ("link", "move", "title", "started", "run", "yes"))
+    link, move, title, started, run, yes, chat = (getattr(args, k, None) for k in
+                                                  ("link", "move", "title", "started", "run", "yes", "chat"))
     paths = [u for u in urls if local.is_path(u)]
     if not paths:
-        if link or move or title or started or run or yes:
-            raise ClipperError("--link, --move, --title, --started, --run and --yes are for files on disk, "
-                               "not a url")
+        if link or move or title or started or run or yes or chat:
+            raise ClipperError("--link, --move, --title, --started, --chat, --run and --yes are for files on "
+                               "disk, not a url")
         if len(urls) > 1:
             raise ClipperError("fetch: one url at a time (several are for files on disk)")
         args.url = urls[0]
@@ -199,8 +199,19 @@ def _fetch_file(cfg: dict, args: argparse.Namespace) -> bool:
         raise ClipperError("--fixup, --no-video and --no-chat are for urls; a file is imported as it is")
     if yes and not run:
         raise ClipperError("--yes goes with --run: it says yes to running the imports")
+    msgs = None
+    if chat:  # read before the import, so a log it can't use stops it with nothing done
+        from . import chatfile
+
+        if len(paths) > 1 or Path(paths[0]).is_dir():
+            raise ClipperError("--chat is for one video file; fetch the others on their own")
+        if not Path(chat).is_file():
+            raise ClipperError(f"--chat {chat}: no such file")
+        msgs, fmt = chatfile.parse(Path(chat))
+        print(f"{Path(chat).name}: {len(msgs)} chat messages ({fmt})")
     dirs, failed = local.fetch_all(cfg, paths, "link" if link else "move" if move else "copy",
-                                   title=title or "", started=started or "")
+                                   title=title or "", started=started or "",
+                                   chat=(Path(chat), msgs) if chat else None)
     if run and dirs:
         _run_imported(cfg, args, dirs, yes)
     if failed:
@@ -1577,6 +1588,8 @@ def add_pipeline(sub) -> None:
     p.add_argument("--title", help="a file: its title (default: the file name)")
     p.add_argument("--started", metavar="WHEN", help="a file: when it was streamed, e.g. 2026-11-24T20:00 "
                                                      "(default: the video's own date, else the file's)")
+    p.add_argument("--chat", metavar="FILE", help="a file: its chat log (TwitchDownloader or chat-downloader "
+                                                  "JSON, yt-dlp's live_chat.json, a clippa chat.jsonl)")
     p.add_argument("--run", action="store_true", help="files: then `clippa run` each one, once you say yes "
                                                       "to the cost estimate")
     p.add_argument("--yes", action="store_true", help="with --run: run without asking")
