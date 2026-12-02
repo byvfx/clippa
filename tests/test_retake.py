@@ -27,3 +27,55 @@ def test_an_openrouter_limit_stops_before_the_next_retake(defaults, tmp_path, mo
     with pytest.raises(OpenRouterLimit):
         retake.run(defaults, sync=True)
     assert seen == ["kick-a"]
+
+
+# ---------- #326: notes pinned to a moment ----------
+
+def test_pins_are_lines_that_start_with_a_time():
+    note = "make it tighter\n0:12 — cut here\n1:02:03.5 - end on the laugh\n  0:45 start here\nat 0:30, not a pin\n2:10"
+    assert retake.pins(note) == [(12.0, "cut here"), (3723.5, "end on the laugh"), (45.0, "start here"), (130.0, "")]
+    assert retake.pins("") == [] and retake.pins("start 5 s earlier") == []
+
+
+def side(sdir, st, data):
+    p = sdir / st["file"]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    jsonstate.write(p.with_suffix(".json"), data)
+
+
+def test_stream_time_of_a_clip_and_a_segment(tmp_path):
+    clip = {"kind": "pick", "file": "clips/03_t12_x.mp4"}
+    side(tmp_path, clip, {"in_s": 100.0, "out_s": 160.0})
+    assert retake.stream_time(tmp_path, clip, 12) == 112.0
+    assert retake.stream_time(tmp_path, clip, 90) is None   # past its end
+    seg = {"kind": "segment", "file": "segments/s01_x.mp4"}
+    side(tmp_path, seg, {"start_s": 500.0, "cut_start_s": 497.5, "end_s": 900.0})
+    assert retake.stream_time(tmp_path, seg, 10) == 507.5   # its file starts on the keyframe before
+
+
+def test_stream_time_of_a_tightened_short(tmp_path):
+    """A Short plays without its cut pauses: 0:12 into it is later in the stream after each one."""
+    short = {"kind": "short", "file": "shorts/v01_t03.mp4"}
+    side(tmp_path, short, {"in_s": 200.0, "out_s": 250.0,
+                           "tightened": {"pauses": [{"from": 5.0, "to": 7.0}, {"from": 20.0, "to": 21.5}]}})
+    assert retake.stream_time(tmp_path, short, 4) == 204.0
+    assert retake.stream_time(tmp_path, short, 12) == 214.0   # after the first pause
+    assert retake.stream_time(tmp_path, short, 20) == 223.5   # after both
+
+
+def test_stream_time_of_a_compilation(tmp_path):
+    comp = {"kind": "compilation", "file": "compilations/c1.mp4"}
+    side(tmp_path, comp, {"parts": [[100.0, 160.0, 0.0], [400.0, 430.0, 60.0]]})
+    assert retake.stream_time(tmp_path, comp, 30) == 130.0
+    assert retake.stream_time(tmp_path, comp, 65) == 405.0
+    assert retake.stream_time(tmp_path, comp, 95) is None
+
+
+def test_pinned_lines_go_to_the_planner_on_both_clocks(tmp_path):
+    clip = {"kind": "pick", "file": "clips/03_t12_x.mp4"}
+    side(tmp_path, clip, {"in_s": 100.0, "out_s": 160.0})
+    lines = retake.pinned_lines(tmp_path, clip, "0:12 — cut here\n1:30 — and here\nalso the title")
+    assert lines[-2:] == ["- 0:12 into the video = 112.0 s in the stream: cut here",
+                          "- 1:30 into the video = past the end of the video: and here"]
+    assert retake.pinned_lines(tmp_path, clip, "start 5 s earlier") == []
+    assert retake.stream_time(tmp_path, {"kind": "pick", "file": "clips/none.mp4"}, 3) is None

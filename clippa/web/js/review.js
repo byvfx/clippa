@@ -191,6 +191,8 @@ document.addEventListener("click", e => {
     if (all || k === "sort") SORT = ""; if (all || k === "from") FROM = ""; if (all || k === "to") TO = "";
     document.activeElement?.blur(); SEL = null; renderQueue(); return;
   }
+  const sk = e.target.closest("[data-seek]");
+  if (sk) { const v = $("#modal video"); if (v) v.currentTime = +sk.dataset.seek; else toast("Play the video first."); return; }
   if (e.target.id === "pickAll") { VISIBLE.forEach(r => PICK.add(r)); renderQueue(); return; }
   if (e.target.closest("a[href]")) return;  // links inside a clickable row (YouTube) just open
   const t = e.target.closest("[data-tab],[data-act],[data-open]");
@@ -306,6 +308,7 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
         ${!i.video_url ? `<div class="empty">No preview file</div>` : PHONE.matches
           ? `<button class="tap ${i.kind === "short" ? "vertical" : ""}" id="mTap">${i.thumbnail_url ? `<img src="${i.thumbnail_url}" alt="">` : ""}<span><b>${ic("play")}</b>Play (phone size)</span></button>`
           : `<video controls preload="metadata" src="${i.video_url}"></video>`}
+        <div class="pins" id="mPins" hidden></div>
         ${i.video_url && !PHONE.matches ? `<div class="row" style="margin-top:6px"><button class="btn" data-pop="${esc(i.ref)}" title="Open the video in its own window (O)">${ic("popout")}Pop out</button>
           <button class="btn" data-facepick="${esc(i.ref)}" title="Draw a box round a face on the paused frame: who it is, and keep it (B)">${ic("face")}Who's this?</button>
           <button class="btn" data-faces="${esc(i.stream)}" title="Name this stream's face groups">Faces</button></div>` : ""}
@@ -327,8 +330,8 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
       <div class="form">
         <div class="row" id="mActs"></div>
         <label for="fChanges">Ask for changes (Clippa does the retake${STATE.retake_cost?.auto && STATE.retake_cost.avg_usd != null ? `, about ${usd(STATE.retake_cost.avg_usd)}` : ""})</label>
-        <textarea id="fChanges" placeholder="e.g. start 5 s earlier · the thumbnail shows the back of his head · use the cams layout"></textarea>
-        <div class="row"><button class="btn warn" id="bChanges">${ic("edit")}Send retake note</button><button class="btn bad" id="bReject">${ic("close")}Reject with this as the reason</button></div>
+        <textarea id="fChanges" placeholder="e.g. start 5 s earlier · the thumbnail shows the back of his head · use the cams layout · or pause the video and Note here: 0:12 — cut here"></textarea>
+        <div class="row"><button class="btn" id="bNoteHere" title="Pause the video and start a line of the note pinned to this moment">${ic("pin")}Note here</button><button class="btn warn" id="bChanges">${ic("edit")}Send retake note</button><button class="btn bad" id="bReject">${ic("close")}Reject with this as the reason</button></div>
         <label for="fTitle">YouTube title${i.uploaded ? ` <span style="color:var(--amber)">· on YouTube: saving a new one renames the video there too</span>` : ""}</label><input id="fTitle" maxlength="100" data-check="title"><div class="warn-line" id="w_title"></div>
         <label for="fDesc">Description</label><textarea id="fDesc" style="min-height:120px" data-check="description"></textarea><div class="warn-line" id="w_description"></div>
         <label for="fTags">Hashtags</label><input id="fTags" data-check="hashtags"><div class="warn-line" id="w_hashtags"></div>
@@ -342,6 +345,8 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
   fillModalState(i, true);
   // the note stays in the box (and counts as unsaved) until it is sent, then goes unless it was changed meanwhile
   const note = async (action, n) => { if (await act(ref, action, { text: n }) && OPEN === ref && $("#fChanges").value.trim() === n) $("#fChanges").value = ""; };
+  $("#bNoteHere").onclick = noteHere;
+  $("#fChanges").oninput = () => renderPins(STATE.items.find(x => x.ref === ref));
   $("#bChanges").onclick = () => { const n = $("#fChanges").value.trim(); if (!n) return toast("Write what should change.", true); note("changes", n); };
   $("#bReject").onclick = () => { const n = $("#fChanges").value.trim(); if (!n) return toast("Write the reason in the box first.", true); note("reject", n); };
   $("#bSave").onclick = () => {
@@ -365,9 +370,39 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
   placeModal();  // J / K swap the item in an open one
   m.querySelector(".m-body").scrollTop = 0;
 }
+// #326: a note's lines that start with a time are pinned to that moment of the video (as
+// retake.pins reads them): markers under the video, the note being written in amber and the
+// last one sent in grey; a click seeks there.
+const PIN_RE = /^\s*(?:(\d+):)?(\d{1,2}):(\d{2}(?:\.\d+)?)\b\s*(?:[—–-]+|:)?\s*(.*?)\s*$/;
+function notePins(text) {
+  return (text || "").split("\n").map(l => PIN_RE.exec(l)).filter(Boolean)
+    .map(m => ({ t: +(m[1] || 0) * 3600 + +m[2] * 60 + +m[3], text: m[4] }));
+}
+function renderPins(i) {
+  const el = $("#mPins");
+  if (!el || !i) return;
+  const v = $("#modal video"), dur = v?.duration || i.duration_s || 0;
+  const all = [...(i.decision === "changes_requested" ? notePins(i.comment) : []).map(p => ({ ...p, sent: true })),
+    ...notePins($("#fChanges")?.value)].filter(p => p.t <= dur);
+  el.hidden = !all.length;
+  el.innerHTML = all.map(p => `<button class="pin${p.sent ? " sent" : ""}" style="left:${(p.t / dur * 100).toFixed(2)}%" data-seek="${p.t}"
+    title="${esc(`${mmss(p.t)} — ${p.text || ""}${p.sent ? " (sent)" : ""}`)}" aria-label="${esc(`Go to ${mmss(p.t)}: ${p.text || ""}`)}"></button>`).join("");
+}
+function noteHere() {
+  const v = $("#modal video"), f = $("#fChanges");
+  if (!v) return toast("Play the video, then pause where the note goes.", true);
+  v.pause();
+  f.value = f.value.replace(/\s*$/, "");
+  f.value += (f.value ? "\n" : "") + `${mmss(v.currentTime)} — `;
+  f.focus(); f.setSelectionRange(f.value.length, f.value.length);
+  renderPins(STATE.items.find(x => x.ref === OPEN));
+}
+// the phone's video is made on Play: its length places the markers
+document.addEventListener("loadedmetadata", e => { if (OPEN && e.target.closest?.("#modal")) renderPins(STATE.items.find(x => x.ref === OPEN)); }, true);
+
 function fillModalState(i, fields) {
   if (!i || !$("#mActs")) return;
-  refreshMusic(i);
+  refreshMusic(i); renderPins(i);
   $("#mState").className = `state ${i.decision}`; $("#mState").textContent = (DEC[i.decision] || i.decision) + (i.hold ? " · held" : "");
   const r = esc(i.ref), queued = VISIBLE.includes(i.ref);
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")

@@ -145,3 +145,11 @@ def test_music_drops_merge_with_the_pauses_and_label_apart():
     assert got[1]["before"] == "c"
     assert tighten.label(got) == "1 pause, 1.0 s; music, 11.5 s"
     assert tighten.label(drops) == "music, 11.0 s"
+
+
+def test_timeline_source_undoes_it():
+    """#326: a time in the Short back to the cut's clock."""
+    tl = tighten.Timeline([{"from": 5.0, "to": 7.0}, {"from": 20.0, "to": 21.5}], 50.0)
+    for t in (0.0, 4.0, 8.0, 19.0, 22.0, 49.0):
+        assert tl.source(tl(t)) == t
+    assert tl.source(5.0) == 7.0   # where the pause was: the moment after it

@@ -12,6 +12,11 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-01: Retake notes pinned to a moment (#326): in the war room's item window, **Note here** pauses
+  the video and starts a line like `0:12 — cut here`; pinned lines show as marks under the video
+  (click to go there). The retake planner gets each one on the stream's clock too (through a
+  Short's cut pauses and a compilation's parts) and cuts there instead of guessing. A line typed
+  that way in Kitsu or Discord works too (wiki Review#decisions).
 - 12-01: `clippa fetch <file> --chat <log>` brings an imported video's chat with it: a TwitchDownloader
   or chat-downloader JSON, yt-dlp's YouTube `live_chat.json`, or another stream's `chat.jsonl`. The
   chat's spikes then count in the picks, as on any VOD. A log that doesn't line up with the video is

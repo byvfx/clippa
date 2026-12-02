@@ -122,6 +122,11 @@ picked: the editor pass's reason for a clip or a Short (or the model's for a [ha
 the segment score's reason for a segment; items with neither, like a compilation, have none. Hover it for the whole line; the open item shows
 it in full under **Why**.
 
+In the open item, **Note here** pauses the video and starts a line of the retake note at that
+moment (`0:12 — `; on a phone, play it, tap the scrubber, then Note here). Each pinned line is a
+mark under the video, amber for the note being written and grey for the last one sent; click
+one to go there. The retake planner uses the times ([Review](Review#decisions)).
+
 <kbd>Tab</kbd> reaches the card titles, schedule slots and live chips too; <kbd>Enter</kbd> or
 <kbd>Space</kbd> opens them. The card buttons name their key on hover.
 

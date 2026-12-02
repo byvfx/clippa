@@ -484,6 +484,12 @@ dialog::backdrop { background: #000b; }
 #mActs .nav { padding: 6px 12px; }
 .tap { position: relative; display: block; width: 100%; aspect-ratio: 16/9; border: 0; padding: 0; border-radius: 8px; overflow: hidden; background: #000; }
 .tap.vertical { aspect-ratio: 9/16; max-height: 62vh; }
+/* #326: a retake note's pinned moments under the video; a click seeks there */
+.pins { position: relative; height: 12px; margin-top: 4px; border-radius: 3px; background: var(--panel2); border: 1px solid var(--line); }
+.pins[hidden] { display: none; }
+.pins .pin { position: absolute; top: -2px; bottom: -2px; width: 5px; margin-left: -2px; padding: 0; border: 0; border-radius: 2px;
+  background: var(--amber); cursor: pointer; }
+.pins .pin.sent { background: var(--dim); }
 .tap img { width: 100%; height: 100%; object-fit: contain; display: block; opacity: .75; }
 .tap span { position: absolute; inset: 0; display: grid; place-content: center; gap: 6px; text-align: center; font-size: 13px; color: #fff; text-shadow: 0 1px 4px #000; }
 .tap span b { font-size: 46px; line-height: 1; }
@@ -594,7 +600,7 @@ dialog::backdrop { background: #000b; }
   #modal .player { padding: 0 0 4px; }
   #modal .player video, #modal .tap { border-radius: 0; max-height: 56vh; }
   #modal .tap + img { display: none; }  /* the cover is already behind the play button */
-  #modal .player > img, #modal .kv, #modal .player > .form, #modal .player > .row { margin-left: 12px; margin-right: 12px; width: calc(100% - 24px); }
+  #modal .player > img, #modal .kv, #modal .player > .form, #modal .player > .row, #modal .player > .pins { margin-left: 12px; margin-right: 12px; width: calc(100% - 24px); }
   #modal .form { padding: 0 12px; }
   .form input, .form textarea { font-size: 16px; padding: 10px; }
   .form .row .btn { padding: 11px 14px; }
