@@ -67,7 +67,7 @@ rows a fetched VOD's chat has.
 
 | Log | Where it comes from |
 |---|---|
-| TwitchDownloader JSON (`.json`, or `.json.gz`) | its chat download of a Twitch VOD |
+| TwitchDownloader JSON (`.json`, or `.json.gz`) | its chat download of a Twitch VOD. Leave out embedded images: they make the file hundreds of MB, read all at once. A trimmed download's chat is matched to the trimmed video |
 | chat-downloader JSON or JSON lines | `chat_downloader <url> --output chat.json` (Twitch, YouTube) |
 | yt-dlp `*.live_chat.json` | `yt-dlp --write-subs --sub-langs live_chat` on a YouTube stream |
 | `chat.jsonl` | another stream's, or a recorder's (Kick) |

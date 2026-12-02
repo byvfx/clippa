@@ -90,8 +90,31 @@ def test_clippa_rows_keep_t_or_ts(tmp_path):
             {"id": "t1", "ts": 1.0, "t": 30, "user": "v", "type": "message", "content": "twitch row"}]
     msgs, fmt = chatfile.parse(log(tmp_path, "chat.jsonl", "".join(json.dumps(r) + "\n" for r in rows)))
     assert fmt == "clippa chat.jsonl"
-    out, inside, by_clock = chatfile.rows_for(msgs, {"started_at": START, "duration_s": 7200})
-    assert [(r["id"], r["t"]) for r in out] == [("t1", 30), ("k1", 90)] and inside == 2 and by_clock
+    out, by_clock = chatfile.rows_for(msgs, {"started_at": START, "duration_s": 7200})
+    assert [(r["id"], r["t"]) for r in out] == [("t1", 30), ("k1", 90)] and by_clock
+
+
+def test_a_trimmed_twitch_downloader_chat_comes_off_the_trim(tmp_path):
+    # review of PR 3: a trimmed download keeps offsets into the whole VOD, and its start in video.start
+    doc = {**TWITCH_DL, "video": {"id": "1", "start": 10, "end": 600}}
+    msgs, fmt = chatfile.parse(log(tmp_path, "c.json", json.dumps(doc)))
+    assert "trimmed: offsets from 10 s" in fmt
+    assert [(m["id"], m["t"]) for m in msgs] == [("b", 2.5), ("a", -7.0)]
+
+
+def test_odd_values_are_missing_ones_not_a_traceback(tmp_path):
+    # review of PR 3: a value of the wrong type, or a broken .gz, is one line, not a traceback
+    doc = {"video": "x", "comments": [{"_id": "a", "content_offset_seconds": 1, "commenter": "bob",
+                                       "message": {"body": "ok"}},
+                                      {"_id": "b", "content_offset_seconds": "NaN", "message": {"body": "no time"}},
+                                      {"_id": "c", "content_offset_seconds": 2, "message": "flat"}]}
+    msgs, _ = chatfile.parse(log(tmp_path, "c.json", json.dumps(doc)))
+    assert [(m["id"], m["user"]) for m in msgs] == [("a", None)]
+    items = [{"message": "hi", "time_in_seconds": 1, "author": "zed"}]
+    assert chatfile.parse(log(tmp_path, "d.json", json.dumps(items)))[0][0]["user"] is None
+    broken = gzip.compress(json.dumps(TWITCH_DL).encode())[:40]
+    with pytest.raises(ClipperError, match="couldn't read that chat log"):
+        chatfile.parse(log(tmp_path, "c.json.gz", broken))
 
 
 @pytest.mark.parametrize("body, match", [
@@ -165,6 +188,9 @@ def test_clock_times_say_they_lean_on_started_at(cfg, tmp_path, capsys):
     fetch(cfg, video(tmp_path), chat=str(log(tmp_path, "k.jsonl", "".join(json.dumps(r) + "\n" for r in rows))))
     out = capsys.readouterr().out
     assert "1 outside the video, left out" in out and "its times are clock times" in out
+    (d,) = cfg["paths"]["streams"].iterdir()
+    assert [json.loads(x)["id"] for x in (d / "chat.jsonl").read_text(encoding="utf-8").splitlines()] == ["k1"]
+    assert not list(d.glob("chat.*.tmp"))
     fetch(cfg, video(tmp_path, "b.mkv", b"b" * 5000), started=START,
           chat=str(log(tmp_path, "k2.jsonl", json.dumps(rows[0]) + "\n")))
     assert "clock times" not in capsys.readouterr().out  # --started given: nothing to doubt
