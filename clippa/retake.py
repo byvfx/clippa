@@ -50,6 +50,7 @@ from .errors import ClipperError, stops_run
 LOCK_STALE_S = 3600
 
 BEFORE_DIR = "review/before"   # #327: each retaken item as it was, for the war room's Compare
+PLAN_DIR = "review/plans"      # #306: a trim plan's before/after preview
 
 
 # ---------- finding work ----------
@@ -578,6 +579,75 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
     return lines
 
 
+def preview_pieces(cur: tuple[float, float], win: tuple[float, float], s: float) -> list[tuple[float, str]]:
+    """(stream time, label) of each s-second piece of a trim's preview: for each end the trim
+    moves, its last (or first) s seconds as the video is and as the plan makes it."""
+    (a0, b0), (a, b) = cur, win
+    out = []
+    if abs(a - a0) >= 0.3:
+        out += [(max(0.0, a0), "BEFORE - how it starts now"), (max(0.0, a), "AFTER - how it would start")]
+    if abs(b - b0) >= 0.3:
+        out += [(max(0.0, b0 - s), "BEFORE - how it ends now"), (max(0.0, b - s), "AFTER - how it would end")]
+    return out
+
+
+def trim_preview(cfg: dict, sdir: Path, key: str, cid: str, cur: tuple[float, float],
+                 win: tuple[float, float]) -> str | None:
+    """#306: a short low-res video of the trim (preview_pieces, each labelled), from the stream's
+    source with local ffmpeg: PLAN_DIR/<key>.<plan>.mp4, its path in the stream, or None when
+    [retake] preview_s is 0, nothing moves or it can't be made (a plan goes out without it)."""
+    import subprocess
+
+    from .cut import encode_args
+    from .media import source_file
+    from .receipts import esc, first_font
+
+    s = float(cfg["retake"]["preview_s"] or 0)
+    pieces = preview_pieces(cur, win, s) if s > 0 else []
+    if not pieces:
+        return None
+    try:
+        src = source_file(sdir)
+        rc = cfg["review"]
+        codec = rc["preview_codec"] or cfg["cut"]["clip_codec"]
+        codec = "libx264" if codec in ("copy", "h264_vaapi") else codec   # one filter graph, no hwupload
+        try:
+            font = first_font(cfg["receipts"]["text_fonts"])
+        except (ClipperError, KeyError):
+            font = None
+        dst = sdir / PLAN_DIR / f"{key}.{re.sub(r'[^A-Za-z0-9_-]+', '-', cid)}.mp4"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        inputs = [a for x, _ in pieces for a in ("-ss", f"{x:.3f}", "-t", f"{s:.3f}", "-i", str(src))]
+        tmp = dst.with_name(dst.stem + ".tmp.mp4")
+        args = [x if x != "192k" else "96k" for x in encode_args(codec, rc["preview_quality"])]
+        for labelled in ([True, False] if font else [False]):   # an ffmpeg without drawtext: no labels
+            graph = []
+            for i, (_, label) in enumerate(pieces):
+                draw = (f",drawtext=fontfile={esc(font)}:text='{label}':x=(w-tw)/2:y=h-th-24:fontsize=26:"
+                        "fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=8") if labelled else ""
+                graph.append(f"[{i}:v:0]setpts=PTS-STARTPTS,scale=-2:360,fps={rc['preview_fps']},setsar=1{draw}[v{i}];"
+                             f"[{i}:a:0]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
+            graph.append("".join(f"[v{i}][a{i}]" for i in range(len(pieces)))
+                         + f"concat=n={len(pieces)}:v=1:a=1[vc][a];[vc]{'format=nv12' if codec == 'h264_qsv' else 'null'}[v]")
+            try:
+                subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
+                                *inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", *args,
+                                "-movflags", "+faststart", str(tmp)], check=True, capture_output=True)
+                break
+            except subprocess.CalledProcessError as e:
+                if not labelled:
+                    tail = (e.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:]
+                    raise ClipperError(f"ffmpeg: {tail[0] if tail else e}") from None
+        tmp.replace(dst)
+        for old in dst.parent.glob(f"{key}.*.mp4"):   # the item's earlier plans' previews
+            if old != dst:
+                old.unlink(missing_ok=True)
+        return dst.relative_to(sdir).as_posix()
+    except (OSError, ClipperError) as e:
+        print(f"  {sdir.name}/{key}: no trim preview: {type(e).__name__}: {e}", flush=True)
+        return None
+
+
 def trim_pick(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
     from .cut import cut_picks
 
@@ -1070,7 +1140,8 @@ def record(sdir: Path, key: str, entry: dict) -> None:
         data.setdefault(key, []).append(entry)
 
 
-def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | None = None) -> None:
+def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | None = None,
+                    files: list[Path] | None = None) -> None:
     from . import actions, notify
 
     if not cfg["discord"]["enabled"] or not cfg["discord"]["review_channel_id"]:
@@ -1080,7 +1151,10 @@ def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | N
     dstate = jsonstate.read(dpath, {})
     thread = notify.ensure_thread(api, cfg, sdir, dstate, list(actions.describe(cfg, sdir).values()))
     notify.save_state(dpath, dstate)
-    api("POST", f"/channels/{thread}/messages", {"content": text[:1900], **({"components": components} if components else {})})
+    payload = {"content": text[:1900], **({"components": components} if components else {})}
+    if files:
+        payload["attachments"] = [{"id": i, "filename": f.name} for i, f in enumerate(files)]
+    api("POST", f"/channels/{thread}/messages", payload, files=files or None)
 
 
 def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
@@ -1112,11 +1186,27 @@ def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
     if dry_run:
         return entry
     if cfg["retake"]["confirm"]:
+        entry["preview"] = plan_preview(cfg, sdir, key, st, entry)
         entry["result"] = "proposed"
         record(sdir, key, entry)
         propose(cfg, sdir, key, entry)
         return entry
     return carry_out(cfg, sdir, key, st, row, entry, "clippa retake", recorded=False, t=t)
+
+
+def plan_preview(cfg: dict, sdir: Path, key: str, st: dict, h: dict) -> str | None:
+    """The trim preview of a plan that moves the cut (trim_preview), else None."""
+    win = (h.get("plan") or {}).get("window")
+    if not win:
+        return None
+    try:
+        cur = window(sdir, st)
+    except (KeyError, StopIteration, ValueError):
+        return None
+    if not cur:
+        return None
+    rounds = len(h.get("talk") or [])
+    return trim_preview(cfg, sdir, key, f"{h['comment_id']}.{rounds}", cur, tuple(win))
 
 
 def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) -> dict:
@@ -1150,7 +1240,8 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
         print(f"{row['short']}: replanned after {h['talk'][-1]['text']!r}\n  plan: "
               f"{json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
         h = _settle(sdir, key, h, plan=p, words=words, result="proposed", error="",
-                    cost_usd=round((h.get("cost_usd") or 0) + cost, 4))
+                    cost_usd=round((h.get("cost_usd") or 0) + cost, 4),
+                    preview=plan_preview(cfg, sdir, key, st, {**h, "plan": p}))
         propose(cfg, sdir, key, h)
         return h
     who = h.get("answered_by") or "clippa retake"
@@ -1165,16 +1256,21 @@ def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
     rounds = len(h.get("talk") or [])
     body = (p.get("summary") or "").strip() + "".join(f"\n- {w}" for w in words)
     _kitsu_note(cfg, sdir, key, f"Retake plan{f' (round {rounds + 1})' if rounds else ''}, waiting for a yes: "
-                f"{body}\nApply, change or cancel it in the war room or on Discord, or reply here: "
+                f"{body}\n" + ("A preview of the trim, before and after, is in the war room and on Discord.\n"
+                               if h.get("preview") else "")
+                + "Apply, change or cancel it in the war room or on Discord, or reply here: "
                 "\"apply\", \"cancel\", or what it should do instead.")
     buttons = [("rtapply", "Apply", 3)] if has_edits(p) else []
     buttons += [("rtchange", "Change it", 1), ("rtcancel", "Cancel", 4)]
+    preview = sdir / h["preview"] if h.get("preview") else None
     try:
         discord_message(cfg, sdir, f"🔁 **Retake plan** `{short}` (${h.get('cost_usd') or 0:.2f} so far): {body}"
-                        f"\n> {(h['talk'][-1]['text'] if rounds else h['comment'])[:300]}",
+                        + ("\n(the video: each end it moves, before and after)" if preview else "")
+                        + f"\n> {(h['talk'][-1]['text'] if rounds else h['comment'])[:300]}",
                         [{"type": 1, "components": [{"type": 2, "style": style, "label": label,
                                                      "custom_id": f"clippa:{action}:{short}"}
-                                                    for action, label, style in buttons]}])
+                                                    for action, label, style in buttons]}],
+                        files=[preview] if preview and preview.is_file() else None)
     except Exception as e:  # noqa: BLE001 - the war room and Kitsu have it
         print(f"  {short}: plan not on Discord: {type(e).__name__}: {e}")
 

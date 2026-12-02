@@ -274,6 +274,7 @@ function retakePlan(h) {
     ${(h.talk || []).map(t => `<div class="rtalk"><b>${esc(t.who || "Reply")}</b> ${esc(t.text)}</div>`).join("")}
     <div><b>Plan, waiting for a yes</b>${h.summary ? `: ${esc(h.summary)}` : ""}</div>
     ${h.words?.length ? `<ul>${h.words.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+    ${h.preview_url ? `<video class="rprev" src="${esc(h.preview_url)}" controls preload="none" playsinline title="Each end the trim moves, before and after"></video>` : ""}
     ${h.error ? `<div class="r-error">${ic("close")}${esc(h.error)}</div>` : ""}
     <div class="row">${h.can_apply ? `<button class="btn good" data-rt="apply" data-ref="${ref}" title="Make this plan; the item goes back for review">${ic("check")}Apply</button>` : ""}
       <button class="btn" data-rt="change" data-ref="${ref}" title="Say what it should do instead; it plans again (a model call)">${ic("edit")}Change it</button>

@@ -236,6 +236,8 @@ def all_retakes(cfg: dict) -> list[dict]:
                             "talk": [{"who": t.get("who", ""), "text": t.get("text", ""), "at": t.get("at", "")}
                                      for t in h.get("talk") or []],
                             "answered_by": h.get("answered_by", ""),
+                            "preview_url": media_url(p.parent, p.parent / h["preview"])
+                            if h.get("preview") and h.get("result") in retake_mod.OPEN else "",
                             "can_undo": last is h, "undone": bool(h.get("undone_by")),
                             "undo_of": bool(h.get("undo_of"))})
     return sorted(out, key=lambda h: h["at"], reverse=True)

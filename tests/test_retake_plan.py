@@ -26,7 +26,7 @@ def stream(defaults, tmp_path, monkeypatch):
     seen = {"notes": [], "discord": [], "plans": [], "applied": [], "published": []}
     monkeypatch.setattr(retake, "_kitsu_note", lambda cfg, sdir, key, text: seen["notes"].append(text))
     monkeypatch.setattr(retake, "discord_message",
-                        lambda cfg, sdir, text, components=None: seen["discord"].append((text, components)))
+                        lambda cfg, sdir, text, components=None, files=None: seen["discord"].append((text, components)))
 
     def plan(cfg, sdir, key, st, row, note, talk=None):
         seen["plans"].append((note, talk))
@@ -295,3 +295,50 @@ def test_restore_cover_puts_the_entry_and_the_picture_back(tmp_path):
     assert (tmp_path / "clips" / "03_t12_x.jpg").read_bytes() == b"old cover"
     assert jsonstate.read(tmp_path / "thumbnails.json", {}) == {"clips/03_t12_x": {"text": "OLD WORDS", "t": 3.0},
                                                                 "other": {"text": "x"}}
+
+
+# ---------- #306: a trim plan's before/after preview ----------
+
+def test_preview_pieces_show_each_moved_end_before_and_after():
+    assert retake.preview_pieces((100.0, 160.0), (106.0, 160.0), 6) == [
+        (100.0, "BEFORE - how it starts now"), (106.0, "AFTER - how it would start")]
+    assert [x for x, _ in retake.preview_pieces((100.0, 160.0), (100.0, 150.0), 6)] == [154.0, 144.0]
+    assert retake.preview_pieces((100.0, 160.0), (100.1, 160.0), 6) == []
+
+
+def test_trim_preview_renders_the_pieces_and_keeps_only_the_newest(defaults, tmp_path, monkeypatch):
+    import subprocess
+
+    from clippa import media, receipts
+    monkeypatch.setattr(media, "source_file", lambda d: d / "source.ts")
+    monkeypatch.setattr(receipts, "first_font", lambda paths: tmp_path / "font.ttf")
+    runs = []
+
+    def run(cmd, check, capture_output):
+        runs.append(cmd)
+        open(cmd[-1], "wb").close()
+    monkeypatch.setattr(subprocess, "run", run)
+    old = tmp_path / retake.PLAN_DIR / f"{KEY}.n0.0.mp4"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x")
+    rel = retake.trim_preview(defaults, tmp_path, KEY, "n1.0", (100.0, 160.0), (106.0, 150.0))
+    assert rel == f"review/plans/{KEY}.n1-0.mp4" and (tmp_path / rel).exists() and not old.exists()
+    cmd = runs[0]
+    assert [cmd[i + 1] for i, x in enumerate(cmd) if x == "-ss"] == ["100.000", "106.000", "154.000", "144.000"]
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "concat=n=4:v=1:a=1" in graph and "AFTER - how it would end" in graph
+    assert retake.trim_preview({**defaults, "retake": {**defaults["retake"], "preview_s": 0}}, tmp_path, KEY, "n2",
+                               (100.0, 160.0), (106.0, 150.0)) is None
+
+
+def test_a_trim_plan_carries_its_preview(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    asked = []
+    monkeypatch.setattr(retake, "trim_preview", lambda cfg, sdir, key, cid, cur, win: asked.append((cid, cur, win))
+                        or f"review/plans/{key}.x.mp4")
+    h = retake.process(cfg, sdir, KEY, "start later", "n1")
+    assert h["preview"] == f"review/plans/{KEY}.x.mp4" and asked == [("n1.0", (100.0, 160.0), (106.0, 160.0))]
+    assert "preview of the trim" in seen["notes"][0]
+    retake.answer(cfg, sdir, KEY, "change", "Brandon", "a bit more")
+    retake.run(cfg, sync=False)
+    assert asked[-1][0] == "n1.1"
