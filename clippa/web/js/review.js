@@ -344,7 +344,9 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
     </div>`;
   fillModalState(i, true);
   // the note stays in the box (and counts as unsaved) until it is sent, then goes unless it was changed meanwhile
-  const note = async (action, n) => { if (await act(ref, action, { text: n }) && OPEN === ref && $("#fChanges").value.trim() === n) $("#fChanges").value = ""; };
+  const note = async (action, n) => {
+    if (await act(ref, action, { text: n }) && OPEN === ref && $("#fChanges").value.trim() === n) { $("#fChanges").value = ""; renderPins(STATE.items.find(x => x.ref === ref)); }
+  };
   $("#bNoteHere").onclick = noteHere;
   $("#fChanges").oninput = () => renderPins(STATE.items.find(x => x.ref === ref));
   $("#bChanges").onclick = () => { const n = $("#fChanges").value.trim(); if (!n) return toast("Write what should change.", true); note("changes", n); };
@@ -375,7 +377,7 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
 // last one sent in grey; a click seeks there.
 const PIN_RE = /^\s*(?:(\d+):)?(\d{1,2}):(\d{2}(?:\.\d+)?)\b\s*(?:[—–-]+|:)?\s*(.*?)\s*$/;
 function notePins(text) {
-  return (text || "").split("\n").map(l => PIN_RE.exec(l)).filter(Boolean)
+  return (text || "").split("\n").map(l => PIN_RE.exec(l)).filter(m => m && !/^[ap]\.?m\b/i.test(m[4]))
     .map(m => ({ t: +(m[1] || 0) * 3600 + +m[2] * 60 + +m[3], text: m[4] }));
 }
 function renderPins(i) {
@@ -384,7 +386,7 @@ function renderPins(i) {
   const v = $("#modal video"), dur = v?.duration || i.duration_s || 0;
   const all = [...(i.decision === "changes_requested" ? notePins(i.comment) : []).map(p => ({ ...p, sent: true })),
     ...notePins($("#fChanges")?.value)].filter(p => p.t <= dur);
-  el.hidden = !all.length;
+  el.hidden = !all.length || !dur;
   el.innerHTML = all.map(p => `<button class="pin${p.sent ? " sent" : ""}" style="left:${(p.t / dur * 100).toFixed(2)}%" data-seek="${p.t}"
     title="${esc(`${mmss(p.t)} — ${p.text || ""}${p.sent ? " (sent)" : ""}`)}" aria-label="${esc(`Go to ${mmss(p.t)}: ${p.text || ""}`)}"></button>`).join("");
 }
@@ -393,7 +395,8 @@ function noteHere() {
   if (!v) return toast("Play the video, then pause where the note goes.", true);
   v.pause();
   f.value = f.value.replace(/\s*$/, "");
-  f.value += (f.value ? "\n" : "") + `${mmss(v.currentTime)} — `;
+  const t = Math.round(v.currentTime * 10) / 10;   // tenths: where it was paused, not the next second
+  f.value += (f.value ? "\n" : "") + `${mmss(Math.floor(t))}${t % 1 ? (t % 1).toFixed(1).slice(1) : ""} — `;
   f.focus(); f.setSelectionRange(f.value.length, f.value.length);
   renderPins(STATE.items.find(x => x.ref === OPEN));
 }

@@ -243,24 +243,28 @@ def pins(note: str) -> list[tuple[float, str]]:
     out = []
     for line in (note or "").splitlines():
         m = PIN.match(line)
-        if m:
+        if m and not re.match(r"(?i)[ap]\.?m\b", m.group(4)):   # "10:30 pm": a time of day
             h, mi, s, text = m.groups()
             out.append((int(h or 0) * 3600 + int(mi) * 60 + float(s), text))
     return out
 
 
+PAST_END = -1.0   # stream_time: the time is past the video's end
+
+
 def stream_time(sdir: Path, st: dict, v: float) -> float | None:
     """Time v into the item's video on the stream's clock, from its cut sidecar: where its file
     starts (a segment's keyframe lead-in included), through a Short's cut pauses and a
-    compilation's parts. None past the end, or when the sidecar can't say."""
+    compilation's parts. PAST_END past the end; None when the sidecar can't say."""
     side = jsonstate.read_or(sdir / Path(st["file"].replace("\\", "/")).with_suffix(".json"), {})
     if not isinstance(side, dict):
         return None
     if st["kind"] == "compilation":
-        for a, b, off in side.get("parts") or []:
+        parts = side.get("parts") or []
+        for a, b, off in parts:
             if v < off + (b - a):
                 return round(a + max(0.0, v - off), 3)
-        return None
+        return PAST_END if parts else None
     start = side.get("cut_start_s", side.get("in_s", side.get("start_s")))
     end = side.get("out_s", side.get("end_s"))
     if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
@@ -270,7 +274,7 @@ def stream_time(sdir: Path, st: dict, v: float) -> float | None:
         from .tighten import Timeline
 
         v = Timeline(pauses, end - start).source(v)
-    return round(start + v, 3) if start + v <= end + 0.5 else None
+    return round(start + v, 3) if start + v <= end + 0.5 else PAST_END
 
 
 def pinned_lines(sdir: Path, st: dict, note: str) -> list[str]:
@@ -281,7 +285,8 @@ def pinned_lines(sdir: Path, st: dict, note: str) -> list[str]:
     out = []
     for v, text in pins(note):
         t = stream_time(sdir, st, v)
-        where = f"{t:.1f} s in the stream" if t is not None else "past the end of the video"
+        where = ("its stream time is unknown" if t is None else "past the end of the video" if t == PAST_END
+                 else f"{t:.1f} s in the stream")
         out.append(f"- {clock(v)} into the video = {where}: {text or '(no words)'}")
     if not out:
         return []
