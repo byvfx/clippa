@@ -6,6 +6,7 @@ from clippa import actions, jsonstate, llm, retake
 from clippa.errors import ClipperError
 
 MISSED_NOTES = retake.missed_notes
+KEEP_BEFORE = retake.keep_before
 
 KEY = "c03_t12"
 ST = {"kind": "pick", "id": "t12", "file": "clips/03_t12_x.mp4", "task_id": "task"}
@@ -549,3 +550,96 @@ def test_missed_notes_are_the_kitsu_comments_since_the_plan(stream, monkeypatch)
         raise ConnectionError("no Kitsu")
     monkeypatch.setattr(review, "connect", down)
     assert MISSED_NOTES(cfg, sdir, KEY, h, "n4") == []
+
+
+# ---------- Copilot on #489: what an Undo puts back ----------
+
+def test_undo_clears_what_had_no_value_before(stream):
+    cfg, sdir, seen = stream
+    h = {**APPLIED, "plan": {**PLAN, "trim": None, "hashtags": "#new", "description": "new"},
+         "before": {**APPLIED["before"], "hashtags": "", "description": ""}}
+    p, words = retake.undo_plan(sdir, ST, h)
+    assert p["clear"] == ["description", "hashtags"] and retake.has_edits(p)
+    assert words == ["Description cleared, as before the retake", "Hashtags cleared, as before the retake"]
+    old = {**h, "before": {k: v for k, v in h["before"].items() if k not in ("hashtags", "description")}}
+    assert "clear" not in retake.undo_plan(sdir, ST, old)[0]   # kept before Undo was: nothing to go back to
+
+
+def test_undo_clears_a_column_through_apply(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    monkeypatch.undo()   # the real apply
+    edits = []
+    monkeypatch.setattr(actions, "edit_meta", lambda cfg, item, values, who, rename_live=False: edits.append(values))
+    retake.apply(cfg, sdir, KEY, ST, {**PLAN, "trim": None, "clear": ["hashtags"]}, "Brandon")
+    assert edits == [{"Hashtags": ""}]
+
+
+SHORT_ST = {"kind": "short", "id": "t12", "file": "shorts/v01_t12.mp4"}
+
+
+def test_a_shorts_layout_undo_puts_back_its_scenes(stream, monkeypatch):
+    from clippa import shorts
+    cfg, sdir, seen = stream
+    scenes = [[0.0, 30.0, "cams"], [30.0, 50.0, "watch"]]
+    state = {"layout": "cams 0:00 > watch 0:30", "scenes": scenes, "layout_by": "model"}
+    h = {**APPLIED, "plan": {**PLAN, "trim": None, "layout": "cams"},
+         "before": {"revision": 2, "window": None, "layout": state["layout"], "layout_state": state}}
+    p, words = retake.undo_plan(sdir, SHORT_ST, h)
+    assert p["layout_restore"] == state and words == ["Layout back to cams 0:00 > watch 0:30"]
+    old = {**h, "before": {"revision": 2, "layout": state["layout"]}}   # kept before layout_state was: a label only
+    assert retake.undo_plan(sdir, SHORT_ST, old)[0]["layout"] is None
+    jsonstate.write(sdir / "shorts.json", {"v01_t12": {"layout": "cams", "layout_by": "cli", "in_s": 1}})
+    runs = []
+    monkeypatch.undo()
+    monkeypatch.setattr(shorts, "run", lambda sdir, cfg, ids, **k: runs.append((ids, k)))
+    done, videos = retake.apply(cfg, sdir, "v01_t12", SHORT_ST, p, "Brandon")
+    assert runs == [(["v01"], {})] and videos == ["v01_t12"]   # no layout name: choose_layout reads the scenes
+    assert jsonstate.read(sdir / "shorts.json", {})["v01_t12"] == {**state, "in_s": 1}
+
+
+def short_stream(sdir):
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT_ST})
+    (sdir / "clips").mkdir()
+    (sdir / "clips" / "03_t12_x.jpg").write_bytes(b"cover v1")
+    jsonstate.write(sdir / "thumbnails.json", {"clips/03_t12_x": {"text": "OLD WORDS", "t": 3.0}})
+    jsonstate.write(sdir / "shorts.json", {"v01_t12": {"layout": "cams", "layout_by": "model"}})
+
+
+def test_a_shorts_cover_undo_puts_back_its_clips(stream, monkeypatch):
+    from clippa import review
+    from clippa.thumbs import stage
+    cfg, sdir, seen = stream
+    short_stream(sdir)
+    before = KEEP_BEFORE(sdir, "v01_t12", SHORT_ST, {})
+    ct = before["clip_thumb"]
+    assert ct["clip"] == KEY and ct["entry"]["text"] == "OLD WORDS" and before["layout_state"]["layout"] == "cams"
+    # the retake: a new pick and new words on the clip
+    (sdir / "clips" / "03_t12_x.jpg").write_bytes(b"cover v2")
+    jsonstate.write(sdir / "thumbnails.json", {"clips/03_t12_x": {"text": "NEW", "t": 9.0}})
+    h = {**APPLIED, "plan": {**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "", "text": "NEW", "clip": KEY}},
+         "before": before}
+    p, words = retake.undo_plan(sdir, SHORT_ST, h)
+    assert p["cover_restore"]["clip"] == KEY and p["thumbnail"]["text"] == "OLD WORDS"
+    assert words == ["The cover as it was (its clip c03's too)", "Cover words back to OLD WORDS"]
+    drawn, texts, attached = [], [], []
+    monkeypatch.setattr(stage, "shorts_only", lambda sdir, cfg, short_keys, kitsu: drawn.append(short_keys))
+    monkeypatch.setattr(actions, "thumbtext", lambda cfg, item, text, who: texts.append((item.key, text)))
+    monkeypatch.setattr(review, "attach_thumbnails", lambda sdir, cfg, keys: attached.append(keys))
+    done = retake.restore_short_cover(cfg, sdir, SHORT_ST, p["cover_restore"], p["thumbnail"], "B")
+    assert (sdir / "clips" / "03_t12_x.jpg").read_bytes() == b"cover v1"
+    assert jsonstate.read(sdir / "thumbnails.json", {})["clips/03_t12_x"]["t"] == 3.0
+    assert texts == [(KEY, "OLD WORDS")] and drawn == [{"v01_t12"}] and attached == [[KEY]] and len(done) == 2
+
+
+def test_a_shorts_plan_is_asked_again_when_its_clip_went_up(stream, monkeypatch):
+    """Copilot on #489: the Short isn't up, but the clip its cover is drawn from went up."""
+    cfg, sdir, seen = stream
+    cfg["youtube"]["short_thumbnails"], cfg["thumbnail"]["style"] = True, "enquirer"
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT_ST})
+    p = {**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "", "text": None, "clip": KEY}}
+    jsonstate.write(sdir / "retakes.json", {"v01_t12": [{"comment_id": "n1", "comment": "new cover", "result": "go",
+                                                         "plan": p, "words": [], "answered_by": "B"}]})
+    monkeypatch.setattr(actions, "describe", lambda cfg, sdir, *a, **k: {"v01_t12": dict(ROW), KEY: {"uploaded": True}})
+    retake.run(cfg, sync=False)
+    h = jsonstate.read(sdir / "retakes.json", {})["v01_t12"][0]
+    assert seen["applied"] == [] and h["result"] == "proposed" and h["plan"]["thumbnail"] == {}

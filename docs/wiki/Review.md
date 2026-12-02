@@ -65,8 +65,10 @@ cover changes too.
 hashtags, cover words and the cover itself as they were before it (kept in `review/before/`, so
 no new pick and no model call), sent for review as a new revision. It's on the retake in the war
 room, on the retake's Discord card (**Undo retake**) and in [Clippa chat](Clippa-messenger)
-("undo retake c03"). Not for a music change (the Music list sets those back) or a video that's on
-YouTube already.
+("undo retake c03"). A description or hashtags that were empty before are cleared again, a
+Short with several scenes gets its scenes back, and a Short's cover comes back with its clip's
+(the cover it is drawn from). Not for a music change (the Music list sets those back) or a video
+that's on YouTube already, nor a Short's cover once its clip is.
 
 A reject never starts a retake. When its reason reads like a fix ("say PPP, not Andy", "starts
 too late", a wrong name in the title), the war room's item window shows **Make it a retake** and
