@@ -12,6 +12,12 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-01: Compare a retake with the cut before it (#327): an item window's **compare** (any item
+  past its first revision) plays the two cuts side by side and in sync (one at a time with
+  Before / After on a phone), lists what changed (in/out points, length, title, cover words and
+  cover, a Short's layout) with the note that asked for it, and can approve the new cut. A retake
+  now keeps the item as it was in `review/before/`; an older revision comes from Kitsu once
+  (wiki War-room#review-queue).
 - 12-01: `clippa fetch <file> --chat <log>` brings an imported video's chat with it: a TwitchDownloader
   or chat-downloader JSON, yt-dlp's YouTube `live_chat.json`, or another stream's `chat.jsonl`. The
   chat's spikes then count in the picks, as on any VOD. A log that doesn't line up with the video is

@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+import shutil
 import socket
 import time
 from datetime import UTC, datetime
@@ -38,6 +40,10 @@ from .config import base, for_stream, stream_dir
 from .errors import ClipperError, stops_run
 
 LOCK_STALE_S = 3600
+
+BEFORE_DIR = "review/before"   # #327: each retaken item as it was, for the war room's Compare
+
+log = logging.getLogger("clippa.retake")
 
 
 # ---------- finding work ----------
@@ -410,6 +416,45 @@ def thumb_asset_id(st: dict) -> str:
     return st["id"]  # thumbs asset ids: s02, t20, comp-<topic>
 
 
+def keep_file(src: Path, dst: Path) -> None:
+    """dst as src is now: a hard link (free; a new preview or cover replaces the file rather than
+    writing into it), or a copy with its times where the share can't link."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    try:
+        os.link(src, tmp)
+    except OSError:
+        shutil.copy2(src, tmp)
+    tmp.replace(dst)
+
+
+def keep_before(sdir: Path, key: str, st: dict, row: dict) -> dict:
+    """#327: what the item is before a retake changes it (its revision, cut, length, title and
+    cover words), with its preview and cover kept in BEFORE_DIR, for the war room's Compare.
+    Never stops the retake: a file that can't be kept is left out."""
+    rev = st.get("revision")
+    out = {"revision": rev, "duration_s": row.get("duration_s"), "title": row.get("title") or "",
+           "thumb_text": row.get("thumb_text") or ""}
+    try:
+        win = window(sdir, st)
+        out["window"] = [round(win[0], 3), round(win[1], 3)] if win else None
+    except (KeyError, StopIteration, TypeError, IndexError, OSError):
+        out["window"] = None
+    if st["kind"] == "short":
+        out["layout"] = (jsonstate.read_or(sdir / "shorts.json", {}).get(short_key(st)) or {}).get("layout", "")
+    for name, src in (("preview", sdir / "review" / f"{key}.mp4"),
+                      ("cover", (sdir / st["file"].replace("\\", "/")).with_suffix(".jpg"))):
+        dst = sdir / BEFORE_DIR / f"{key}.r{rev}{src.suffix}"
+        try:
+            if src.is_file():
+                keep_file(src, dst)
+                out[name] = dst.relative_to(sdir).as_posix()
+        except OSError as e:
+            log.warning(f"{sdir.name}/{key}: couldn't keep the {name} before the retake: {e}")
+    return out
+
+
 def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str) -> tuple[list[str], list[str]]:  # noqa: C901
     """Make the plan's edits. Returns (what changed, item keys whose video changed)."""
     from . import actions, shorts, thumbs
@@ -550,6 +595,8 @@ def run_queued(cfg: dict, sdir: Path, key: str, entry: dict) -> dict:
     st = jsonstate.read(sdir / "review_state.json", {})[key]
     short = f"{sdir.name}/{key.split('_')[0]}"
     t = time.time()
+    row = actions.describe(cfg, sdir, links=False).get(key) or {}   # files only: no Kitsu for this
+    entry = _settle(sdir, key, entry, before=keep_before(sdir, key, st, row))
     try:
         done, videos = apply(cfg, sdir, key, st, entry["plan"], entry.get("who") or "war room")
     except Exception as e:
@@ -628,6 +675,7 @@ def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
     if dry_run:
         return entry
     who = "clippa retake"
+    entry["before"] = keep_before(sdir, key, st, row)
     try:
         done, videos = apply(cfg, sdir, key, st, p, who)
     except Exception as e:

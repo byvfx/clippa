@@ -20,6 +20,7 @@ from ..errors import ClipperError
 from .blinds import blinds_answer, blinds_check, blinds_get, blinds_paste
 from .cast import cast_get, cast_label, cast_mark, cast_run, cast_set
 from .chat import chat_buddies, chat_card, chat_get, chat_pick, chat_send, chat_themes
+from .compare import compare_get
 from .covers import cover_get, cover_post
 from .data import (
     analytics_status,
@@ -140,6 +141,7 @@ GET_API = {
     "/api/music/original": lambda cfg, qs: music_original(cfg, _q(qs, "stream"), _q(qs, "id"), _q(qs, "at")),
     "/api/music/settings": lambda cfg, qs: music_settings_get(cfg),
     "/api/music/sample": lambda cfg, qs: music_sample(cfg),
+    "/api/compare": lambda cfg, qs: compare_get(cfg, _q(qs, "ref")),
 }
 
 POST_API = {

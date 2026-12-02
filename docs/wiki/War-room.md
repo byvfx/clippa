@@ -122,6 +122,15 @@ picked: the editor pass's reason for a clip or a Short (or the model's for a [ha
 the segment score's reason for a segment; items with neither, like a compilation, have none. Hover it for the whole line; the open item shows
 it in full under **Why**.
 
+An item with more than one revision has **compare** beside its revision number: the cut before
+its last retake and the new one, side by side and playing together from the start (on a phone one
+at a time, **Before** / **After** switching at the same moment), with what changed above them
+(in and out points moved by how much, the length, the title, the cover words, a new cover, a
+Short's layout) and the note that asked for it, and **Approve the new cut** under them. A retake
+keeps the item as it was (`review/before/<key>.r<revision>.mp4` and its cover, hard links
+where the disk allows, so they cost nothing); for a revision made before 2026-12, its preview is
+fetched from Kitsu the first time and kept there too.
+
 <kbd>Tab</kbd> reaches the card titles, schedule slots and live chips too; <kbd>Enter</kbd> or
 <kbd>Space</kbd> opens them. The card buttons name their key on hover.
 
