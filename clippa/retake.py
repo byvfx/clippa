@@ -109,10 +109,17 @@ def has_edits(p: dict) -> bool:
                 or p.get("hashtags") or p.get("music") or th.get("redo") or th.get("text"))
 
 
-def answer(cfg: dict, sdir: Path, key: str, verb: str, who: str, text: str = "") -> dict:
+def plan_tag(h: dict) -> str:
+    """Which plan, and which round of it, an answer is for (Copilot on #488): an Apply on an
+    old message never makes a newer plan."""
+    return hashlib.sha1(h["comment_id"].encode("utf-8")).hexdigest()[:8] + f".{len(h.get('talk') or [])}"
+
+
+def answer(cfg: dict, sdir: Path, key: str, verb: str, who: str, text: str = "", tag: str = "") -> dict:
     """A person's answer to the item's waiting plan: apply, change (text: what to do instead)
     or cancel. Returns the entry as written; ClipperError when no plan waits or the answer
-    can't go with it. Apply and change are made by the next `clippa retake`."""
+    can't go with it. Apply and change are made by the next `clippa retake`. tag: the plan
+    the answer was given on (plan_tag), refused when another one waits now."""
     if verb not in ("apply", "change", "cancel"):
         raise ClipperError(f"unknown answer {verb!r}: apply, change or cancel")
     if verb == "change" and not text.strip():
@@ -122,6 +129,8 @@ def answer(cfg: dict, sdir: Path, key: str, verb: str, who: str, text: str = "")
         h = next((h for h in reversed(data.get(key, [])) if h.get("result") == "proposed"), None)
         if h is None:
             raise ClipperError("no retake plan is waiting for an answer on this item")
+        if tag and tag != plan_tag(h):
+            raise ClipperError("the plan has changed since that one was shown: answer the one waiting now")
         if verb == "apply" and not has_edits(h.get("plan") or {}):
             raise ClipperError("this plan changes nothing: answer it with Change it, or cancel it")
         if verb == "change":
@@ -504,21 +513,60 @@ def kept_by(sdir: Path, st: dict) -> list[str]:
     return [f"comp-{c['file'].removesuffix('.mp4')}" for c in comps if st["id"] in c["segments"]]
 
 
-def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict) -> list[str]:
+def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
+               lengths: tuple[float, float] | None = None, k: float | None = None) -> list[str]:
     """A trim in plain words: which end moves by how much (on the stream's clock), the new
-    length, and whether snapping moved it from what was asked."""
+    length, and whether snapping moved it from what was asked. lengths: (now, after) when they
+    aren't the windows' (trim_lengths); k: the keyframe the new cut starts on."""
     from .timefmt import clock, length
 
     (a0, b0), (a, b) = cur, win
+    now, after = lengths or (b0 - a0, b - a)
     out = []
     for what, d, t in (("Starts", a - a0, a), ("Ends", b - b0, b)):
         if abs(d) >= 0.3:
-            out.append(f"{what} {abs(d):.1f} s {'later' if d > 0 else 'earlier'} (at {clock(t)} in the stream)")
+            out.append(f"{what} {abs(d):.1f} s {'later' if d > 0 else 'earlier'} (at {clock(t)} in the stream)"
+                       + (f"; the video starts {a - k:.1f} s before that, on the keyframe (its cut copies the stream)"
+                          if what == "Starts" and k is not None and a - k >= 0.3 else ""))
     snapped = (abs(a - a0) >= 0.3 and abs(asked["start_s"] - a) >= 0.3
                or abs(b - b0) >= 0.3 and abs(asked["end_s"] - b) >= 0.3)   # an end kept as it was isn't
-    out.append(f"Runs {length(b - a)} instead of {length(b0 - a0)}"
+    out.append(f"Runs {length(after)} instead of {length(now)}"
                + ("; moved to the nearest clean cut, between words" if snapped else ""))
     return out
+
+
+def trim_lengths(sdir: Path, st: dict, cur: tuple[float, float],
+                 win: tuple[float, float]) -> tuple[tuple[float, float], float | None]:
+    """((how long it runs now, how long it will), the keyframe the new cut starts on or None)
+    for trim_words. A segment's file, and a compilation's part, starts on the keyframe before
+    its start (the cut copies the stream), and a compilation runs its parts, not the stream
+    between them (Copilot on #488)."""
+    (a0, b0), (a, b) = cur, win
+    if st["kind"] not in ("segment", "compilation"):
+        return (b0 - a0, b - a), None
+    k = None
+    if abs(a - a0) >= 0.3:
+        try:
+            from .cut import keyframe_before
+            from .media import source_file
+
+            k = keyframe_before(sdir, source_file(sdir), a)
+        except Exception:  # noqa: BLE001 - no source or no ffprobe: the words go without it
+            k = None
+    side = jsonstate.read_or(sdir / Path(st["file"].replace("\\", "/")).with_suffix(".json"), {}) or {}
+    if st["kind"] == "segment":
+        lead = side.get("cut_start_s", a0)
+        return (b0 - lead, b - (lead if abs(a - a0) < 0.3 else k if k is not None else a)), k
+    parts = side.get("parts") or []   # [file start, end, offset in the join] each
+    if parts:
+        first, now = parts[0][0], sum(e - f for f, e, _ in parts)
+        start = first if abs(a - a0) < 0.3 else k if k is not None else a
+        return (now, now - (start - first) - (parts[-1][1] - b)), k
+    try:
+        gaps = (b0 - a0) - sum(x["end_s"] - x["start_s"] for x in comp_segments(sdir, st))
+    except (KeyError, StopIteration, ValueError):
+        gaps = 0.0
+    return (b0 - a0 - gaps, b - a - gaps), k
 
 
 def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str]:  # noqa: C901
@@ -547,7 +595,8 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
             cant.append(f"Not the trim: {e or type(e).__name__}.")
         if win and cur:
             p["window"] = list(win)
-            lines += trim_words(cur, win, p["trim"])
+            lengths, k = trim_lengths(sdir, st, cur, win)
+            lines += trim_words(cur, win, p["trim"], lengths, k)
             if others:
                 lines.append(f"{', '.join(others)} keep{'s' if len(others) == 1 else ''} {'its' if len(others) == 1 else 'their'} "
                              "cut (a compilation changes only when it's retaken itself)")
@@ -864,29 +913,37 @@ def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], 
             raise ClipperError("a story's video is an edit of other videos: fix the music in its parts' "
                                f"streams, then clippa story cut {sdir.name.removeprefix('story-')}")
         cut_segments(sdir, cfg, ids=segs)   # the same in and out points: only the sound changes
-    videos += _recut_comps(cfg, sdir, rows, state, over, set(segs), done)
+    videos += _recut_comps(cfg, sdir, rows, state, over, set(segs), done, changes)
     if up:
         done.append(f"not cut again, on YouTube already (Studio's Erase song): {', '.join(sorted(up))}")
     return done, sorted(set(videos))
 
 
 def _recut_comps(cfg: dict, sdir: Path, rows: dict, state: dict, over: set[str], cut: set[str],
-                 done: list[str]) -> list[str]:
+                 done: list[str], changes: list[dict] | None = None) -> list[str]:
     """Join again the compilations with a part over the change (over), from their segments' new
     files (cut). One on YouTube stays as it is, and so does one whose part over the change is on
-    YouTube: its file wasn't cut again, so the join would bring nothing new. Returns their keys."""
-    from .cut import cut_compilations, own_file
+    YouTube: its file wasn't cut again, so the join would bring nothing new. #306: a part with a
+    file of its own is over the change by its own in and out points, whatever its segment's are
+    now (a segment trimmed after its compilation kept the old ones). Returns their keys."""
+    from .cut import PARTS_DIR, cut_compilations, own_file, slug
 
     comps, keys = [], []
     data = jsonstate.read_or(sdir / "segments.json", {}) or {}
     by_id = {s["id"]: s for s in data.get("segments", [])}
     for c in data.get("compilations", []):
         ck = f"comp-{c['file'].removesuffix('.mp4')}"
-        if not over & set(c["segments"]) or rows.get(ck, {}).get("uploaded"):
-            continue   # not over it, or up (listed with the others): its file stays as YouTube has it
         # #306: a part with a file of its own is cut again from the stream with the compilation
-        own = {i for i, (a, b) in (c.get("parts_override") or {}).items() if i in by_id and own_file(by_id[i], a, b)}
-        if stale := sorted(over & set(c["segments"]) - cut - own):
+        own = {i: (a, b) for i, (a, b) in (c.get("parts_override") or {}).items()
+               if i in by_id and own_file(by_id[i], a, b)}
+        own_hit = False
+        for i, (a, b) in own.items():
+            side = jsonstate.read_or(sdir / "compilations" / PARTS_DIR / f"{slug(c['topic'])}.{i}.json", {}) or {}
+            a = min(a, side.get("cut_start_s", a))   # its file starts on the keyframe before
+            own_hit |= any(min(b, x["end_s"]) - max(a, x["start_s"]) > 0.01 for x in changes or [])
+        if not (over & set(c["segments"]) or own_hit) or rows.get(ck, {}).get("uploaded"):
+            continue   # not over it, or up (listed with the others): its file stays as YouTube has it
+        if stale := sorted(over & set(c["segments"]) - cut - set(own)):
             done.append(f"{ck} not cut again: its part {', '.join(stale)} is on YouTube already, so that "
                         "part's file stays as it is")
             continue
@@ -1021,14 +1078,50 @@ def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
 def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) -> dict:
     """A note left on an item whose plan is waiting (a Kitsu comment, Discord's Changes):
     "apply" / "yes" applies the plan, "cancel" / "no" drops it, anything else changes it."""
-    _settle(sdir, key, h, reply_ids=[*h.get("reply_ids", []), comment_id])
-    bare = re.sub(r"(?i)\b(?:thanks|thank you|please)\b", " ", note)   # "yes please", "no thanks"
-    verb = ("change" if not re.search(r"\w", bare) else "apply" if YES.fullmatch(bare)
-            else "cancel" if NO.fullmatch(bare) else "change")
+    verb = reply_verb(note)
+    fixes = []
+    if verb != "cancel":   # Copilot on #488: a correction the sync passed over, then "apply"
+        missed = missed_notes(cfg, sdir, key, h, comment_id)
+        fixes = [(i, t) for i, t in missed if reply_verb(t) == "change"]
+    h = _settle(sdir, key, h, reply_ids=[*h.get("reply_ids", []), *(i for i, _ in fixes), comment_id])
+    if fixes:   # planned again with it, and asked again
+        note = "\n".join([t for _, t in fixes] + ([note] if verb == "change" else []))
+        verb = "change"
     if verb == "apply" and not has_edits(h.get("plan") or {}):
         verb = "change"   # "yes" to a plan that only asks: the answer to its question
     h = answer(cfg, sdir, key, verb, "Kitsu", note)
     return h if verb == "cancel" else run_answered(cfg, sdir, key, h)
+
+
+def reply_verb(note: str) -> str:
+    """apply, cancel or change: what a reply to a waiting plan says."""
+    bare = re.sub(r"(?i)\b(?:thanks|thank you|please)\b", " ", note)   # "yes please", "no thanks"
+    return ("change" if not re.search(r"\w", bare) else "apply" if YES.fullmatch(bare)
+            else "cancel" if NO.fullmatch(bare) else "change")
+
+
+def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> list[tuple[str, str]]:
+    """(comment id, text), oldest first, of the notes left on the item's Kitsu task since its
+    plan was shown that no answer has taken: the sync keeps only the newest, so a correction
+    followed by "apply" before it ran shows only the "apply". [] when Kitsu can't say."""
+    from . import review
+
+    try:
+        st = jsonstate.read(sdir / "review_state.json", {})[key]
+        gazu = review.connect(cfg["review"])
+        comments = gazu.task.all_comments_for_task(gazu.task.get_task(st["task_id"]))
+    except Exception as e:  # noqa: BLE001 - the reply is taken as it is
+        print(f"  {sdir.name}/{key}: earlier replies not checked in Kitsu: {type(e).__name__}: {e}")
+        return []
+    seen = {h.get("comment_id"), *h.get("reply_ids", []), comment_id}
+    since = max([h.get("at") or ""] + [t.get("at") or "" for t in h.get("talk") or []])[:19]   # Kitsu's are UTC too
+    out = []
+    for c in sorted(comments, key=lambda c: c.get("created_at") or ""):
+        text = (c.get("text") or "").strip()
+        if text and c.get("id") not in seen and not text.startswith(review.NOTE_PREFIXES) \
+                and (c.get("created_at") or "")[:19] > since:
+            out.append((c["id"], text))
+    return out
 
 
 def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
@@ -1052,6 +1145,14 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
                     cost_usd=round((h.get("cost_usd") or 0) + cost, 4))
         propose(cfg, sdir, key, h)
         return h
+    if row.get("uploaded"):   # it went up while the plan waited: what it can do there now, asked again (Copilot on #488)
+        p = json.loads(json.dumps(h["plan"]))
+        words = settle_plan(cfg, sdir, st, row, p)
+        if p != h["plan"]:
+            print(f"{row['short']}: on YouTube since the plan was made; asking again", flush=True)
+            h = _settle(sdir, key, h, plan=p, words=words, result="proposed", answered_by="", error="")
+            propose(cfg, sdir, key, h)
+            return h
     who = h.get("answered_by") or "clippa retake"
     return carry_out(cfg, sdir, key, st, row, h, who, recorded=True, t=t, rename_live=True)
 
@@ -1072,7 +1173,7 @@ def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
         discord_message(cfg, sdir, f"🔁 **Retake plan** `{short}` (${h.get('cost_usd') or 0:.2f} so far): {body}"
                         f"\n> {(h['talk'][-1]['text'] if rounds else h['comment'])[:300]}",
                         [{"type": 1, "components": [{"type": 2, "style": style, "label": label,
-                                                     "custom_id": f"clippa:{action}:{short}"}
+                                                     "custom_id": f"clippa:{action}:{short}~{plan_tag(h)}"}
                                                     for action, label, style in buttons]}])
     except Exception as e:  # noqa: BLE001 - the war room and Kitsu have it
         print(f"  {short}: plan not on Discord: {type(e).__name__}: {e}")
@@ -1247,18 +1348,48 @@ def run(cfg: dict, stream: str | None = None, item: str | None = None,
     if not todo and not finish and not music_q and not answers:
         print("no retakes waiting")
         return []
-    out = []
-    with Lock(root) as lock:
-        if finish:
-            finish_pending(root)
-        out += _run_all_queued(root, music_q, lock)
-        out += _run_all_answered(root, answers, lock)   # #306: before new notes, so a reply finds its plan
-        for sdir, key, r in todo[:root["retake"]["max_per_run"]]:
-            lock.touch()
-            try:
-                out.append(process(root, sdir, key, r["comment"], note_id(r), dry_run))
-            except Exception as e:  # one bad item shouldn't stop the rest
-                if stops_run(e):
-                    raise  # the rest would be refused the same way (#281)
-                print(f"{sdir.name}/{key}: retake failed: {type(e).__name__}: {e}")
+    out, done = [], set()
+    for again in range(3):
+        try:
+            lock = Lock(root).__enter__()
+        except ClipperError:
+            if not again:
+                raise
+            break   # another run took it after ours: it makes them
+        try:
+            if not item and not dry_run:   # what waits now: a run that ended since we looked made some (Copilot on #488)
+                music_q, answers = queued(root, stream), answered(root, stream)
+                todo = [] if again else pending(root, stream)   # notes come with a sync: the first pass has them
+                done |= {work_id(d, k, h) for d, k, h in music_q + answers}
+            out += _one_pass(root, lock, finish and not again, music_q, answers, todo, dry_run)
+        finally:
+            lock.__exit__(None, None, None)
+        # An answer given while this ran found the lock taken (the war room's start_retake, the
+        # bot's): made now. Looked for after the lock is let go, so one given later starts its own.
+        if item or dry_run or not {work_id(d, k, h) for d, k, h in queued(root, stream) + answered(root, stream)} - done:
+            break
     return out
+
+
+def _one_pass(root: dict, lock: Lock, finish: bool, music_q: list, answers: list, todo: list,
+              dry_run: bool) -> list[dict]:
+    out = []
+    if finish:
+        finish_pending(root)
+    out += _run_all_queued(root, music_q, lock)
+    out += _run_all_answered(root, answers, lock)   # #306: before new notes, so a reply finds its plan
+    for sdir, key, r in todo[:root["retake"]["max_per_run"]]:
+        lock.touch()
+        try:
+            out.append(process(root, sdir, key, r["comment"], note_id(r), dry_run))
+        except Exception as e:  # one bad item shouldn't stop the rest
+            if stops_run(e):
+                raise  # the rest would be refused the same way (#281)
+            print(f"{sdir.name}/{key}: retake failed: {type(e).__name__}: {e}")
+    return out
+
+
+def work_id(sdir: Path, key: str, h: dict) -> tuple:
+    """A queued or answered retake, as a run took it: the same plan answered again (a second
+    Change it) is new work."""
+    return sdir.name, key, h.get("comment_id"), h.get("result"), len(h.get("talk") or [])

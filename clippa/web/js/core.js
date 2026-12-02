@@ -267,7 +267,7 @@ function retakeResult(h) {
 }
 // #306: a retake's plan waits for a yes: what it will do, the replies so far, and the answers
 function retakePlan(h) {
-  const ref = esc(`${h.stream}/${h.key}`);
+  const ref = esc(`${h.stream}/${h.key}`) + `" data-tag="${esc(h.tag || "")}`;  // the plan shown: an answer to an older one is refused
   return `<div class="rplan">
     ${(h.talk || []).map(t => `<div class="rtalk"><b>${esc(t.who || "Reply")}</b> ${esc(t.text)}</div>`).join("")}
     <div><b>Plan, waiting for a yes</b>${h.summary ? `: ${esc(h.summary)}` : ""}</div>

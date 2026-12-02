@@ -315,6 +315,10 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
                             # each part's file, for its sidecar (the fixes its cut applied)
                             "part_files": [Path(os.path.relpath(x["path"], stream_dir)).as_posix()
                                            for x in parts],
+                            # and those fixes as joined: a segment cut again later rewrites its
+                            # sidecar, not this video (the Music list and the check read these)
+                            "part_music": [(jsonstate.read_or(x["path"].with_suffix(".json"), {}) or {}).get("music")
+                                           or [] for x in parts],
                             "chapter_text": chapter_text,
                             "youtube_description": f"{comp['description']}\n\n{chapter_text}"})
         print(f"{topic}: {len(segs)} segments, {t / 60:.0f} min -> {dst.name}")

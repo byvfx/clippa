@@ -77,6 +77,7 @@ def test_the_join_lists_the_parts_and_the_sidecar_keeps_the_overrides(tmp_path, 
     side = jsonstate.read(tmp_path / "compilations" / "x.json", {})
     assert side["parts_override"] == over and side["parts"] == [[108.5, 200.0, 0.0], [299.0, 380.0, 91.5]]
     assert side["part_files"] == ["compilations/parts/x.s1.mp4", "segments/s2_b.mp4"]
+    assert side["part_music"] == [[], []]
 
 
 def test_a_part_records_its_fixes_from_its_keyframe_as_a_segment_does(tmp_path, monkeypatch):

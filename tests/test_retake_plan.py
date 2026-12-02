@@ -5,6 +5,8 @@ import pytest
 from clippa import actions, jsonstate, llm, retake
 from clippa.errors import ClipperError
 
+MISSED_NOTES = retake.missed_notes
+
 KEY = "c03_t12"
 ST = {"kind": "pick", "id": "t12", "file": "clips/03_t12_x.mp4", "task_id": "task"}
 ROW = {"short": "kick-1/c03", "title": "Old title", "uploaded": False}
@@ -23,6 +25,7 @@ def stream(defaults, tmp_path, monkeypatch):
     monkeypatch.setattr(actions, "describe", lambda cfg, sdir, *a, **k: {KEY: dict(ROW)})
     monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
     monkeypatch.setattr(retake, "keep_before", lambda *a: {})
+    monkeypatch.setattr(retake, "missed_notes", lambda *a: [])
     seen = {"notes": [], "discord": [], "plans": [], "applied": [], "published": []}
     monkeypatch.setattr(retake, "_kitsu_note", lambda cfg, sdir, key, text: seen["notes"].append(text))
     monkeypatch.setattr(retake, "discord_message",
@@ -53,8 +56,9 @@ def test_a_note_makes_a_plan_and_changes_nothing(stream):
     assert h["words"][0].startswith("Starts 6.0 s later")
     assert "waiting for a yes" in seen["notes"][0]
     _, components = seen["discord"][0]
+    tag = retake.plan_tag(h)
     assert [c["custom_id"] for c in components[0]["components"]] == [
-        "clippa:rtapply:kick-1/c03", "clippa:rtchange:kick-1/c03", "clippa:rtcancel:kick-1/c03"]
+        f"clippa:rtapply:kick-1/c03~{tag}", f"clippa:rtchange:kick-1/c03~{tag}", f"clippa:rtcancel:kick-1/c03~{tag}"]
     assert retake.pending(cfg) == []   # the note is handled: not planned again
 
 
@@ -82,6 +86,17 @@ def test_change_it_plans_again_with_the_conversation(stream):
     h = entries(sdir)[0]
     assert h["result"] == "proposed" and h["cost_usd"] == 0.04 and seen["applied"] == []
     assert "round 2" in seen["notes"][-1]
+
+
+def test_an_answer_on_an_older_round_is_refused(stream):
+    """Copilot on #488: Apply on the first plan's message, after it was planned again."""
+    cfg, sdir, seen = stream
+    first = retake.plan_tag(retake.process(cfg, sdir, KEY, "start later", "n1"))
+    retake.answer(cfg, sdir, KEY, "change", "Brandon", "no, the cover", tag=first)
+    retake.run(cfg, sync=False)
+    with pytest.raises(ClipperError, match="has changed since"):
+        retake.answer(cfg, sdir, KEY, "apply", "Brandon", tag=first)
+    assert retake.answer(cfg, sdir, KEY, "apply", "Brandon", tag=retake.plan_tag(entries(sdir)[0]))["result"] == "go"
 
 
 def test_cancel_drops_the_plan(stream):
@@ -233,3 +248,105 @@ def test_compilation_chapters_follow_its_own_parts(defaults, tmp_path, monkeypat
     retake.comp_chapters(defaults, tmp_path, {"file": "x.mp4"})
     assert got["ch"] == [{"t": 0.0, "title": "A"}, {"t": 29.5, "title": "a1"},
                          {"t": 91.5, "title": "B"}, {"t": 122.5, "title": "b1"}]
+
+
+# ---------- Copilot on #488: a trim's lengths as the cut makes them ----------
+
+def test_a_segments_trim_counts_from_its_keyframe(tmp_path, monkeypatch):
+    from clippa import cut, media
+    st = {"kind": "segment", "id": "s01", "file": "segments/s01_x.mp4"}
+    (tmp_path / "segments").mkdir()
+    jsonstate.write(tmp_path / "segments" / "s01_x.json", {"cut_start_s": 98.0})
+    monkeypatch.setattr(media, "source_file", lambda d: d / "source.ts")
+    monkeypatch.setattr(cut, "keyframe_before", lambda d, src, t: t - 1.5)
+    (now, after), k = retake.trim_lengths(tmp_path, st, (100.0, 200.0), (110.0, 200.0))
+    assert (now, after, k) == (102.0, 91.5, 108.5)
+    words = retake.trim_words((100.0, 200.0), (110.0, 200.0), {"start_s": 110.0, "end_s": 200.0}, (now, after), k)
+    assert words[0].endswith("; the video starts 1.5 s before that, on the keyframe (its cut copies the stream)")
+    assert words[-1] == "Runs 1:32 instead of 1:42"
+    assert retake.trim_lengths(tmp_path, st, (100.0, 200.0), (100.0, 190.0)) == ((102.0, 92.0), None)
+
+
+def test_a_compilations_trim_counts_its_parts_not_the_gaps(tmp_path, monkeypatch):
+    from clippa import cut, media
+    st = {"kind": "compilation", "id": "comp-x", "file": "compilations/x.mp4"}
+    (tmp_path / "compilations").mkdir()
+    jsonstate.write(tmp_path / "compilations" / "x.json", {"parts": [[98.5, 200.0, 0.0], [299.0, 400.0, 101.5]]})
+    monkeypatch.setattr(media, "source_file", lambda d: d / "source.ts")
+    monkeypatch.setattr(cut, "keyframe_before", lambda d, src, t: t - 1.0)
+    (now, after), k = retake.trim_lengths(tmp_path, st, (100.0, 400.0), (110.0, 400.0))
+    assert (now, after, k) == (202.5, 192.0, 109.0)   # not 300 and 290
+    jsonstate.write(tmp_path / "compilations" / "x.json", {})   # cut before parts were kept: from segments.json
+    jsonstate.write(tmp_path / "segments.json", {"segments": [{"id": "s1", "start_s": 100.0, "end_s": 200.0},
+                                                               {"id": "s2", "start_s": 300.0, "end_s": 400.0}],
+                                                  "compilations": [{"file": "x.mp4", "segments": ["s1", "s2"]}]})
+    assert retake.trim_lengths(tmp_path, st, (100.0, 400.0), (100.0, 390.0))[0] == (200.0, 190.0)
+
+
+def test_an_answer_given_while_a_run_goes_is_made_by_it(stream, monkeypatch):
+    """Copilot on #488: the war room's start_retake found the lock taken, so this run makes it."""
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    monkeypatch.setattr(retake, "unpublished", lambda cfg: [1])   # something to do: finishing a publish
+    monkeypatch.setattr(retake, "finish_pending", lambda cfg: retake.answer(cfg, sdir, KEY, "apply", "Brandon"))
+    retake.run(cfg, sync=False)   # the answer came after the run read what waits
+    assert entries(sdir)[0]["result"] == "applied" and seen["published"] == [KEY]
+
+
+def test_a_run_makes_what_waits_when_it_takes_the_lock(stream, monkeypatch):
+    """Copilot on #488: what was read before the lock may have been made by the run before."""
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    retake.answer(cfg, sdir, KEY, "apply", "Brandon")
+    real = retake.Lock.__enter__
+
+    def other_run_first(self):
+        retake._settle(sdir, KEY, entries(sdir)[0], result="applied")   # the run before made it
+        return real(self)
+    monkeypatch.setattr(retake.Lock, "__enter__", other_run_first)
+    retake.run(cfg, sync=False)
+    assert seen["applied"] == []
+
+
+def test_a_plan_applied_after_its_item_went_up_is_asked_again(stream, monkeypatch):
+    """Copilot on #488: Apply on a trim, but the video was uploaded while the plan waited."""
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    retake.answer(cfg, sdir, KEY, "apply", "Brandon")
+    monkeypatch.setattr(actions, "describe", lambda cfg, sdir, *a, **k: {KEY: {**ROW, "uploaded": True}})
+    retake.run(cfg, sync=False)
+    h = entries(sdir)[0]
+    assert seen["applied"] == [] and h["result"] == "proposed" and h["plan"]["trim"] is None
+    assert any("on YouTube already" in w for w in h["words"]) and len(seen["discord"]) == 2
+
+
+def test_a_correction_the_sync_missed_is_planned_before_an_apply(stream, monkeypatch):
+    """Copilot on #488: "end at the laugh", then "apply", both before the next sync."""
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    monkeypatch.setattr(retake, "missed_notes", lambda *a: [("n2", "end at the laugh"), ("n3", "ok")])
+    h = retake.process(cfg, sdir, KEY, "apply", "n4")
+    assert seen["applied"] == [] and h["result"] == "proposed" and seen["plans"][-1][1][-1]["text"] == "end at the laugh"
+    assert entries(sdir)[0]["reply_ids"] == ["n2", "n4"]
+
+
+def test_missed_notes_are_the_kitsu_comments_since_the_plan(stream, monkeypatch):
+    from clippa import review
+    cfg, sdir, seen = stream
+    h = {"comment_id": "n1", "at": "2026-12-01T10:00:00+00:00", "reply_ids": ["n2"],
+         "talk": [{"at": "2026-12-01T10:05:00+00:00"}]}
+    comments = [{"id": "n1", "text": "start later", "created_at": "2026-12-01T09:59:00"},
+                {"id": "old", "text": "before this round", "created_at": "2026-12-01T10:04:00"},
+                {"id": "n2", "text": "taken", "created_at": "2026-12-01T10:06:00"},
+                {"id": "c", "text": f"{review.NOTE_PREFIX} Retake plan", "created_at": "2026-12-01T10:06:30"},
+                {"id": "n4", "text": "apply", "created_at": "2026-12-01T10:08:00"},
+                {"id": "n3", "text": "end at the laugh", "created_at": "2026-12-01T10:07:00"}]
+    task = type("T", (), {"get_task": staticmethod(lambda tid: {"id": tid}),
+                          "all_comments_for_task": staticmethod(lambda t: comments)})
+    monkeypatch.setattr(review, "connect", lambda rc: type("G", (), {"task": task}))
+    assert MISSED_NOTES(cfg, sdir, KEY, h, "n4") == [("n3", "end at the laugh")]
+
+    def down(rc):
+        raise ConnectionError("no Kitsu")
+    monkeypatch.setattr(review, "connect", down)
+    assert MISSED_NOTES(cfg, sdir, KEY, h, "n4") == []

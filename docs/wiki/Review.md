@@ -34,11 +34,19 @@ The buttons are on the item in the war room ([War room](War-room#review-queue)) 
 message in the Discord thread. In Kitsu the plan is a `[clippa]` note on the task: reply with a
 comment, keeping the retake status. "apply" (or "yes", "ok", "do it") applies it, "cancel" (or
 "no") drops it, and anything else changes it. A note left in the war room or with Discord's
-Changes while a plan waits is a reply too.
+Changes while a plan waits is a reply too. Two Kitsu replies before Clippa reads them (a
+correction, then "apply") are both taken: the correction is planned again and asked again.
+An answer on an older round of the plan (an earlier Discord message) is refused; answer the
+plan that's waiting now.
 
 A video that's up on YouTube keeps its cut, layout, cover and description: a plan for it changes
-only the title, and applying it renames the video on YouTube. `[retake] confirm = false` applies
-every plan straight away, as before 2026-12.
+only the title, and applying it renames the video on YouTube. A plan applied after its video
+went up is asked again with what it can still do. `[retake] confirm = false` applies every plan
+straight away, as before 2026-12.
+
+A trim's words count what the cut really makes: a segment or a compilation starts on the
+keyframe before its new start (its cut copies the stream), and a compilation's length is its
+parts, not the stream between them.
 
 A line of the note that starts with a time is pinned to that moment of the video: `0:12 — cut
 here`. The war room's **Note here** writes the time for you ([War room](War-room#review-queue)),
