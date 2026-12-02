@@ -1,7 +1,7 @@
 """A video already on disk as a stream (#434): `clippa fetch <path>`.
 
 `clippa fetch D:/vods/show.mkv` leaves streams/local-<name>-<hash>/ with source.<ext> (a copy by
-default; --link hardlinks it, --move moves it) and meta.json, and no chat. Then `clippa run
+default; --link hardlinks it, --move moves it) and meta.json; a chat only with --chat (chatfile.py). Then `clippa run
 <id>` as for any fetched VOD, or `fetch ... --run` (it shows the cost first). Several files, or
 a folder (its videos, not its subfolders), each become a stream of their own. The show is `clippa --show <key> fetch ...` (written to meta.json as
 that show's first channel, so every later command finds it); without it the base config applies.

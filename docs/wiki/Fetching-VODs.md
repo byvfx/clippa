@@ -16,7 +16,8 @@ is already there.
 
 `clippa fetch <path>` takes a video already on disk (mp4, mkv, mov, m4v, ts, webm, flv, avi,
 mpg, wmv) and makes it a stream: `local-<file name>-<hash>`, with the video as `source.<ext>`
-and a `meta.json`. There's no chat, so picks lean on the transcript and the audio. Give several
+and a `meta.json`. There's no chat unless you bring one (`--chat`, below), so picks lean on the
+transcript and the audio. Give several
 files, or a folder (every video directly in it, not its subfolders), and each becomes a stream of
 its own; one that fails (or a folder with no videos) is reported and the others are still imported.
 
@@ -33,6 +34,7 @@ clippa --show kino fetch D:/vods/november --run   # every video in the folder, t
 | `--link` / `--move` | hardlink or move the file into the stream folder instead of copying it. A hardlink needs the same drive as the streams folder |
 | `--title` | the title (default: the file name); one file only |
 | `--started` | when it was streamed, an ISO date or time, in the show's `[schedule] timezone` unless it says otherwise (default: the video's own creation date, else the file's); one file only |
+| `--chat <log>` | its chat, from a log you have ([below](#a-chat-log-of-your-own)); one file only |
 | `--run` | then `clippa run` each stream with stages left, once you say yes to the estimate: the hours of video times what the last 15 streams cost an hour (`costs.jsonl`). A stream run without Kitsu, now that it's set up, is sent to review without asking: that costs nothing |
 | `--yes` | with `--run`: run without asking (needed where nothing can answer, like a scheduled task) |
 
@@ -56,6 +58,32 @@ have it run them as it does recordings (a show's only, when there are shows: imp
 The credit line at the end of each description names where the stream came from: `[meta] credit`
 for Kick, `credit_twitch`, `credit_youtube`, and `credit_local` for a file ("Clipped from {show},
 streamed {date}"). A file of no show gets none.
+
+### A chat log of your own
+
+Chat spikes are one of the strongest signals for picks, so a chat log for an imported video is
+worth bringing: `clippa fetch <file> --chat <log>` writes it as the stream's `chat.jsonl`, the
+rows a fetched VOD's chat has.
+
+| Log | Where it comes from |
+|---|---|
+| TwitchDownloader JSON (`.json`, or `.json.gz`) | its chat download of a Twitch VOD |
+| chat-downloader JSON or JSON lines | `chat_downloader <url> --output chat.json` (Twitch, YouTube) |
+| yt-dlp `*.live_chat.json` | `yt-dlp --write-subs --sub-langs live_chat` on a YouTube stream |
+| `chat.jsonl` | another stream's, or a recorder's (Kick) |
+
+A message's time is its offset into the video where the log has one (TwitchDownloader, a
+chat-downloader replay, yt-dlp). A log with clock times only (a chat-downloader live capture, a
+Kick `chat.jsonl`) is placed by `meta.json`'s `started_at`, so it lines up only when that is when the
+stream began: give `--started`, or the import says the chat leans on a date it guessed. A log with
+no message inside the video is refused (the video is still imported), and messages outside it are
+left out and counted.
+
+The log is read before the video is imported, so one clippa can't read stops the import with
+nothing done. A stream imported without a chat takes one later: fetch the same file again with
+`--chat`. One that already has a `chat.jsonl` keeps it (the same log again changes nothing); remove
+the file to put another in its place. If the stream has been run, `clippa run <stream> --from
+signals` scores it again with the chat, which costs what scoring costs.
 
 ## Without Kitsu
 

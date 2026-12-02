@@ -12,6 +12,11 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-01: `clippa fetch <file> --chat <log>` brings an imported video's chat with it: a TwitchDownloader
+  or chat-downloader JSON, yt-dlp's YouTube `live_chat.json`, or another stream's `chat.jsonl`. The
+  chat's spikes then count in the picks, as on any VOD. A log that doesn't line up with the video is
+  refused, and a stream imported without one can be given it later (#434; wiki
+  Fetching-VODs#a-chat-log-of-your-own).
 - 12-01: The war room's Music list (#396): a card with music carries a music badge (red for a
   known or claimed song left in) and the Music filter lists them. The item window lists each
   stretch with its fix and why, plays it as cut (Fixed) or as the stream had it (Original), and
