@@ -221,6 +221,7 @@ def all_retakes(cfg: dict) -> list[dict]:
     out = []
     for p in cfg["paths"]["streams"].glob("*/retakes.json"):
         for key, hs in jsonstate.read_or(p, {}).items():
+            last = retake_mod.last_undoable(hs)
             for h in hs:
                 out.append({"stream": p.parent.name, "key": key, "comment": h.get("comment", ""),
                             "result": h.get("result", ""), "applied": h.get("applied", []),
@@ -234,7 +235,9 @@ def all_retakes(cfg: dict) -> list[dict]:
                             "can_apply": retake_mod.has_edits(h.get("plan") or {}),
                             "talk": [{"who": t.get("who", ""), "text": t.get("text", ""), "at": t.get("at", "")}
                                      for t in h.get("talk") or []],
-                            "answered_by": h.get("answered_by", "")})
+                            "answered_by": h.get("answered_by", ""),
+                            "can_undo": last is h, "undone": bool(h.get("undone_by")),
+                            "undo_of": bool(h.get("undo_of"))})
     return sorted(out, key=lambda h: h["at"], reverse=True)
 
 def retakes(cfg: dict, limit: int = 12) -> list[dict]:

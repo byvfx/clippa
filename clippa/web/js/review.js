@@ -413,7 +413,8 @@ function retakeHist(hist) {  // the item's retakes, newest first; a plan waiting
 async function retakeAnswer(ref, verb) {
   let text = "";
   if (verb === "change" && !(text = ask("What should it do instead? (Clippa plans it again: a model call)", true))) return;
-  try { const r = await api("/api/retake/answer", { ref, verb, text }); toast(r.note); refresh(); }
+  if (verb === "undo" && !confirm("Put back what this retake changed? The item goes back for review as a new revision.")) return;
+  try { const r = await api(verb === "undo" ? "/api/retake/undo" : "/api/retake/answer", { ref, verb, text }); toast(r.note); refresh(); }
   catch (e) { toast(e.message, true); }
 }
 document.addEventListener("click", e => { const b = e.target.closest?.("[data-rt]"); if (b) { b.disabled = true; retakeAnswer(b.dataset.ref, b.dataset.rt).finally(() => { b.disabled = false; }); } });

@@ -640,7 +640,12 @@ def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
         seg["start_s"], seg["end_s"], seg["duration_s"] = a, b, round(b - a, 1)
         for c in data.get("compilations", []):
             if sid in c["segments"]:
-                c.setdefault("parts_override", {}).setdefault(sid, was)
+                over = c.setdefault("parts_override", {})
+                over.setdefault(sid, was)
+                if abs(over[sid][0] - a) < 0.05 and abs(over[sid][1] - b) < 0.05:
+                    del over[sid]   # the segment is back to the compilation's part (an Undo)
+                if not over:
+                    c.pop("parts_override")
     cut_segments(sdir, cfg, ids=[sid])
     draft = sdir / "metadata" / "segments" / f"{Path(seg['file']).stem}.json"
     if draft.exists():
@@ -732,9 +737,16 @@ def keep_before(sdir: Path, key: str, st: dict, row: dict) -> dict:
     """#327: what the item is before a retake changes it (its revision, cut, length, title and
     cover words), with its preview and cover kept in BEFORE_DIR, for the war room's Compare.
     Never stops the retake: a file that can't be kept is left out."""
+    from .thumbs import video_key
+
     rev = st.get("revision")
     out = {"revision": rev, "duration_s": row.get("duration_s"), "title": row.get("title") or "",
-           "thumb_text": row.get("thumb_text") or ""}
+           "thumb_text": row.get("thumb_text") or "", "description": row.get("description") or "",
+           "hashtags": row.get("hashtags") or ""}
+    if st["kind"] != "short":   # #306: the cover's choice, for an Undo (a Short's is its clip's)
+        vk = video_key(sdir / st["file"].replace("\\", "/"))
+        if th := (jsonstate.read_or(sdir / "thumbnails.json", {}) or {}).get(vk):
+            out["thumb"] = {"key": vk, "entry": th}
     try:
         win = window(sdir, st)
         out["window"] = [round(win[0], 3), round(win[1], 3)] if win else None
@@ -815,6 +827,10 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
         feedback[thumb_asset_id(st)] = th.get("guidance") or ""
     if videos and st["kind"] != "short":
         captions_only(sdir, cfg)
+    if p.get("cover_restore"):   # an Undo: the cover as it was, no pick
+        restore_cover(sdir, st, p["cover_restore"])
+        thumb_ids = [i for i in thumb_ids if i != thumb_asset_id(st)]
+        done.append("the cover as it was")
     if thumb_ids:
         thumbs.run(sdir, cfg, ids=thumb_ids, force=bool(feedback), kitsu=False, feedback=feedback)
         if feedback:
@@ -825,6 +841,91 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
         actions.thumbtext(cfg, item, th["text"], who)
         done.append(f"thumbnail words {th['text']!r}")
     return done, videos
+
+
+def restore_cover(sdir: Path, st: dict, kept: dict) -> None:
+    """The cover a retake replaced: its thumbnails.json entry and its picture, both kept by
+    keep_before (the entry's cut_key matches the cut put back, so `clippa thumbs` keeps it)."""
+    src = sdir / kept["file"]
+    if not src.is_file():
+        raise ClipperError(f"the cover before the retake is gone ({kept['file']})")
+    with jsonstate.update(sdir / "thumbnails.json", {}) as data:
+        data[kept["key"]] = kept["entry"]
+    keep_file(src, (sdir / st["file"].replace("\\", "/")).with_suffix(".jpg"), link=False)
+
+
+def undoable(sdir: Path, key: str) -> dict | None:
+    """The item's last applied retake, if an Undo can put it back (last_undoable)."""
+    return last_undoable((jsonstate.read_or(sdir / "retakes.json", {}) or {}).get(key) or [])
+
+
+def last_undoable(hs: list[dict]) -> dict | None:
+    """Of an item's retakes (retakes.json's list), the newest applied one if an Undo can put it
+    back: with what it changed kept (keep_before), not a music change (the Music list sets
+    those), and no plan open."""
+    if any(h.get("result") in OPEN for h in hs):
+        return None
+    # the newest that changed something, or may have (an error part way); a cancelled plan or
+    # one with nothing to make changed nothing
+    h = next((h for h in reversed(hs) if h.get("result") in ("applied", "error", "queued")), None)
+    if not h or h.get("result") != "applied" or h.get("undone_by") or (h.get("plan") or {}).get("music"):
+        return None
+    return h if (h.get("before") or {}).get("revision") is not None else None
+
+
+def undo_plan(sdir: Path, st: dict, h: dict) -> tuple[dict, list[str]]:
+    """The plan that puts back what retake h changed, from its "before", and its words."""
+    p, b = h.get("plan") or {}, h["before"]
+    out = {"summary": f"Undo the retake: {h.get('summary') or '; '.join(h.get('applied') or [])}".strip(),
+           "trim": None, "layout": None, "title": None, "description": None, "hashtags": None,
+           "thumbnail": None, "unsupported": None, "question": None, "undo_of": h["comment_id"]}
+    words = []
+    try:
+        cur = window(sdir, st)
+    except (KeyError, StopIteration, ValueError):
+        cur = None
+    if b.get("window") and cur and (abs(cur[0] - b["window"][0]) >= 0.3 or abs(cur[1] - b["window"][1]) >= 0.3):
+        a0, b0 = b["window"]
+        out.update(trim={"start_s": a0, "end_s": b0}, window=[a0, b0])
+        words.append(f"The cut back to {a0:.1f}-{b0:.1f} s ({b0 - a0:.0f} s)")
+    if p.get("layout") and b.get("layout"):
+        out["layout"] = b["layout"]
+        words.append(f"Layout back to {b['layout']}")
+    for k, what in (("title", "Title"), ("description", "Description"), ("hashtags", "Hashtags")):
+        if p.get(k) and b.get(k):
+            out[k] = b[k]
+            words.append(f"{what} back to {b[k][:80]}" if k != "description" else "The description as it was")
+    th = p.get("thumbnail") or {}
+    if (th.get("redo") or p.get("trim")) and b.get("thumb") and b.get("cover"):
+        out["cover_restore"] = {**b["thumb"], "file": b["cover"]}
+        words.append("The cover as it was")
+    if th.get("text") and b.get("thumb_text"):
+        out["thumbnail"] = {"redo": False, "guidance": "", "text": b["thumb_text"]}
+        words.append(f"Cover words back to {b['thumb_text']}")
+    return out, words
+
+
+def undo(cfg: dict, sdir: Path, key: str, who: str) -> dict:
+    """#306: put the item's last applied retake back (undoable): a new entry, already said yes
+    to (result "go"), that the next `clippa retake` makes and sends for review as a new revision.
+    ClipperError when there's nothing to undo, or the video is on YouTube already."""
+    from . import actions
+
+    h = undoable(sdir, key)
+    if not h:
+        raise ClipperError("there's no retake to undo on this item (only its last one, once it's made)")
+    st = jsonstate.read(sdir / "review_state.json", {})[key]
+    if (actions.describe(for_stream(cfg, sdir), sdir, links=False).get(key) or {}).get("uploaded"):
+        raise ClipperError("it's on YouTube already: its cut can't change there")
+    p, words = undo_plan(sdir, st, h)
+    if not has_edits(p) and not p.get("cover_restore"):
+        raise ClipperError("the retake changed nothing an Undo can put back")
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    entry = {"comment_id": f"undo:{time.time():.3f}", "comment": p["summary"], "at": now, "plan": p,
+             "words": words, "cost_usd": 0, "result": "go", "answered_by": who, "answered_at": now,
+             "undo_of": h["comment_id"]}
+    record(sdir, key, entry)
+    return entry
 
 
 def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], list[str]]:
@@ -1122,6 +1223,8 @@ def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict,
     prune_before(sdir, key, entry.get("before") or {})
     save(result="applied", applied=done, publish="pending", videos=sorted(videos),
          unsupported=unsupported, summary=p.get("summary") or "", seconds=round(time.time() - t))
+    if entry.get("undo_of"):   # that retake is put back: not undone twice
+        _settle(sdir, key, {"comment_id": entry["undo_of"]}, undone_by=entry["comment_id"])
     print(f"  applied: {'; '.join(done)} ({time.time() - t:.0f}s)")
     publish_retake(cfg, sdir, key, entry)
     return entry
@@ -1156,7 +1259,7 @@ def publish_retake(cfg: dict, sdir: Path, key: str, entry: dict) -> None:
                                               f"(retake: {note[:200]})")
     review.sync(sdir, cfg, keys=[key], quiet=True)
     if cfg["discord"]["enabled"] and cfg["discord"]["review_channel_id"]:
-        notify.post(sdir, cfg, keys=[key], force=True,
+        notify.post(sdir, cfg, keys=[key], force=True, undo=not is_music,
                     note=f"🔁 **Retake** `{short}`: {summary}"
                          + (f"\nNot done: {unsupported}" if unsupported else ""))
     with jsonstate.update(sdir / "retakes.json", {}) as data:

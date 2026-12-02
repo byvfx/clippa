@@ -263,7 +263,9 @@ function retakeResult(h) {
   if (h.result === "go") return `<div class="r-busy">Making it${h.answered_by ? ` (applied by ${esc(h.answered_by)})` : ""}…</div>`;
   if (h.result === "cancelled") return `<div class="r-cancelled">Plan cancelled${h.answered_by ? ` by ${esc(h.answered_by)}` : ""}; nothing changed</div>`;
   return `<div class="r-${esc(h.result)}">${h.result === "applied" ? ic("check") + esc(h.summary || (h.applied || []).join("; "))
-    : h.result === "unsupported" ? ic("warn") + esc(h.unsupported || "not applied") : h.result === "error" ? ic("close") + esc(h.error) : esc(h.result)}</div>`;
+    : h.result === "unsupported" ? ic("warn") + esc(h.unsupported || "not applied") : h.result === "error" ? ic("close") + esc(h.error) : esc(h.result)}</div>`
+    + (h.undone ? `<div class="r-cancelled">Undone since</div>` : "")
+    + (h.can_undo ? `<div class="row"><button class="btn" data-rt="undo" data-ref="${esc(`${h.stream}/${h.key}`)}" title="Put back what this retake changed, as a new revision for review (no model call)">${ic("reopen")}Undo</button></div>` : "");
 }
 // #306: a retake's plan waits for a yes: what it will do, the replies so far, and the answers
 function retakePlan(h) {

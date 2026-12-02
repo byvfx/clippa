@@ -233,3 +233,65 @@ def test_compilation_chapters_follow_its_own_parts(defaults, tmp_path, monkeypat
     retake.comp_chapters(defaults, tmp_path, {"file": "x.mp4"})
     assert got["ch"] == [{"t": 0.0, "title": "A"}, {"t": 29.5, "title": "a1"},
                          {"t": 91.5, "title": "B"}, {"t": 122.5, "title": "b1"}]
+
+
+# ---------- #306: Undo puts back what the last retake changed ----------
+
+APPLIED = {"comment_id": "n1", "comment": "start later, new title", "result": "applied", "summary": "Start later.",
+           "plan": {**PLAN, "title": "New title", "thumbnail": {"redo": True, "guidance": "", "text": "BIG WORDS"}},
+           "before": {"revision": 2, "window": [100.0, 160.0], "title": "Old title", "thumb_text": "OLD WORDS",
+                      "description": "d", "hashtags": "#a", "cover": "review/before/c03_t12.r2.jpg",
+                      "thumb": {"key": "clips/03_t12_x", "entry": {"text": "OLD WORDS", "t": 3.0}}}}
+
+
+def test_undo_plans_back_what_the_retake_changed(stream):
+    cfg, sdir, seen = stream
+    with jsonstate.update(sdir / "candidates.json", {}) as d:
+        d["pass_a"][0].update(in_s=106.0)   # as the retake left it
+    p, words = retake.undo_plan(sdir, ST, APPLIED)
+    assert p["window"] == [100.0, 160.0] and p["title"] == "Old title" and p["description"] is None
+    assert p["cover_restore"]["file"] == "review/before/c03_t12.r2.jpg" and p["thumbnail"]["text"] == "OLD WORDS"
+    assert words == ["The cut back to 100.0-160.0 s (60 s)", "Title back to Old title", "The cover as it was",
+                     "Cover words back to OLD WORDS"]
+
+
+def test_undo_makes_it_and_marks_the_retake_undone(stream):
+    cfg, sdir, seen = stream
+    jsonstate.write(sdir / "retakes.json", {KEY: [dict(APPLIED)]})
+    with jsonstate.update(sdir / "candidates.json", {}) as d:
+        d["pass_a"][0].update(in_s=106.0)
+    assert retake.undoable(sdir, KEY)["comment_id"] == "n1"
+    h = retake.undo(cfg, sdir, KEY, "Brandon")
+    assert h["result"] == "go" and h["undo_of"] == "n1"
+    assert retake.undoable(sdir, KEY) is None   # a plan is going: not twice
+    retake.run(cfg, sync=False)
+    assert seen["applied"][-1] == ([100.0, 160.0], "Brandon", True) and seen["plans"] == []   # no model call
+    old, new = entries(sdir)
+    assert old["undone_by"] == new["comment_id"] and new["result"] == "applied"
+    with pytest.raises(ClipperError, match="no retake to undo"):
+        retake.undo(cfg, sdir, KEY, "Brandon")   # the undo itself has no "before" here (keep_before stubbed)
+
+
+def test_undo_is_refused_for_a_music_change_a_video_thats_up_or_nothing(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    with pytest.raises(ClipperError, match="no retake to undo"):
+        retake.undo(cfg, sdir, KEY, "Brandon")
+    jsonstate.write(sdir / "retakes.json", {KEY: [{**APPLIED, "plan": {"music": [{"id": "m1"}]}}]})
+    assert retake.undoable(sdir, KEY) is None
+    jsonstate.write(sdir / "retakes.json", {KEY: [dict(APPLIED)]})
+    monkeypatch.setattr(actions, "describe", lambda cfg, sdir, *a, **k: {KEY: {**ROW, "uploaded": True}})
+    with pytest.raises(ClipperError, match="on YouTube already"):
+        retake.undo(cfg, sdir, KEY, "Brandon")
+
+
+def test_restore_cover_puts_the_entry_and_the_picture_back(tmp_path):
+    kept = tmp_path / "review" / "before" / "c03_t12.r2.jpg"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"old cover")
+    (tmp_path / "clips").mkdir()
+    (tmp_path / "clips" / "03_t12_x.jpg").write_bytes(b"new cover")
+    jsonstate.write(tmp_path / "thumbnails.json", {"clips/03_t12_x": {"text": "BIG WORDS"}, "other": {"text": "x"}})
+    retake.restore_cover(tmp_path, ST, {**APPLIED["before"]["thumb"], "file": "review/before/c03_t12.r2.jpg"})
+    assert (tmp_path / "clips" / "03_t12_x.jpg").read_bytes() == b"old cover"
+    assert jsonstate.read(tmp_path / "thumbnails.json", {}) == {"clips/03_t12_x": {"text": "OLD WORDS", "t": 3.0},
+                                                                "other": {"text": "x"}}

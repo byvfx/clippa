@@ -20,6 +20,7 @@ in Kitsu:
     resplit   a comment only: the segment is over [segments] split_over_s. No model call.
     retake_answer  apply, change or cancel the retake plan waiting on an item (#306): the
               plan lives in retakes.json; `clippa retake` makes or re-plans it
+    retake_undo  put back what an item's last applied retake changed (#306): a new revision
 Column changes also leave a "[clippa] ..." comment on the task, so Kitsu shows who
 changed what. A person's title change on a video that's up renames it on YouTube first
 (edit_meta's rename_live, youtube.retitle): the CLI, the bot, the war room (its edits, find
@@ -378,6 +379,14 @@ def retake_answer(cfg: dict, item: Item, verb: str, who: str = "", text: str = "
 
     _touched(item, f"retake {verb}", who)
     return retake.answer(for_stream(cfg, item.stream_dir), item.stream_dir, item.key, verb, who, text)
+
+
+def retake_undo(cfg: dict, item: Item, who: str = "") -> dict:
+    """Put the item's last applied retake back (#306): its entry, for `clippa retake` to make."""
+    from . import retake
+
+    _touched(item, "retake undo", who)
+    return retake.undo(for_stream(cfg, item.stream_dir), item.stream_dir, item.key, who)
 
 
 def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | None = None) -> dict:

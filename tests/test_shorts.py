@@ -210,6 +210,9 @@ def test_trimming_a_segment_leaves_its_compilations_as_they_were(tmp_path, monke
     assert (data["segments"][0]["start_s"], data["segments"][0]["orig_start_s"]) == (110.0, 100.0)
     assert [c["parts_override"] for c in data["compilations"]] == [{"s2": [100.0, 200.0]}, {"s2": [90.0, 200.0]}]
     assert retake.window(tmp_path, {"kind": "compilation", "file": "compilations/x.mp4"}) == (100.0, 200.0)
+    retake.trim_segment({}, tmp_path, {"kind": "segment", "id": "s2"}, 100.0, 200.0)   # an Undo
+    data = json.loads((tmp_path / "segments.json").read_text())
+    assert ["parts_override" in c for c in data["compilations"]] == [False, True]   # back to its own part
 
 
 def test_panel_crops_keeps_every_panel_height_even():

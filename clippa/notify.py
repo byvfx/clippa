@@ -617,9 +617,10 @@ def open_thread(api: Rest, channel_id: str, name: str, header: dict) -> tuple[st
 
 
 def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = False,
-         note: str = "") -> int:
+         note: str = "", undo: bool = False) -> int:
     """Post (or repost, for a new Kitsu revision) review cards for a stream's items.
-    keys: item keys or their short names (c01, s02)."""
+    keys: item keys or their short names (c01, s02). undo: the card is for a retake, and has
+    its Undo button (#306)."""
     cfg = for_stream(cfg, sdir)
     from . import actions, review
 
@@ -649,6 +650,9 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
         t = time.time()
         file, excerpt = discord_preview(r, dc)
         embed, components = card(r)
+        if undo and len(components) < 5:
+            components.append({"type": 1, "components": [{"type": 2, "style": 2, "label": "Undo retake",
+                                                          "custom_id": f"clippa:rtundo:{r.get('short') or ''}"}]})
         content = (f"First {int(dc['excerpt_s'])} s of {length(r['duration_s'])}; "
                    f"full preview in Kitsu." if excerpt else None)
         if note:

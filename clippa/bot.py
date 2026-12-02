@@ -75,7 +75,8 @@ FORMS = {  # action: (modal title, field label, required, max length, multiline)
     "thumbtext": ("Thumbnail text", "2-4 words on the thumbnail", True, 40, False),
     "rtchange": ("Change the retake plan", "What should it do instead?", True, 1000, True),
 }
-RETAKE_ANSWERS = {"rtapply": "apply", "rtchange": "change", "rtcancel": "cancel"}   # #306: a plan's buttons
+RETAKE_ANSWERS = {"rtapply": "apply", "rtchange": "change", "rtcancel": "cancel",   # #306: a plan's buttons
+                  "rtundo": "undo"}   # and a retake card's Undo
 NEWS_POST_S = 300  # how often the bot posts what `clippa news check` (a serve job) found
 BLINDS_POST_S = 300  # ...and asks about the blinds `clippa blinds check` (a serve job) stored
 DONE = {"approve": "Approved", "reject": "Rejected", "changes": "Changes requested for",
@@ -757,13 +758,24 @@ class Bot(discord.Client):
         """#306: Apply / Change it / Cancel on a retake plan's message. The buttons go once it is
         answered, and the message says by whom."""
         def answer() -> dict:
-            return actions.retake_answer(self.cfg, actions.resolve(self.cfg, ref), verb, who, text)
+            item = actions.resolve(self.cfg, ref)
+            if verb == "undo":
+                return actions.retake_undo(self.cfg, item, who)
+            return actions.retake_answer(self.cfg, item, verb, who, text)
         try:
             await self.blocking(answer)
         except (UserError, ClipperError) as e:
             await interaction.followup.send(f"Nothing changed: {e}", ephemeral=True)
             return
-        done = {"apply": "Applied", "change": "Asked for changes", "cancel": "Cancelled"}[verb]
+        done = {"apply": "Applied", "change": "Asked for changes", "cancel": "Cancelled", "undo": "Undo asked"}[verb]
+        if verb == "undo":   # a review card: its other buttons stay; this one goes
+            note = "; Clippa is putting it back and will post the new version here"
+            try:
+                await asyncio.to_thread(serve.start_retake, self.cfg)
+            except ClipperError as e:
+                note = f"; not started ({e}); serve's next check will"
+            await interaction.followup.send(f"Undoing the last retake of `{ref}`{note}.", ephemeral=False)
+            return
         if interaction.message:
             with contextlib.suppress(discord.HTTPException):
                 await interaction.edit_original_response(
