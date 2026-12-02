@@ -20,7 +20,7 @@ RUNS_ELSEWHERE = {"clippa.modal_app", "clippa.modal_lipsync"}
 STILL_UNTESTED = {
     "clippa.cardsync", "clippa.modalmon", "clippa.oauth", "clippa.perform", "clippa.rumble",
     "clippa.speakers", "clippa.tiktok", "clippa.record.client", "clippa.record.watch",
-    "clippa.thumbs.classic", "clippa.warroom.covers", "clippa.warroom.lowres", "clippa.warroom.search",
+    "clippa.thumbs.classic", "clippa.warroom.covers", "clippa.warroom.search",
 }
 
 

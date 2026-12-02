@@ -259,7 +259,19 @@ input.search { margin-left: auto; width: 180px; }
 .card.busy { opacity: .55; pointer-events: none; }
 .thumb { position: relative; aspect-ratio: 16/9; background: #05070a; color: #e6e9ee; cursor: pointer; overflow: hidden; }
 .thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
-.thumb.vertical video { object-fit: contain; }
+/* #325: a Short's card is phone-shaped: the Short (a still with its captions) beside its words */
+.card.vertical { display: grid; grid-template-columns: 40% 1fr; grid-template-rows: 1fr auto; }
+.card.vertical .thumb { aspect-ratio: 9/16; }
+.card.vertical .acts { grid-column: 1 / -1; padding-top: 9px; }
+.card.vertical .thumb .state { top: 31px; right: auto; left: 7px; }  /* under the kind: a narrow Short has no room beside it */
+/* #325: the queue by stream, a header per stream (a tap folds it) */
+.ghead { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 2px; background: none; border: 0;
+  border-bottom: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.ghead:not(:first-child) { margin-top: 6px; }
+.ghead .gn { color: var(--dim); white-space: nowrap; }
+.ghead .gt { flex: 1; min-width: 0; color: var(--faint); font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ghead .ic { flex: none; transition: transform .12s; }
+.ghead.folded .ic { transform: rotate(-90deg); }
 .thumb .kind { position: absolute; top: 7px; left: 7px; }
 /* the kind: a dark badge with the kind's dot, so colour on a card means the show (and status) */
 .kind { display: inline-flex; align-items: center; gap: 5px; font: 600 10px var(--sans); padding: 2px 7px; border-radius: 4px;

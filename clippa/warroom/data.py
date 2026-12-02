@@ -42,6 +42,13 @@ def row_json(sdir: Path, r: dict, ls: review.Listing | None = None) -> dict:
     prev = r.get("preview")
     src = prev if prev and ls.exists(prev) else r.get("file")
     out["video_url"] = media_url(sdir, src) if src and ls.exists(src) else ""
+    # #325: a Short's card shows the Short, a still of it with its captions (lowres.render_poster)
+    # (lowres.poster_path: lowres imports this module)
+    out["poster_url"] = ""
+    if out["video_url"] and r.get("kind") == "short":
+        poster = Path(src).parent / "lowres" / f"{Path(src).stem}.jpg"
+        if ls.exists(poster):
+            out["poster_url"] = media_url(sdir, poster) + f"?v={int(ls.mtime(poster))}"
     return out
 
 # Per-stream results, rebuilt when the stream folder's top-level entries change (any file
