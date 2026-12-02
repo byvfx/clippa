@@ -24,18 +24,21 @@ Developing#releases.
   first or last part in the compilation alone, cut from the stream for it; the segment's own
   video and the other compilations with it stay as they are and don't come back for review.
   Trimming a segment leaves its compilations as they were (wiki Review#decisions).
-
-- 12-01: Retake notes pinned to a moment (#326): in the war room's item window, **Note here** pauses
-  the video and starts a line like `0:12 — cut here`; pinned lines show as marks under the video
-  (click to go there). The retake planner gets each one on the stream's clock too (through a
-  Short's cut pauses and a compilation's parts) and cuts there instead of guessing. A line typed
-  that way in Kitsu or Discord works too (wiki Review#decisions).
 - 12-01: Compare a retake with the cut before it (#327): an item window's **compare** (any item
   past its first revision) plays the two cuts side by side and in sync (one at a time with
   Before / After on a phone), lists what changed (in/out points, length, title, cover words and
   cover, a Short's layout) with the note that asked for it, and can approve the new cut. A retake
   now keeps the item as it was in `review/before/`; an older revision comes from Kitsu once
   (wiki War-room#review-queue).
+- 12-01: Retake notes pinned to a moment (#326): in the war room's item window, **Note here** pauses
+  the video and starts a line like `0:12 — cut here`; pinned lines show as marks under the video
+  (click to go there). The retake planner gets each one on the stream's clock too (through a
+  Short's cut pauses and a compilation's parts) and cuts there instead of guessing. A line typed
+  that way in Kitsu or Discord works too (wiki Review#decisions).
+- 12-01: The war room's Review grid (#325): a Short's card is phone-shaped, a 9:16 still of the
+  Short with its captions burned in (made beside its low-res copy) rather than its cover, and
+  **Filters** can group the queue **By stream**, a foldable header per stream with how many of its
+  items are waiting (folded on a phone) (wiki War-room#review-queue).
 - 12-01: `clippa fetch <file> --chat <log>` brings an imported video's chat with it: a TwitchDownloader
   or chat-downloader JSON, yt-dlp's YouTube `live_chat.json`, or another stream's `chat.jsonl`. The
   chat's spikes then count in the picks, as on any VOD. A log that doesn't line up with the video is
