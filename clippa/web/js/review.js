@@ -200,7 +200,7 @@ document.addEventListener("click", e => {
   if (t.dataset.tab) { TAB = t.dataset.tab; SEL = null; renderQueue(); return; }
   if (t.dataset.act) {
     const ref = t.dataset.ref, a = t.dataset.act;
-    if (a === "changes") { const n = ask(`What should change? Clippa will re-cut / re-thumbnail it from this note${retakeCost()}:`, true); if (n) act(ref, "changes", { text: n }); }
+    if (a === "changes") { const n = ask(`What should change? Clippa will ${STATE.retake_cost?.confirm ? "plan a re-cut / new cover from this note and wait for your Apply" : "re-cut / re-thumbnail it from this note"}${retakeCost()}:`, true); if (n) act(ref, "changes", { text: n }); }
     else if (a === "reject") { const n = ask("Why reject it? (kept as a scoring example)", true); if (n) act(ref, "reject", { text: n }); }
     else if (a === "approve" && OPEN === ref) keyAct("a", ref);  // in the item window: then the next item
     else act(ref, a);
@@ -329,7 +329,7 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
       </div>
       <div class="form">
         <div class="row" id="mActs"></div>
-        <label for="fChanges">Ask for changes (Clippa does the retake${STATE.retake_cost?.auto && STATE.retake_cost.avg_usd != null ? `, about ${usd(STATE.retake_cost.avg_usd)}` : ""})</label>
+        <label for="fChanges">Ask for changes (Clippa ${STATE.retake_cost?.confirm ? "plans the retake for your Apply" : "does the retake"}${STATE.retake_cost?.auto && STATE.retake_cost.avg_usd != null ? `, about ${usd(STATE.retake_cost.avg_usd)}` : ""})</label>
         <textarea id="fChanges" placeholder="e.g. start 5 s earlier · the thumbnail shows the back of his head · use the cams layout · or pause the video and Note here: 0:12 — cut here"></textarea>
         <div class="row"><button class="btn" id="bNoteHere" title="Pause the video and start a line of the note pinned to this moment">${ic("pin")}Note here</button><button class="btn warn" id="bChanges">${ic("edit")}Send retake note</button><button class="btn bad" id="bReject">${ic("close")}Reject with this as the reason</button></div>
         <label for="fTitle">YouTube title${i.uploaded ? ` <span style="color:var(--amber)">· on YouTube: saving a new one renames the video there too</span>` : ""}</label><input id="fTitle" maxlength="100" data-check="title"><div class="warn-line" id="w_title"></div>

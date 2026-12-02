@@ -426,7 +426,7 @@ function renderQueue() {
   $("#grid").innerHTML = items.map(card).join("") || emptyQueue(base);
 }
 function emptyQueue(base) {  // all caught up: say what goes out next rather than show an empty grid
-  if (TAB === "retakes") return `<div class="empty">No retakes yet. Ask for changes with a note and Clippa re-cuts the item.</div>`;
+  if (TAB === "retakes") return `<div class="empty">No retakes yet. Ask for changes with a note and Clippa plans the re-cut.</div>`;
   if (TAB !== "waiting" || base.length !== STATE.items.length) return `<div class="empty">Nothing here with these filters.</div>`;
   const nx = STATE.uploads?.next?.[0], show = nx && STATE.items.find(i => i.ref === nx.key)?.show_name;
   return `<div class="empty caught"><b>Nothing waiting.</b>${nx ? `<span>Next upload ${esc(new Date(nx.publish_at).toLocaleString([], { timeZone: STATE.timezone, weekday: "short", hour: "2-digit", minute: "2-digit" }))}: ${esc(bare(nx.title, show))}</span>` : ""}</div>`;

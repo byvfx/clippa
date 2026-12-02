@@ -396,7 +396,8 @@ def overview(cfg: dict) -> dict:
             "streams": infos[:20],
             "items": rows, "schedule": entries, "schedule_generated_at": sched.get("generated_at"),
             "retakes": newest_and_open(hs), "retake_cost": {**retake_cost(hs, now.strftime("%Y-%m"), tz),
-                                                "auto": bool(cfg["retake"]["auto"])},
+                                                "auto": bool(cfg["retake"]["auto"]),
+                                                "confirm": bool(cfg["retake"]["confirm"])},
             "health": health(cfg), "stages": worker.STAGES,
             "uploads": upload_status(cfg, sched)}
 

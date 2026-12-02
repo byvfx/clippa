@@ -175,3 +175,38 @@ def test_the_planner_gets_the_conversation(defaults, tmp_path, monkeypatch):
     assert sent["user"].index("start later") < sent["user"].index("Your plan:\n- Start 6 s later.\n- Starts 6.0 s later") \
         < sent["user"].index("Reviewer's reply:\nno, the cover") < sent["user"].index("Plan again")
     assert "question" in sent["schema"]["required"]
+
+
+def test_a_yes_to_a_question_answers_it(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    monkeypatch.setattr(retake, "plan", lambda *a, **k: (
+        {**PLAN, "trim": None, "question": "Start on the laugh?"}, 0.02))
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    h = retake.process(cfg, sdir, KEY, "yes", "n2")
+    assert h["talk"][0]["text"] == "yes" and h["result"] == "proposed" and seen["applied"] == []
+
+
+def test_a_plan_that_cannot_be_settled_is_handled_once(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    monkeypatch.setattr(retake, "settle_plan", lambda *a: (_ for _ in ()).throw(OSError("disk")))
+    with pytest.raises(OSError):
+        retake.process(cfg, sdir, KEY, "start later", "n1")
+    assert entries(sdir)[0]["result"] == "error"
+    jsonstate.write(sdir / "review.json", {KEY: {"decision": "changes_requested", "comment": "start later",
+                                                 "comment_id": "n1"}})
+    assert retake.pending(cfg) == []
+
+
+def test_a_gone_pick_is_a_cant_do_not_a_crash(stream, monkeypatch):
+    cfg, sdir, _ = stream
+    monkeypatch.setattr(retake, "window", lambda *a: next(iter([])))
+    p = dict(PLAN)
+    words = retake.settle_plan(cfg, sdir, ST, ROW, p)
+    assert p["trim"] is None and words[-1].startswith("Can't do: Not the trim")
+
+
+def test_an_end_kept_as_it_was_is_not_called_snapped(stream, monkeypatch):
+    cfg, sdir, _ = stream
+    p = dict(PLAN, trim={"start_s": 106.0, "end_s": 159.6})
+    monkeypatch.setattr(retake, "snap_trim", lambda *a: (106.0, 160.0))
+    assert retake.settle_plan(cfg, sdir, ST, ROW, p)[-1] == "Runs 0:54 instead of 1:00"

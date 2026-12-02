@@ -508,7 +508,8 @@ def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict) 
     for what, d, t in (("Starts", a - a0, a), ("Ends", b - b0, b)):
         if abs(d) >= 0.3:
             out.append(f"{what} {abs(d):.1f} s {'later' if d > 0 else 'earlier'} (at {clock(t)} in the stream)")
-    snapped = abs(asked["start_s"] - a) >= 0.3 or abs(asked["end_s"] - b) >= 0.3
+    snapped = (abs(a - a0) >= 0.3 and abs(asked["start_s"] - a) >= 0.3
+               or abs(b - b0) >= 0.3 and abs(asked["end_s"] - b) >= 0.3)   # an end kept as it was isn't
     out.append(f"Runs {length(b - a)} instead of {length(b0 - a0)}"
                + ("; moved to the nearest clean cut, between words" if snapped else ""))
     return out
@@ -532,10 +533,10 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
         try:
             win = snap_trim(cfg, sdir, st, p["trim"])
             others = ripple(sdir, st, *win) if win else []
-        except (ValueError, ClipperError) as e:
-            win, others = None, []
-            cant.append(f"Not the trim: {e}.")
-        cur = window(sdir, st)
+            cur = window(sdir, st)
+        except (ValueError, ClipperError, KeyError, StopIteration) as e:   # its pick or segment gone too
+            win, others, cur = None, [], None
+            cant.append(f"Not the trim: {e or type(e).__name__}.")
         if win and cur:
             p["window"] = list(win)
             lines += trim_words(cur, win, p["trim"])
@@ -962,7 +963,14 @@ def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
     row = actions.describe(cfg, sdir)[key]
     t = time.time()
     p, cost = plan(cfg, sdir, key, st, row, note)
-    words = settle_plan(cfg, sdir, st, row, p)
+    try:
+        words = settle_plan(cfg, sdir, st, row, p)
+    except Exception as e:   # handled, so not planned (and paid for) again on every run
+        if not dry_run:
+            record(sdir, key, {"comment_id": comment_id, "comment": note, "plan": p, "cost_usd": round(cost, 4),
+                               "at": datetime.now(UTC).isoformat(timespec="seconds"),
+                               "result": "error", "error": f"{type(e).__name__}: {e}"})
+        raise
     print(f"{row['short']}: {note!r}\n  plan: {json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
     entry = {"comment_id": comment_id, "comment": note,
              "at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -984,11 +992,9 @@ def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) 
     bare = re.sub(r"(?i)\b(?:thanks|thank you|please)\b", " ", note)   # "yes please", "no thanks"
     verb = ("change" if not re.search(r"\w", bare) else "apply" if YES.fullmatch(bare)
             else "cancel" if NO.fullmatch(bare) else "change")
-    try:
-        h = answer(cfg, sdir, key, verb, "Kitsu", note)
-    except ClipperError as e:   # "apply" on a plan that only asks: take it as the answer
-        _kitsu_note(cfg, sdir, key, f"Retake plan still waiting: {e}")
-        return h
+    if verb == "apply" and not has_edits(h.get("plan") or {}):
+        verb = "change"   # "yes" to a plan that only asks: the answer to its question
+    h = answer(cfg, sdir, key, verb, "Kitsu", note)
     return h if verb == "cancel" else run_answered(cfg, sdir, key, h)
 
 
@@ -1003,10 +1009,10 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
     if h["result"] == "replan":
         try:
             p, cost = plan(cfg, sdir, key, st, row, h["comment"], talk=h.get("talk"))
+            words = settle_plan(cfg, sdir, st, row, p)
         except Exception as e:   # waiting again, not planned on every run: Change it once more
             _settle(sdir, key, h, result="proposed", error=f"{type(e).__name__}: {e}")
             raise
-        words = settle_plan(cfg, sdir, st, row, p)
         print(f"{row['short']}: replanned after {h['talk'][-1]['text']!r}\n  plan: "
               f"{json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
         h = _settle(sdir, key, h, plan=p, words=words, result="proposed", error="",
@@ -1072,10 +1078,10 @@ def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict,
     unsupported = (p.get("unsupported") or "").strip()
     if not done:
         msg = unsupported or "Nothing in the note maps to an edit Clippa can make."
+        save(result="unsupported", applied=[])   # handled before Kitsu: never planned again (#75)
         gazu = review.connect(cfg["review"])
         actions._comment(gazu, actions.Item(sdir, key, st), None, f"{review.NOTE_PREFIX} Retake not applied: {msg}")
         discord_message(cfg, sdir, f"🔁 Retake for `{short}` not applied: {msg}\n> {note[:300]}")
-        save(result="unsupported", applied=[])
         print(f"  not applied: {msg}")
         return entry
     # #75: recorded as handled now, before Kitsu and Discord: if they're down, the note isn't
