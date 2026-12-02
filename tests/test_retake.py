@@ -75,6 +75,27 @@ def test_stream_time_of_a_compilation(tmp_path):
     assert retake.stream_time(tmp_path, old, 5) is None
 
 
+def test_a_compilation_pin_follows_the_preview_the_reviewer_watched(tmp_path, monkeypatch):
+    """The review preview joins the segments' whole files (each with its keyframe lead-in), so
+    it runs longer than the cut's parts; the preview's length says which timeline it plays."""
+    from clippa import media
+
+    comp = {"kind": "compilation", "file": "compilations/c1.mp4"}
+    side(tmp_path, comp, {"segments": ["s01", "s02"],
+                          "parts": [[100.0, 160.0, 0.0], [400.0, 430.0, 60.0]]})
+    side(tmp_path, {"file": "segments/s01_a.mp4"}, {"id": "s01", "cut_start_s": 97.0, "end_s": 160.0})
+    side(tmp_path, {"file": "segments/s02_b.mp4"}, {"id": "s02", "cut_start_s": 396.0, "end_s": 430.0})
+    preview = tmp_path / "review" / "comp-c1.mp4"
+    preview.parent.mkdir()
+    preview.write_bytes(b"x")
+    monkeypatch.setattr(media, "duration", lambda p: 97.0)    # the joined segment previews
+    assert retake.stream_time(tmp_path, comp, 30, preview) == 127.0
+    assert retake.stream_time(tmp_path, comp, 65, preview) == 398.0
+    monkeypatch.setattr(media, "duration", lambda p: 90.0)    # made again from the cut
+    assert retake.stream_time(tmp_path, comp, 65, preview) == 405.0
+    assert retake.stream_time(tmp_path, comp, 65) == 405.0     # no preview to go by: the cut's
+
+
 def test_pinned_lines_go_to_the_planner_on_both_clocks(tmp_path):
     clip = {"kind": "pick", "file": "clips/03_t12_x.mp4"}
     side(tmp_path, clip, {"in_s": 100.0, "out_s": 160.0})
