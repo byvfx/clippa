@@ -232,8 +232,6 @@ the callback's OSError), so don't chase it again.
 
 ## Waiting on the user
 - Top up Anthropic credits when wanted (since 11-26); until then Claude calls go through OpenRouter. Nothing to change after.
-- `kick-140303366` has a band-aid `config.toml` (`[shorts] codec = "libx264"`, #429 hit again on
-  v05_t51, 11-26); remove it, and `kick-139915441`'s, once #429 is deployed.
 - Draft: the NAS agent container (`deploy/agent`, OpenCode + OpenRouter) beside `clippa-claude`.
   It comes up dark (`CHECKUP_AT` empty). Phone bridge is still Brandon's call: Option A keeps
   `claude remote-control` on `clippa-claude`; Option B would be a loopback OpenCode server on
