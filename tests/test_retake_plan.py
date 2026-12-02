@@ -334,7 +334,7 @@ def test_trim_preview_renders_the_pieces_and_keeps_only_the_newest(defaults, tmp
 def test_a_trim_plan_carries_its_preview(stream, monkeypatch):
     cfg, sdir, seen = stream
     asked = []
-    monkeypatch.setattr(retake, "trim_preview", lambda cfg, sdir, key, cid, cur, win: asked.append((cid, cur, win))
+    monkeypatch.setattr(retake, "trim_preview", lambda cfg, sdir, key, cid, cur, win, src: asked.append((cid, cur, win))
                         or f"review/plans/{key}.x.mp4")
     h = retake.process(cfg, sdir, KEY, "start later", "n1")
     assert h["preview"] == f"review/plans/{KEY}.x.mp4" and asked == [("n1.0", (100.0, 160.0), (106.0, 160.0))]
@@ -353,3 +353,66 @@ def test_a_reject_reason_that_reads_like_a_fix():
     assert not retake.reads_like_a_fix("not funny")
     assert not retake.reads_like_a_fix("we already posted this moment")
     assert not retake.reads_like_a_fix("")
+
+
+# ---------- #306: a story's trim plans its story.json edit ----------
+
+def test_a_story_trim_is_planned_as_its_edit_and_made_by_cutting_it_again(defaults, tmp_path, monkeypatch):
+    from clippa import story_edit
+
+    sdir = tmp_path / "story-x"
+    sdir.mkdir()
+    jsonstate.write(sdir / "meta.json", {"kind": "story"})
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 120.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
+    monkeypatch.setattr(story_edit, "trim_edit", lambda cfg, sdir, a, b: ({"parts": []}, ["P01 starts 10.0 s later in its video"]))
+    p = {**PLAN, "trim": {"start_s": 25.0, "end_s": 120.0}}
+    words = retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["window"] == [25.0, 120.0] and "P01 starts 10.0 s later in its video" in words
+    assert words[-1].startswith("The story is cut again from its parts")
+    cut = []
+    monkeypatch.setattr(story_edit, "apply_trim", lambda cfg, sdir, data: cut.append(data))
+    monkeypatch.setattr(retake, "rewrite_draft", lambda cfg, path, ch: None)
+    retake.trim_story(defaults, sdir, st, 25.0, 120.0, p)
+    assert cut == [{"parts": []}]
+    (sdir / "review" / "before").mkdir(parents=True)
+    jsonstate.write(sdir / "review" / "before" / "s00.r1.story.json", {"parts": ["old"]})
+    retake.trim_story(defaults, sdir, st, 0.0, 120.0, {"story_restore": "review/before/s00.r1.story.json"})
+    assert cut[-1] == {"parts": ["old"]}   # an Undo: the kept edit back
+
+
+# ---------- #306: Shorts' covers, once they go up ----------
+
+SHORT = {"kind": "short", "id": "t12", "file": "shorts/v01_t12.mp4"}
+
+
+def test_a_short_cover_is_planned_on_its_clips_only_when_short_covers_are_on(stream):
+    cfg, sdir, seen = stream
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT})
+    p = {**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "Jer's face", "text": None}}
+    words = retake.settle_plan(cfg, sdir, SHORT, ROW, json_copy(p))
+    assert words == ["Can't do: Not the cover: Shorts' covers aren't on ([youtube] short_thumbnails)."]
+    cfg["youtube"]["short_thumbnails"], cfg["thumbnail"]["style"] = True, "enquirer"
+    q = json_copy(p)
+    words = retake.settle_plan(cfg, sdir, SHORT, ROW, q)
+    assert q["thumbnail"]["clip"] == KEY and words == [
+        "The Short's cover is drawn from its clip's: kick-1/c03's cover changes too", "A new cover: Jer's face"]
+
+
+def test_a_short_cover_is_made_on_its_clip(stream, monkeypatch):
+    from clippa import thumbs
+    cfg, sdir, seen = stream
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT})
+    runs, texts = [], []
+    monkeypatch.setattr(thumbs, "run", lambda sdir, cfg, **k: runs.append(k))
+    monkeypatch.setattr(actions, "thumbtext", lambda cfg, item, text, who: texts.append((item.key, text)))
+    done = retake.short_cover(cfg, sdir, SHORT, {"redo": True, "guidance": "Jer", "text": "BIG", "clip": KEY}, "B")
+    assert runs == [{"ids": ["t12"], "force": True, "kitsu": True, "feedback": {"t12": "Jer"}}]
+    assert texts == [(KEY, "BIG")] and len(done) == 2
+
+
+def json_copy(x):
+    import json
+    return json.loads(json.dumps(x))

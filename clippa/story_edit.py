@@ -614,6 +614,81 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
     return final
 
 
+# ---------- a retake's trim (#306) ----------
+
+def pieces(cfg: dict, sdir: Path, data: dict) -> list[dict]:
+    """The cut video in order, as it was rendered: each card or part with where it starts and
+    ends in the video (t0, t1), from the rendered files' lengths (as cut's chapters are)."""
+    from .config import for_stream
+
+    sc = for_stream(cfg, sdir)["story"]
+    work, lufs = sdir / "work", loud(sc["lufs"])
+    out, t = [], 0.0
+    for x in sequence(data, [p for p in data["parts"] if p["use"]], sc["narrate"]):
+        f = work / f"{x['card']}.mp4" if "card" in x else part_file(work, x["part"], lufs)
+        if not f.exists():
+            raise ClipperError(f"story {sdir.name}: {f.name} isn't rendered; cut the story first")
+        dur = media.duration(f)
+        out.append({**x, "t0": t, "t1": t + dur})
+        t += dur
+    return out
+
+
+def _drop(data: dict, x: dict) -> str:
+    """Leave a card or a part out of the edit; what that is, in words."""
+    if "part" in x:
+        p = next(q for q in data["parts"] if q["id"] == x["part"]["id"])
+        p["use"] = False
+        return f"{p['id']} ({p['chapter']}) left out"
+    if x["card"] in ("tldr", "close"):
+        data[x["card"]] = ""
+        return {"tldr": "The short version card", "close": "The where-it-stands card"}[x["card"]] + " left out"
+    p = next(q for q in data["parts"] if f"{q['id']}_lead" == x["card"])
+    p["lead_in"] = ""
+    return f"{p['id']}'s lead-in card left out"
+
+
+def trim_edit(cfg: dict, sdir: Path, a: float, b: float) -> tuple[dict, list[str]]:
+    """story.json for the story's video trimmed to a-b (seconds into it), and the changes in
+    words: what falls outside is left out, the part an end lands in starts or ends there (in its
+    own video), and a card an end lands in stays whole. Not written: apply_trim does."""
+    data = copy.deepcopy(jsonstate.read(sdir / "story.json", {}) or {})
+    if not data.get("parts"):
+        raise ClipperError(f"{sdir.name}: no story.json")
+    seq = pieces(cfg, sdir, data)
+    words = []
+    for x in seq:
+        if x["t1"] <= a + 0.05 or x["t0"] >= b - 0.05:
+            words.append(_drop(data, x))
+        elif "part" in x:
+            p = next(q for q in data["parts"] if q["id"] == x["part"]["id"])
+            start = p["start"]
+            if a > x["t0"] + 0.3:
+                p["start"] = round(start + a - x["t0"], 2)
+                words.append(f"{p['id']} starts {a - x['t0']:.1f} s later in its video")
+            if b < x["t1"] - 0.3:
+                p["end"] = round(start + b - x["t0"], 2)
+                words.append(f"{p['id']} ends {x['t1'] - b:.1f} s earlier in its video")
+            if p["end"] - p["start"] < 3:
+                p["use"] = False
+                words[-1] = f"{p['id']} ({p['chapter']}) left out: too little of it is left"
+        elif a > x["t0"] + 0.3 or b < x["t1"] - 0.3:
+            words.append(f"The {'start' if a > x['t0'] + 0.3 else 'end'} lands in a card ({x['card']}): it stays whole")
+    if not any(p["use"] for p in data["parts"]):
+        raise ClipperError("the trim would leave no part of the story")
+    return data, words
+
+
+def apply_trim(cfg: dict, sdir: Path, data: dict) -> None:
+    """Write the trimmed edit (the old one kept as story.<time>.json, as plan does) and cut the
+    story again, without the review steps (the retake sends it for review)."""
+    old = sdir / "story.json"
+    if old.exists():
+        old.replace(sdir / f"story.{datetime.now(UTC):%Y%m%d-%H%M%S}.json")
+    jsonstate.write(sdir / "story.json", data)
+    cut(cfg, sdir.name.removeprefix(PREFIX), review=False)
+
+
 def check_parts(data: dict) -> list[str]:
     """What's wrong with a hand-edited story.json (cut refuses it)."""
     bad, seen = [], set()

@@ -371,3 +371,53 @@ def test_card_lines_and_reading_time():
     words, n = story_edit.read_words("One two. Three!", 5.0, 3.0, 7)
     assert [w["seg"] for w in words] == [7, 7, 8] and n == 9
     assert words[0]["start"] == 5.0 and words[-1]["end"] == 8.0
+
+
+# ---------- #306: a retake's trim of a story is an edit of story.json ----------
+
+def trimmed_story(tmp_path, defaults, monkeypatch):
+    from clippa import jsonstate, media
+
+    sdir = tmp_path / "story-x"
+    (sdir / "work").mkdir(parents=True)
+    jsonstate.write(sdir / "meta.json", {"kind": "story"})
+    parts = [{"id": f"P0{i}", "item": f"i{i}", "start": 100.0 * i, "end": 100.0 * i + 30, "use": True,
+              "chapter": f"Ch {i}", "channel": "c", "date": "", "title": "", "lead_in": f"lead {i}"} for i in (1, 2, 3)]
+    data = {"title": "T", "tldr": "short", "close": "where", "parts": parts}
+    jsonstate.write(sdir / "story.json", data)
+    defaults["story"]["narrate"] = True
+    lens = {"tldr": 10.0, "close": 8.0}
+    seq = story_edit.sequence(data, parts, True)
+    for x in seq:
+        f = sdir / "work" / (f"{x['card']}.mp4" if "card" in x else
+                             story_edit.part_file(sdir / "work", x["part"], story_edit.loud(defaults["story"]["lufs"])).name)
+        f.write_bytes(b"x")
+        lens.setdefault(f.name.removesuffix(".mp4"), 5.0 if "card" in x else 30.0)
+    monkeypatch.setattr(media, "duration", lambda f: lens.get(f.stem, lens.get(f.stem.split("_")[0], 5.0)))
+    return sdir
+
+
+def test_a_story_trim_drops_what_falls_outside_and_moves_the_part_it_lands_in(defaults, tmp_path, monkeypatch):
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    # tldr 0-10, P01 lead 10-15, P01 15-45, P02 lead 45-50, P02 50-80, P03 lead 80-85, P03 85-115, close 115-123
+    pieces = story_edit.pieces(defaults, sdir, jsonstate.read(sdir / "story.json", {}))
+    assert [(x.get("card") or x["part"]["id"], x["t0"]) for x in pieces][:4] == [("tldr", 0.0), ("P01_lead", 10.0),
+                                                                                ("P01", 15.0), ("P02_lead", 45.0)]
+    data, words = story_edit.trim_edit(defaults, sdir, 25.0, 100.0)
+    p1, p2, p3 = data["parts"]
+    assert data["tldr"] == "" and p1["lead_in"] == "" and (p1["start"], p1["end"]) == (110.0, 130.0)
+    assert p2 == jsonstate.read(sdir / "story.json", {})["parts"][1]   # whole
+    assert p3["use"] and (p3["start"], p3["end"]) == (300.0, 315.0) and data["close"] == ""
+    assert words == ["The short version card left out", "P01's lead-in card left out",
+                     "P01 starts 10.0 s later in its video", "P03 ends 15.0 s earlier in its video",
+                     "The where-it-stands card left out"]
+    assert jsonstate.read(sdir / "story.json", {})["tldr"] == "short"   # not written
+
+
+def test_a_story_trim_keeps_a_card_whole_and_refuses_to_leave_nothing(defaults, tmp_path, monkeypatch):
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    data, words = story_edit.trim_edit(defaults, sdir, 12.0, 123.0)
+    assert data["tldr"] == "" and data["parts"][0]["lead_in"] == "lead 1"
+    assert "The start lands in a card (P01_lead): it stays whole" in words
+    with pytest.raises(ClipperError, match="no part"):
+        story_edit.trim_edit(defaults, sdir, 116.0, 123.0)
