@@ -47,7 +47,7 @@ def row_json(sdir: Path, r: dict, ls: review.Listing | None = None) -> dict:
     out["poster_url"] = ""
     if out["video_url"] and r.get("kind") == "short":
         poster = Path(src).parent / "lowres" / f"{Path(src).stem}.jpg"
-        if ls.exists(poster):
+        if (ls.mtime(poster) or 0) >= (ls.mtime(src) or 0) > 0:   # not one from before a re-cut
             out["poster_url"] = media_url(sdir, poster) + f"?v={int(ls.mtime(poster))}"
     return out
 

@@ -12,7 +12,7 @@ from urllib.parse import quote, unquote, urlparse
 
 from ..errors import ClipperError
 from ..media import drop_output_link
-from .data import all_rows
+from .data import CACHE, CACHE_LOCK, all_rows
 
 log = logging.getLogger("clippa.warroom")
 
@@ -92,6 +92,16 @@ def render_poster(src: Path) -> Path:
             return dst
     raise ClipperError(f"{src.name}: no frame for a poster")
 
+def forget_rows(cfg: dict, src: Path) -> None:
+    """Drop src's stream from the rows cache, so its card gets the new poster on the next
+    refresh: a file under lowres/ doesn't change the stream folder's signature."""
+    try:
+        stream = src.relative_to(cfg["paths"]["streams"]).parts[0]
+    except (ValueError, IndexError):
+        return
+    with CACHE_LOCK:
+        CACHE.pop((stream, "rows"), None)
+
 def _lowres_worker(cfg: dict) -> None:
     while True:
         with LOWRES_COND:
@@ -108,6 +118,7 @@ def _lowres_worker(cfg: dict) -> None:
                 render_lowres(src, cfg["warroom"]["lowres_height"])
             if poster and src.is_file() and not poster_ready(src):
                 render_poster(src)
+                forget_rows(cfg, src)
         except Exception as e:  # noqa: BLE001
             LOWRES["error"] = f"{src.name}: {type(e).__name__}: {e}"
             log.warning(f"low-res {LOWRES['error']}")

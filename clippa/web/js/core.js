@@ -417,8 +417,8 @@ function renderQueue() {
   const byRetake = (a, b) => (RETAKEN.get(b.ref)?.at || "").localeCompare(RETAKEN.get(a.ref)?.at || "");
   const items = base.filter(TABS[TAB]).sort(TAB === "retakes" && !SORT ? byRetake : SORTS[SORT][1]);
   const groups = GROUP === "stream" ? grouped(items) : null;
-  // J/K and Select shown skip a folded stream's items
-  VISIBLE = (groups ? groups.flatMap(([s, its]) => folded(s) ? [] : its) : items).map(i => i.ref);
+  // J/K and Select shown skip a folded stream's items, but for the open one, so J/K go on from it
+  VISIBLE = (groups ? groups.flatMap(([s, its]) => folded(s) ? its.filter(i => i.ref === OPEN) : its) : items).map(i => i.ref);
   if (SEL && !VISIBLE.includes(SEL)) SEL = VISIBLE[Math.min(SEL_AT, VISIBLE.length - 1)] || null;  // acted on: the next one
   SEL_AT = SEL ? VISIBLE.indexOf(SEL) : 0;
   // a retake at work shows on every tab, as the Retakes panel did; the month's cost on the Retakes tab
@@ -443,7 +443,8 @@ function card(i) {
   // (the war room makes the still for Shorts waiting for review; a phone shows the cover until then, sparing its data)
   const still = vertical ? i.poster_url || (PHONE.matches ? i.thumbnail_url : "") : i.thumbnail_url;
   const media = still ? `<img loading="lazy" src="${still}" alt="">`
-    : i.video_url ? `<video muted preload="${PHONE.matches ? "none" : "metadata"}" src="${i.video_url}#t=${vertical ? 2.5 : 3}"></video>` : "";
+    : i.video_url ? `<video muted preload="${PHONE.matches ? "none" : "metadata"}" src="${i.video_url}#t=${vertical ? 2.5 : 3}"></video>`
+    : i.thumbnail_url ? `<img loading="lazy" src="${i.thumbnail_url}" alt="">` : "";
   const sched = i.scheduled ? `${ic("clock")}${new Date(i.scheduled).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : i.publish_at ? `${ic("pin")}${esc(i.publish_at)}` : "";
   const hit = THQ === Q && THITS[i.ref] && !textOf(i).includes(Q.toLowerCase().split(/\s+/)[0]) ? THITS[i.ref] : "";
   return `<div class="card ${vertical ? "vertical" : ""} ${BUSY.has(i.ref) ? "busy" : ""} ${SEL === i.ref ? "sel" : ""} ${PICK.has(i.ref) ? "picked" : ""}" data-ref="${esc(i.ref)}">

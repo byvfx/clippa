@@ -83,3 +83,23 @@ def test_render_poster(tmp_path, seconds):
     assert out == lowres.poster_path(src) and out.stat().st_size > 0
     assert lowres.poster_ready(src)
     assert not list(out.parent.glob("*.tmp.*"))
+
+
+def test_a_poster_from_before_a_recut_is_not_shown(tmp_path):
+    import os
+    sdir = tmp_path / "kick-1"
+    r = row(sdir, "short")
+    p = lowres.poster_path(r["file"])
+    p.parent.mkdir()
+    p.write_bytes(b"jpg")
+    os.utime(r["file"], (p.stat().st_mtime + 10,) * 2)
+    assert data.row_json(sdir, r)["poster_url"] == ""
+
+
+def test_a_new_poster_drops_its_streams_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "CACHE", {("kick-1", "rows"): 1, ("kick-1", "info"): 2, ("kick-2", "rows"): 3})
+    monkeypatch.setattr(lowres, "CACHE", data.CACHE)
+    cfg = {"paths": {"streams": tmp_path}}
+    lowres.forget_rows(cfg, tmp_path / "kick-1" / "shorts" / "v01.mp4")
+    lowres.forget_rows(cfg, tmp_path.parent / "elsewhere.mp4")   # not under streams: nothing
+    assert set(data.CACHE) == {("kick-1", "info"), ("kick-2", "rows")}
