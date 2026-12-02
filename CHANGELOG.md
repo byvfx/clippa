@@ -10,6 +10,30 @@ Developing#releases.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-02)
+
+Review and retakes. A retake note now makes a plan that waits for your yes, and a retake changes
+only the video it was asked for. The music check, which finds songs and fixes them in the cut,
+runs as a pipeline stage. Clippa also takes videos you already have.
+
+- **Retake plans (#306):** the plan says, one line per edit, what it will change. Answer it with
+  Apply, Change it or Cancel in the war room, on Discord, in Kitsu or in Clippa chat. A trim comes
+  with a before/after preview. A reject that reads like a fix offers a retake instead, and the
+  last retake can be undone in one step. Stories and Shorts' covers can be retaken too.
+- **One video at a time (#306):** trimming a segment no longer changes the compilations it is in,
+  and trimming a compilation cuts its own parts from the stream.
+- **Reviewing (#325, #326, #327):** phone-shaped Short cards and the queue grouped by stream.
+  Notes can be pinned to a moment of the video, and a retake can be compared with the cut before
+  it, side by side.
+- **Music (#396):** `clippa music` finds the music in segments. The cut mutes, erases or replaces
+  it, the review check holds a known song, and the war room's Music list sets a fix by hand.
+  `clippa songs learn` and `clippa claims import` teach it from YouTube's claims.
+- **Bringing your own video:** `clippa fetch` takes a file, several files or a folder, with
+  `--chat` for its chat log and `--run` to process them.
+- **Running it:** media is read as local files only (#447), and a source whose timestamps jump is
+  refused (#440). Deploys refuse a checkout behind main. Clippa can fall back to OpenRouter when
+  Anthropic is out of credits, and `clippa-agent` runs checkups on the NAS.
+
 ### 2026-12
 
 - 12-02: A retake note makes a plan and changes nothing until you say yes (#306). The plan says
