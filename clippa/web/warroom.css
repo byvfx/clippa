@@ -247,6 +247,7 @@ section.panel { background: var(--win); border: var(--win-border); border-radius
 .rplan ul { margin: 0; padding-left: 18px; line-height: 1.5; }
 .rplan .rtalk { color: var(--dim); } .rplan .rtalk b { color: var(--text); margin-right: 4px; }
 .rplan .row { gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.rplan .rprev { width: 100%; max-width: 480px; aspect-ratio: 16/9; background: #000; border-radius: 6px; }
 .health { padding: 10px 14px; font-size: 12px; color: var(--dim); display: grid; gap: 5px; }
 .health .ok { color: var(--green); } .health .bad { color: var(--red); } .health .mid { color: var(--amber); }
 

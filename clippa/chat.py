@@ -52,6 +52,7 @@ HELP = ("Tell me what you want done, in your own words. For example:\n"
         "pin c03 fri 15:00 · slot c03 · retitle s02 A Better Title\n"
         "approve all comps · approve s07 and s09 from kino · undo that\n"
         "story <who, what happened> · new cover s02\n"
+        "apply c03 · change plan c03 keep the laugh · cancel plan c03 · undo retake c03\n"
         "/new a fresh topic · /bye end this one · /history · /cost · /away quiet mode · "
         "/back · /clear archive the chat\n"
         "Anything that changes something waits for your tap. I never upload, change config "
@@ -263,7 +264,15 @@ VERBS = {  # first word(s) -> (tool, what the rest of the line is)
     "cover text": ("cover_text", "text"), "cover words": ("cover_text", "text"),
     "new cover": ("cover_redo", ""), "redo cover": ("cover_redo", ""),
     "show": ("item", ""),
+    # #306: a retake plan's answers, and Undo of a retake
+    "apply": ("retake_plan", ""), "apply plan": ("retake_plan", ""), "apply the plan for": ("retake_plan", ""),
+    "cancel plan": ("retake_plan", ""), "cancel the plan for": ("retake_plan", ""),
+    "change plan": ("retake_plan", "text"), "change the plan for": ("retake_plan", "text"),
+    "undo retake": ("retake_undo", ""), "undo the retake of": ("retake_undo", ""),
 }
+FIXED = {"apply": {"answer": "apply"}, "apply plan": {"answer": "apply"}, "apply the plan for": {"answer": "apply"},
+         "cancel plan": {"answer": "cancel"}, "cancel the plan for": {"answer": "cancel"},
+         "change plan": {"answer": "change"}, "change the plan for": {"answer": "change"}}
 NEEDS_TEXT = ("reject", "retake", "retitle", "cover_text")   # prepare() asks when it's missing
 STREAM_ID = catalog.STREAM_ID
 ITEM_REF = re.compile(r"((?:[\w.-]+/)?(?:[a-z]{1,4}\d+[\w.-]*|comp-[\w.-]+))"
@@ -297,9 +306,9 @@ def _verb(t: str, low: str, now: datetime, shows: catalog.ShowNames) -> tuple[st
         elif not stream and "/" not in m.group(1) and (n := _stream_words(rest.split(), shows)):
             stream, rest = n[0], " ".join(rest.split()[n[1]:])   # "from kino 11-14", "from last night"
         if REF_WORD.search(rest) and words not in ("reject", "retake", "changes", "retitle", "cover text",
-                                                   "cover words"):
+                                                   "cover words", "change plan", "change the plan for"):
             return None   # "approve s01 and s02 ...": a second name isn't a note; _bulk or the model
-        args: dict = {"item": m.group(1) + (f" {stream}" if stream else "")}
+        args: dict = {"item": m.group(1) + (f" {stream}" if stream else ""), **FIXED.get(words, {})}
         if words in ("release", "unhold"):
             args["release"] = True
         if words == "unpin":

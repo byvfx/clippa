@@ -74,8 +74,10 @@ FORMS = {  # action: (modal title, field label, required, max length, multiline)
     "pin": ("Pin release time", "YYYY-MM-DD HH:MM, or a date; empty unpins", False, 16, False),
     "thumbtext": ("Thumbnail text", "2-4 words on the thumbnail", True, 40, False),
     "rtchange": ("Change the retake plan", "What should it do instead?", True, 1000, True),
+    "rtfix": ("Make it a retake instead", "What should change?", True, 1000, True),   # #306: after a reject
 }
-RETAKE_ANSWERS = {"rtapply": "apply", "rtchange": "change", "rtcancel": "cancel"}   # #306: a plan's buttons
+RETAKE_ANSWERS = {"rtapply": "apply", "rtchange": "change", "rtcancel": "cancel",   # #306: a plan's buttons
+                  "rtundo": "undo"}   # and a retake card's Undo
 NEWS_POST_S = 300  # how often the bot posts what `clippa news check` (a serve job) found
 BLINDS_POST_S = 300  # ...and asks about the blinds `clippa blinds check` (a serve job) stored
 DONE = {"approve": "Approved", "reject": "Rejected", "changes": "Changes requested for",
@@ -681,11 +683,11 @@ class Bot(discord.Client):
             return
         if action in FORMS:
             default = ""
-            if action in ("pin", "thumbtext"):
+            if action in ("pin", "thumbtext", "rtfix"):
                 try:
                     item = actions.resolve(self.cfg, ref)
                     row = actions.describe(self.cfg, item.stream_dir)[item.key]
-                    default = row[{"pin": "publish_at", "thumbtext": "thumb_text"}[action]]
+                    default = row[{"pin": "publish_at", "thumbtext": "thumb_text", "rtfix": "comment"}[action]]
                 except (ClipperError, KeyError):
                     pass
             await interaction.response.send_modal(Form(self, action, ref, default[:100]))
@@ -717,6 +719,9 @@ class Bot(discord.Client):
             ref, _, tag = ref.partition("~")
             await self.retake_answer(interaction, RETAKE_ANSWERS[action], ref, text, who, tag)
             return
+        offered = action == "rtfix"   # #306: the reject's offer, on a message of its own
+        if offered:
+            action = "changes"
         try:
             row, note = await self.blocking(self.do, action, ref, text, who)
         except UserError as e:
@@ -726,7 +731,7 @@ class Bot(discord.Client):
             await interaction.followup.send(note, ephemeral=True)
             return
         embed, _ = notify.card(row)
-        if interaction.message:
+        if interaction.message and not offered:
             kwargs = {}
             thumb = action == "thumbtext" and row["thumbnail"] is not None
             if thumb:  # the re-rendered .jpg in place of the old one, preview kept
@@ -750,6 +755,14 @@ class Bot(discord.Client):
                 note += "; Clippa is working on it and will post the new version here"
             except ClipperError as e:
                 note += f"; retake not started ({e}); serve's next check will"
+        if action == "reject" and row.get("retake_offer"):   # #306: a reason that reads like a fix
+            view = discord.ui.View(timeout=None)
+            view.add_item(CardButton("rtfix", row["short"], label="Make it a retake instead",
+                                     style=discord.ButtonStyle.primary))
+            await interaction.followup.send(f"{verb} `{row['short']}` in Kitsu{note}. The reason reads like "
+                                            "something a retake could fix: make it one instead?",
+                                            view=view, ephemeral=True)
+            return
         await interaction.followup.send(f"{verb} `{row['short']}` in Kitsu{note}.", ephemeral=True)
 
 
@@ -758,13 +771,24 @@ class Bot(discord.Client):
         """#306: Apply / Change it / Cancel on a retake plan's message. The buttons go once it is
         answered, and the message says by whom."""
         def answer() -> dict:
-            return actions.retake_answer(self.cfg, actions.resolve(self.cfg, ref), verb, who, text, tag)
+            item = actions.resolve(self.cfg, ref)
+            if verb == "undo":
+                return actions.retake_undo(self.cfg, item, who)
+            return actions.retake_answer(self.cfg, item, verb, who, text, tag)
         try:
             await self.blocking(answer)
         except (UserError, ClipperError) as e:
             await interaction.followup.send(f"Nothing changed: {e}", ephemeral=True)
             return
-        done = {"apply": "Applied", "change": "Asked for changes", "cancel": "Cancelled"}[verb]
+        done = {"apply": "Applied", "change": "Asked for changes", "cancel": "Cancelled", "undo": "Undo asked"}[verb]
+        if verb == "undo":   # a review card: its other buttons stay; this one goes
+            note = "; Clippa is putting it back and will post the new version here"
+            try:
+                await asyncio.to_thread(serve.start_retake, self.cfg)
+            except ClipperError as e:
+                note = f"; not started ({e}); serve's next check will"
+            await interaction.followup.send(f"Undoing the last retake of `{ref}`{note}.", ephemeral=False)
+            return
         if interaction.message:
             with contextlib.suppress(discord.HTTPException):
                 await interaction.edit_original_response(

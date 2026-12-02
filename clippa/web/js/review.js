@@ -204,6 +204,7 @@ document.addEventListener("click", e => {
   if (t.dataset.act) {
     const ref = t.dataset.ref, a = t.dataset.act;
     if (a === "changes") { const n = ask(`What should change? Clippa will ${STATE.retake_cost?.confirm ? "plan a re-cut / new cover from this note and wait for your Apply" : "re-cut / re-thumbnail it from this note"}${retakeCost()}:`, true); if (n) act(ref, "changes", { text: n }); }
+    else if (a === "rtfix") { const i = STATE.items.find(x => x.ref === ref), n = prompt("Make it a retake instead? What should change (its reject reason to start from):", i?.comment || ""); if (n === null) return; if (!n.trim()) { toast("That needs some text.", true); return; } act(ref, "changes", { text: n.trim() }); }
     else if (a === "reject") { const n = ask("Why reject it? (kept as a scoring example)", true); if (n) act(ref, "reject", { text: n }); }
     else if (a === "approve" && OPEN === ref) keyAct("a", ref);  // in the item window: then the next item
     else act(ref, a);
@@ -413,7 +414,8 @@ function retakeHist(hist) {  // the item's retakes, newest first; a plan waiting
 async function retakeAnswer(ref, verb, tag = "") {
   let text = "";
   if (verb === "change" && !(text = ask("What should it do instead? (Clippa plans it again: a model call)", true))) return;
-  try { const r = await api("/api/retake/answer", { ref, verb, text, tag }); toast(r.note); refresh(); }
+  if (verb === "undo" && !confirm("Put back what this retake changed? The item goes back for review as a new revision.")) return;
+  try { const r = await api(verb === "undo" ? "/api/retake/undo" : "/api/retake/answer", { ref, verb, text, tag }); toast(r.note); refresh(); }
   catch (e) { toast(e.message, true); }
 }
 document.addEventListener("click", e => { const b = e.target.closest?.("[data-rt]"); if (b) { b.disabled = true; retakeAnswer(b.dataset.ref, b.dataset.rt, b.dataset.tag).finally(() => { b.disabled = false; }); } });
@@ -426,6 +428,7 @@ function fillModalState(i, fields) {
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
     + (i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${r}" title="Approve, then the next item (A)">${ic("check")}Approve</button>` : `<button class="btn" data-act="reopen" data-ref="${r}">${ic("reopen")}Reopen</button>`)
     + `<button class="btn warn" data-act="changes" data-ref="${r}" title="Retake note (C)" aria-label="Retake note">${ic("edit")}</button>`
+    + (i.retake_offer ? `<button class="btn warn" data-act="rtfix" data-ref="${r}" title="Its reject reason reads like a fix: send it back as a retake note instead">${ic("edit")}Make it a retake</button>` : "")
     + `<button class="btn bad" data-act="reject" data-ref="${r}" title="Reject (R)" aria-label="Reject">${ic("close")}</button>`
     + `<button class="btn" id="bHold" title="${i.hold ? "Release hold" : "Hold"} (H)">${ic(i.hold ? "play" : "pause")}${PHONE.matches ? "" : i.hold ? "Release" : "Hold"}</button>`
     + (queued ? `<button class="btn nav" data-move="1" title="Next (J, or swipe left)" aria-label="Next">${ic("right")}</button>` : "");

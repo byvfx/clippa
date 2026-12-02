@@ -427,3 +427,51 @@ def test_undo_is_a_card_for_the_last_action(cfg, monkeypatch):
     assert catalog.apply(cfg, p.as_dict()) == ("Undone: approve 2 items (chat).", True) and undone == ["b"]
     acts[0]["undone"] = True
     assert catalog.prepare(cfg, "undo", {}).text == "Nothing to undo."
+
+
+# ---------- #306: a retake plan's answers and an Undo, as cards ----------
+
+def test_a_retake_plan_card_and_its_tap(cfg, one, monkeypatch):
+    from clippa import jsonstate, retake
+    from clippa.warroom import review as wr
+
+    sdir = cfg["paths"]["streams"] / "kick-1"
+    plan = {"comment_id": "n1", "comment": "start later", "result": "proposed", "words": ["Starts 6.0 s later"],
+            "plan": {"summary": "Start 6 s later.", "trim": {"start_s": 1, "end_s": 9}}}
+    assert catalog.prepare(cfg, "retake_plan", {"item": "s02", "answer": "apply"}).text.endswith("no retake plan waiting for an answer.")
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [plan]})
+    card = catalog.prepare(cfg, "retake_plan", {"item": "s02", "answer": "apply"})
+    assert card.kind == "card" and card.lines == ["Start 6 s later.", "Starts 6.0 s later"]
+    assert catalog.prepare(cfg, "retake_plan", {"item": "s02", "answer": "change"}).text == "What should it do instead?"
+    item = actions.Item(sdir, "s02_blade", {})
+    monkeypatch.setattr(actions, "resolve", lambda cfg, ref: item)
+    monkeypatch.setattr(wr, "start_retake", lambda cfg: True)
+    answered = []
+    monkeypatch.setattr(actions, "retake_answer", lambda cfg, it, verb, who, text="": answered.append((verb, who)))
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [{**plan, "talk": [{"text": "x"}]}]})   # replanned since
+    text, ok = catalog.apply(cfg, card.as_dict())
+    assert not ok and "changed since I asked" in text and answered == []
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [plan]})
+    text, ok = catalog.apply(cfg, card.as_dict())
+    assert ok and answered == [("apply", "Clippa chat")] and "Clippa is on it" in text
+    assert retake.waiting(sdir, "s02_blade")   # (retake_answer stubbed: the plan is still there)
+
+
+def test_a_retake_undo_card(cfg, one, monkeypatch):
+    from clippa import jsonstate
+    from clippa.warroom import review as wr
+
+    sdir = cfg["paths"]["streams"] / "kick-1"
+    assert "no retake to undo" in catalog.prepare(cfg, "retake_undo", {"item": "s02"}).text
+    done = {"comment_id": "n1", "comment": "new title", "result": "applied", "summary": "New title.",
+            "plan": {"title": "New"}, "before": {"revision": 1, "title": "Blade in Vegas"}}
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [done]})
+    card = catalog.prepare(cfg, "retake_undo", {"item": "s02"})
+    assert card.kind == "card" and card.lines == ["the retake: New title.", "Title back to Blade in Vegas"]
+    item = actions.Item(sdir, "s02_blade", {})
+    monkeypatch.setattr(actions, "resolve", lambda cfg, ref: item)
+    monkeypatch.setattr(wr, "start_retake", lambda cfg: False)
+    undone = []
+    monkeypatch.setattr(actions, "retake_undo", lambda cfg, it, who: undone.append(who))
+    text, ok = catalog.apply(cfg, card.as_dict())
+    assert ok and undone == ["Clippa chat"] and "this one is next" in text

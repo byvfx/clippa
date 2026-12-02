@@ -20,6 +20,16 @@ Developing#releases.
   in Kitsu ("apply", "cancel", or what to do instead). A video on YouTube keeps its cut; only its
   title changes, renamed on YouTube on Apply. `[retake] confirm = false` applies at once, as before
   (wiki Review#retake-plans).
+- 12-02: Undo a retake (#306): an item's last retake can be put back in one step (the war room's
+  **Undo**, **Undo retake** on its Discord card, "undo retake c03" in Clippa chat). Its cut,
+  layout, title, description, cover words and the cover itself come back as they were, with no
+  new pick, and the item goes back for review as a new revision (wiki Review#retake-plans).
+- 12-02: A retake plan that moves the cut carries a short video of each end it moves, before and
+  after (`[retake] preview_s`, local ffmpeg), in the war room and on the plan's Discord message.
+  A reject whose reason reads like a fix offers **Make it a retake** instead. A story's trim is
+  planned as an edit of `story.json` and applied on a yes; a Short's cover can be planned once
+  `[youtube] short_thumbnails` is on (it changes its clip's cover too). Clippa chat answers plans:
+  "apply c03", "change plan c03 ...", "cancel plan c03" (wiki Review#retake-plans).
 - 12-02: A retake changes only the video it was asked for (#306). Trimming a compilation moves its
   first or last part in the compilation alone, cut from the stream for it; the segment's own
   video and the other compilations with it stay as they are and don't come back for review.

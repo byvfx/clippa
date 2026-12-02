@@ -35,6 +35,23 @@ def test_describe_builds_a_row_from_the_local_files(defaults, tmp_path, monkeypa
     assert row["ref"] == "kick-1/c01_t20" and row["short"] == "kick-1/c01" and row["revision"] == 2
     assert row["kitsu_url"] == "http://k/t" and row["synced_at"] == "2026-11-08T10:00:00"
     assert row["why"] == "Don's own take" and row["score"] == "8"   # #324: the card's badge and line
+    assert row["retake_offer"] is False   # approved
+
+
+def test_describe_offers_a_retake_for_a_reject_that_reads_like_a_fix(defaults, tmp_path, monkeypatch):
+    """#306: "say PPP, not Andy" was a reject that a retake could have fixed."""
+    sdir = tmp_path / "kick-1"
+    sdir.mkdir()
+    state = {"c01_t20": {"kind": "pick", "id": "t20", "file": "clips/01_t20.mp4", "fields": {}}}
+    jsonstate.write(sdir / "review_state.json", state)
+    monkeypatch.setattr(actions, "for_stream", lambda cfg, d: cfg)
+    monkeypatch.setattr(review, "ensure_links", lambda d, cfg, gazu=None: state)
+    monkeypatch.setattr(review, "items", lambda d, include, cfg: [])
+    monkeypatch.setattr(actions, "schedule_entries", lambda cfg: {})
+    monkeypatch.setattr(actions, "schedule_dropped", lambda cfg: {})
+    for reason, offer in (("say PPP, not Andy", True), ("not funny", False)):
+        jsonstate.write(sdir / "review.json", {"c01_t20": {"decision": "rejected", "comment": reason}})
+        assert actions.describe(defaults, sdir)["c01_t20"]["retake_offer"] is offer
 
 
 def test_describe_flags_a_long_segment_for_resplit(defaults, tmp_path, monkeypatch):

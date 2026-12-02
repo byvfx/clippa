@@ -6,6 +6,7 @@ from clippa import actions, jsonstate, llm, retake
 from clippa.errors import ClipperError
 
 MISSED_NOTES = retake.missed_notes
+KEEP_BEFORE = retake.keep_before
 
 KEY = "c03_t12"
 ST = {"kind": "pick", "id": "t12", "file": "clips/03_t12_x.mp4", "task_id": "task"}
@@ -29,7 +30,7 @@ def stream(defaults, tmp_path, monkeypatch):
     seen = {"notes": [], "discord": [], "plans": [], "applied": [], "published": []}
     monkeypatch.setattr(retake, "_kitsu_note", lambda cfg, sdir, key, text: seen["notes"].append(text))
     monkeypatch.setattr(retake, "discord_message",
-                        lambda cfg, sdir, text, components=None: seen["discord"].append((text, components)))
+                        lambda cfg, sdir, text, components=None, files=None: seen["discord"].append((text, components)))
 
     def plan(cfg, sdir, key, st, row, note, talk=None):
         seen["plans"].append((note, talk))
@@ -250,6 +251,202 @@ def test_compilation_chapters_follow_its_own_parts(defaults, tmp_path, monkeypat
                          {"t": 91.5, "title": "B"}, {"t": 122.5, "title": "b1"}]
 
 
+# ---------- #306: Undo puts back what the last retake changed ----------
+
+APPLIED = {"comment_id": "n1", "comment": "start later, new title", "result": "applied", "summary": "Start later.",
+           "plan": {**PLAN, "title": "New title", "thumbnail": {"redo": True, "guidance": "", "text": "BIG WORDS"}},
+           "before": {"revision": 2, "window": [100.0, 160.0], "title": "Old title", "thumb_text": "OLD WORDS",
+                      "description": "d", "hashtags": "#a", "cover": "review/before/c03_t12.r2.jpg",
+                      "thumb": {"key": "clips/03_t12_x", "entry": {"text": "OLD WORDS", "t": 3.0}}}}
+
+
+def test_undo_plans_back_what_the_retake_changed(stream):
+    cfg, sdir, seen = stream
+    with jsonstate.update(sdir / "candidates.json", {}) as d:
+        d["pass_a"][0].update(in_s=106.0)   # as the retake left it
+    p, words = retake.undo_plan(sdir, ST, APPLIED)
+    assert p["window"] == [100.0, 160.0] and p["title"] == "Old title" and p["description"] is None
+    assert p["cover_restore"]["file"] == "review/before/c03_t12.r2.jpg" and p["thumbnail"]["text"] == "OLD WORDS"
+    assert words == ["The cut back to 100.0-160.0 s (60 s)", "Title back to Old title", "The cover as it was",
+                     "Cover words back to OLD WORDS"]
+
+
+def test_undo_makes_it_and_marks_the_retake_undone(stream):
+    cfg, sdir, seen = stream
+    jsonstate.write(sdir / "retakes.json", {KEY: [dict(APPLIED)]})
+    with jsonstate.update(sdir / "candidates.json", {}) as d:
+        d["pass_a"][0].update(in_s=106.0)
+    assert retake.undoable(sdir, KEY)["comment_id"] == "n1"
+    h = retake.undo(cfg, sdir, KEY, "Brandon")
+    assert h["result"] == "go" and h["undo_of"] == "n1"
+    assert retake.undoable(sdir, KEY) is None   # a plan is going: not twice
+    retake.run(cfg, sync=False)
+    assert seen["applied"][-1] == ([100.0, 160.0], "Brandon", True) and seen["plans"] == []   # no model call
+    old, new = entries(sdir)
+    assert old["undone_by"] == new["comment_id"] and new["result"] == "applied"
+    with pytest.raises(ClipperError, match="no retake to undo"):
+        retake.undo(cfg, sdir, KEY, "Brandon")   # the undo itself has no "before" here (keep_before stubbed)
+
+
+def test_undo_is_refused_for_a_music_change_a_video_thats_up_or_nothing(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    with pytest.raises(ClipperError, match="no retake to undo"):
+        retake.undo(cfg, sdir, KEY, "Brandon")
+    jsonstate.write(sdir / "retakes.json", {KEY: [{**APPLIED, "plan": {"music": [{"id": "m1"}]}}]})
+    assert retake.undoable(sdir, KEY) is None
+    jsonstate.write(sdir / "retakes.json", {KEY: [dict(APPLIED)]})
+    monkeypatch.setattr(actions, "describe", lambda cfg, sdir, *a, **k: {KEY: {**ROW, "uploaded": True}})
+    with pytest.raises(ClipperError, match="on YouTube already"):
+        retake.undo(cfg, sdir, KEY, "Brandon")
+
+
+def test_restore_cover_puts_the_entry_and_the_picture_back(tmp_path):
+    kept = tmp_path / "review" / "before" / "c03_t12.r2.jpg"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"old cover")
+    (tmp_path / "clips").mkdir()
+    (tmp_path / "clips" / "03_t12_x.jpg").write_bytes(b"new cover")
+    jsonstate.write(tmp_path / "thumbnails.json", {"clips/03_t12_x": {"text": "BIG WORDS"}, "other": {"text": "x"}})
+    retake.restore_cover(tmp_path, ST, {**APPLIED["before"]["thumb"], "file": "review/before/c03_t12.r2.jpg"})
+    assert (tmp_path / "clips" / "03_t12_x.jpg").read_bytes() == b"old cover"
+    assert jsonstate.read(tmp_path / "thumbnails.json", {}) == {"clips/03_t12_x": {"text": "OLD WORDS", "t": 3.0},
+                                                                "other": {"text": "x"}}
+
+
+# ---------- #306: a trim plan's before/after preview ----------
+
+def test_preview_pieces_show_each_moved_end_before_and_after():
+    assert retake.preview_pieces((100.0, 160.0), (106.0, 160.0), 6) == [
+        (100.0, "BEFORE - how it starts now"), (106.0, "AFTER - how it would start")]
+    assert [x for x, _ in retake.preview_pieces((100.0, 160.0), (100.0, 150.0), 6)] == [154.0, 144.0]
+    assert retake.preview_pieces((100.0, 160.0), (100.1, 160.0), 6) == []
+
+
+def test_trim_preview_renders_the_pieces_and_keeps_only_the_newest(defaults, tmp_path, monkeypatch):
+    import subprocess
+
+    from clippa import media, receipts
+    monkeypatch.setattr(media, "source_file", lambda d: d / "source.ts")
+    monkeypatch.setattr(receipts, "first_font", lambda paths: tmp_path / "font.ttf")
+    runs = []
+
+    def run(cmd, check, capture_output):
+        runs.append(cmd)
+        open(cmd[-1], "wb").close()
+    monkeypatch.setattr(subprocess, "run", run)
+    old = tmp_path / retake.PLAN_DIR / f"{KEY}.n0.0.mp4"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x")
+    rel = retake.trim_preview(defaults, tmp_path, KEY, "n1.0", (100.0, 160.0), (106.0, 150.0))
+    assert rel == f"review/plans/{KEY}.n1-0.mp4" and (tmp_path / rel).exists() and not old.exists()
+    cmd = runs[0]
+    assert [cmd[i + 1] for i, x in enumerate(cmd) if x == "-ss"] == ["100.000", "106.000", "154.000", "144.000"]
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "concat=n=4:v=1:a=1" in graph and "AFTER - how it would end" in graph
+    assert retake.trim_preview({**defaults, "retake": {**defaults["retake"], "preview_s": 0}}, tmp_path, KEY, "n2",
+                               (100.0, 160.0), (106.0, 150.0)) is None
+
+
+def test_a_trim_plan_carries_its_preview(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    asked = []
+    monkeypatch.setattr(retake, "trim_preview", lambda cfg, sdir, key, cid, cur, win, src: asked.append((cid, cur, win))
+                        or f"review/plans/{key}.x.mp4")
+    h = retake.process(cfg, sdir, KEY, "start later", "n1")
+    assert h["preview"] == f"review/plans/{KEY}.x.mp4" and asked == [("n1.0", (100.0, 160.0), (106.0, 160.0))]
+    assert "preview of the trim" in seen["notes"][0]
+    retake.answer(cfg, sdir, KEY, "change", "Brandon", "a bit more")
+    retake.run(cfg, sync=False)
+    assert asked[-1][0] == "n1.1"
+
+
+# ---------- #306: a reject with a fixable reason is offered as a retake ----------
+
+def test_a_reject_reason_that_reads_like_a_fix():
+    assert retake.reads_like_a_fix("say PPP, not Andy")
+    assert retake.reads_like_a_fix("Starts too late, the setup is missing")
+    assert retake.reads_like_a_fix("wrong name in the title")
+    assert not retake.reads_like_a_fix("not funny")
+    assert not retake.reads_like_a_fix("we already posted this moment")
+    assert not retake.reads_like_a_fix("")
+
+
+# ---------- #306: a story's trim plans its story.json edit ----------
+
+def test_a_story_trim_is_planned_as_its_edit_and_made_by_cutting_it_again(defaults, tmp_path, monkeypatch):
+    from clippa import story_edit
+
+    sdir = tmp_path / "story-x"
+    sdir.mkdir()
+    jsonstate.write(sdir / "meta.json", {"kind": "story"})
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 120.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
+    monkeypatch.setattr(story_edit, "trim_edit", lambda cfg, sdir, a, b: ({"parts": []}, ["P01 starts 10.0 s later in its video"]))
+    p = {**PLAN, "trim": {"start_s": 25.0, "end_s": 120.0}}
+    words = retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["window"] == [25.0, 120.0] and "P01 starts 10.0 s later in its video" in words
+    assert words[-1].startswith("The story is cut again from its parts")
+    cut = []
+    monkeypatch.setattr(story_edit, "apply_trim", lambda cfg, sdir, data: cut.append(data))
+    monkeypatch.setattr(retake, "rewrite_draft", lambda cfg, path, ch: None)
+    retake.trim_story(defaults, sdir, st, 25.0, 120.0, p)
+    assert cut == [{"parts": []}]
+    (sdir / "review" / "before").mkdir(parents=True)
+    jsonstate.write(sdir / "review" / "before" / "s00.r1.story.json", {"parts": ["old"]})
+    retake.trim_story(defaults, sdir, st, 0.0, 120.0, {"story_restore": "review/before/s00.r1.story.json"})
+    assert cut[-1] == {"parts": ["old"]}   # an Undo: the kept edit back
+
+
+# ---------- #306: Shorts' covers, once they go up ----------
+
+SHORT = {"kind": "short", "id": "t12", "file": "shorts/v01_t12.mp4"}
+
+
+def test_a_short_cover_is_planned_on_its_clips_only_when_short_covers_are_on(stream):
+    cfg, sdir, seen = stream
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT})
+    p = {**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "Jer's face", "text": None}}
+    words = retake.settle_plan(cfg, sdir, SHORT, ROW, json_copy(p))
+    assert words == ["Can't do: Not the cover: Shorts' covers aren't on ([youtube] short_thumbnails)."]
+    cfg["youtube"]["short_thumbnails"], cfg["thumbnail"]["style"] = True, "enquirer"
+    q = json_copy(p)
+    words = retake.settle_plan(cfg, sdir, SHORT, ROW, q)
+    assert q["thumbnail"]["clip"] == KEY and words == [
+        "The Short's cover is drawn from its clip's: kick-1/c03's cover changes too", "A new cover: Jer's face"]
+
+
+
+def test_a_short_cover_is_not_planned_on_a_clip_thats_up(stream, monkeypatch):
+    """Its clip's cover would change here and not on YouTube."""
+    cfg, sdir, seen = stream
+    cfg["youtube"]["short_thumbnails"], cfg["thumbnail"]["style"] = True, "enquirer"
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT})
+    monkeypatch.setattr(actions, "describe", lambda cfg, d, **k: {KEY: {"uploaded": True}})
+    q = json_copy({**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "", "text": "BIG"}})
+    words = retake.settle_plan(cfg, sdir, SHORT, ROW, q)
+    assert q["thumbnail"] == {} and words == [
+        "Can't do: Not the cover: a Short's cover is its clip's, and that one is on YouTube already."]
+
+
+def test_a_short_cover_is_made_on_its_clip(stream, monkeypatch):
+    from clippa import thumbs
+    cfg, sdir, seen = stream
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT})
+    runs, texts = [], []
+    monkeypatch.setattr(thumbs, "run", lambda sdir, cfg, **k: runs.append(k))
+    monkeypatch.setattr(actions, "thumbtext", lambda cfg, item, text, who: texts.append((item.key, text)))
+    done = retake.short_cover(cfg, sdir, SHORT, {"redo": True, "guidance": "Jer", "text": "BIG", "clip": KEY}, "B")
+    assert runs == [{"ids": ["t12"], "force": True, "kitsu": True, "feedback": {"t12": "Jer"}}]
+    assert texts == [(KEY, "BIG")] and len(done) == 2
+
+
+def json_copy(x):
+    import json
+    return json.loads(json.dumps(x))
+
+
 # ---------- Copilot on #488: a trim's lengths as the cut makes them ----------
 
 def test_a_segments_trim_counts_from_its_keyframe(tmp_path, monkeypatch):
@@ -353,3 +550,96 @@ def test_missed_notes_are_the_kitsu_comments_since_the_plan(stream, monkeypatch)
         raise ConnectionError("no Kitsu")
     monkeypatch.setattr(review, "connect", down)
     assert MISSED_NOTES(cfg, sdir, KEY, h, "n4") == []
+
+
+# ---------- Copilot on #489: what an Undo puts back ----------
+
+def test_undo_clears_what_had_no_value_before(stream):
+    cfg, sdir, seen = stream
+    h = {**APPLIED, "plan": {**PLAN, "trim": None, "hashtags": "#new", "description": "new"},
+         "before": {**APPLIED["before"], "hashtags": "", "description": ""}}
+    p, words = retake.undo_plan(sdir, ST, h)
+    assert p["clear"] == ["description", "hashtags"] and retake.has_edits(p)
+    assert words == ["Description cleared, as before the retake", "Hashtags cleared, as before the retake"]
+    old = {**h, "before": {k: v for k, v in h["before"].items() if k not in ("hashtags", "description")}}
+    assert "clear" not in retake.undo_plan(sdir, ST, old)[0]   # kept before Undo was: nothing to go back to
+
+
+def test_undo_clears_a_column_through_apply(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    monkeypatch.undo()   # the real apply
+    edits = []
+    monkeypatch.setattr(actions, "edit_meta", lambda cfg, item, values, who, rename_live=False: edits.append(values))
+    retake.apply(cfg, sdir, KEY, ST, {**PLAN, "trim": None, "clear": ["hashtags"]}, "Brandon")
+    assert edits == [{"Hashtags": ""}]
+
+
+SHORT_ST = {"kind": "short", "id": "t12", "file": "shorts/v01_t12.mp4"}
+
+
+def test_a_shorts_layout_undo_puts_back_its_scenes(stream, monkeypatch):
+    from clippa import shorts
+    cfg, sdir, seen = stream
+    scenes = [[0.0, 30.0, "cams"], [30.0, 50.0, "watch"]]
+    state = {"layout": "cams 0:00 > watch 0:30", "scenes": scenes, "layout_by": "model"}
+    h = {**APPLIED, "plan": {**PLAN, "trim": None, "layout": "cams"},
+         "before": {"revision": 2, "window": None, "layout": state["layout"], "layout_state": state}}
+    p, words = retake.undo_plan(sdir, SHORT_ST, h)
+    assert p["layout_restore"] == state and words == ["Layout back to cams 0:00 > watch 0:30"]
+    old = {**h, "before": {"revision": 2, "layout": state["layout"]}}   # kept before layout_state was: a label only
+    assert retake.undo_plan(sdir, SHORT_ST, old)[0]["layout"] is None
+    jsonstate.write(sdir / "shorts.json", {"v01_t12": {"layout": "cams", "layout_by": "cli", "in_s": 1}})
+    runs = []
+    monkeypatch.undo()
+    monkeypatch.setattr(shorts, "run", lambda sdir, cfg, ids, **k: runs.append((ids, k)))
+    done, videos = retake.apply(cfg, sdir, "v01_t12", SHORT_ST, p, "Brandon")
+    assert runs == [(["v01"], {})] and videos == ["v01_t12"]   # no layout name: choose_layout reads the scenes
+    assert jsonstate.read(sdir / "shorts.json", {})["v01_t12"] == {**state, "in_s": 1}
+
+
+def short_stream(sdir):
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT_ST})
+    (sdir / "clips").mkdir()
+    (sdir / "clips" / "03_t12_x.jpg").write_bytes(b"cover v1")
+    jsonstate.write(sdir / "thumbnails.json", {"clips/03_t12_x": {"text": "OLD WORDS", "t": 3.0}})
+    jsonstate.write(sdir / "shorts.json", {"v01_t12": {"layout": "cams", "layout_by": "model"}})
+
+
+def test_a_shorts_cover_undo_puts_back_its_clips(stream, monkeypatch):
+    from clippa import review
+    from clippa.thumbs import stage
+    cfg, sdir, seen = stream
+    short_stream(sdir)
+    before = KEEP_BEFORE(sdir, "v01_t12", SHORT_ST, {})
+    ct = before["clip_thumb"]
+    assert ct["clip"] == KEY and ct["entry"]["text"] == "OLD WORDS" and before["layout_state"]["layout"] == "cams"
+    # the retake: a new pick and new words on the clip
+    (sdir / "clips" / "03_t12_x.jpg").write_bytes(b"cover v2")
+    jsonstate.write(sdir / "thumbnails.json", {"clips/03_t12_x": {"text": "NEW", "t": 9.0}})
+    h = {**APPLIED, "plan": {**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "", "text": "NEW", "clip": KEY}},
+         "before": before}
+    p, words = retake.undo_plan(sdir, SHORT_ST, h)
+    assert p["cover_restore"]["clip"] == KEY and p["thumbnail"]["text"] == "OLD WORDS"
+    assert words == ["The cover as it was (its clip c03's too)", "Cover words back to OLD WORDS"]
+    drawn, texts, attached = [], [], []
+    monkeypatch.setattr(stage, "shorts_only", lambda sdir, cfg, short_keys, kitsu: drawn.append(short_keys))
+    monkeypatch.setattr(actions, "thumbtext", lambda cfg, item, text, who: texts.append((item.key, text)))
+    monkeypatch.setattr(review, "attach_thumbnails", lambda sdir, cfg, keys: attached.append(keys))
+    done = retake.restore_short_cover(cfg, sdir, SHORT_ST, p["cover_restore"], p["thumbnail"], "B")
+    assert (sdir / "clips" / "03_t12_x.jpg").read_bytes() == b"cover v1"
+    assert jsonstate.read(sdir / "thumbnails.json", {})["clips/03_t12_x"]["t"] == 3.0
+    assert texts == [(KEY, "OLD WORDS")] and drawn == [{"v01_t12"}] and attached == [[KEY]] and len(done) == 2
+
+
+def test_a_shorts_plan_is_asked_again_when_its_clip_went_up(stream, monkeypatch):
+    """Copilot on #489: the Short isn't up, but the clip its cover is drawn from went up."""
+    cfg, sdir, seen = stream
+    cfg["youtube"]["short_thumbnails"], cfg["thumbnail"]["style"] = True, "enquirer"
+    jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT_ST})
+    p = {**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "", "text": None, "clip": KEY}}
+    jsonstate.write(sdir / "retakes.json", {"v01_t12": [{"comment_id": "n1", "comment": "new cover", "result": "go",
+                                                         "plan": p, "words": [], "answered_by": "B"}]})
+    monkeypatch.setattr(actions, "describe", lambda cfg, sdir, *a, **k: {"v01_t12": dict(ROW), KEY: {"uploaded": True}})
+    retake.run(cfg, sync=False)
+    h = jsonstate.read(sdir / "retakes.json", {})["v01_t12"][0]
+    assert seen["applied"] == [] and h["result"] == "proposed" and h["plan"]["thumbnail"] == {}
