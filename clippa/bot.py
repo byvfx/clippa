@@ -1,7 +1,7 @@
 """Discord review bot (`clippa bot`): answers the buttons on review cards (clippa/
 notify.py) and a few slash commands, for [discord] allowed_user_ids only.
 
-    buttons   Approve, Reject…, Changes…, Hold / unhold, Reopen, Pin time…, Retitle…,
+    buttons   Approve, Reject…, Changes…, Hold / release, Reopen, Pin time…, Retitle…,
               Thumbnail text… ("…" opens a form), and Re-split on a segment over
               [segments] split_over_s (its own row; a webhook message cannot carry it).
               Each writes to Kitsu through clippa/actions.py, then (with [discord] replan)
@@ -80,9 +80,6 @@ RETAKE_ANSWERS = {"rtapply": "apply", "rtchange": "change", "rtcancel": "cancel"
                   "rtundo": "undo"}   # and a retake card's Undo
 NEWS_POST_S = 300  # how often the bot posts what `clippa news check` (a serve job) found
 BLINDS_POST_S = 300  # ...and asks about the blinds `clippa blinds check` (a serve job) stored
-DONE = {"approve": "Approved", "reject": "Rejected", "changes": "Changes requested for",
-        "reopen": "Reopened", "hold": "Hold toggled on", "pin": "Pinned",
-        "thumbtext": "New thumbnail text for", "resplit": "Flagged for re-split"}
 
 
 class UserError(Exception):
@@ -742,13 +739,9 @@ class Bot(discord.Client):
             await interaction.edit_original_response(embed=discord.Embed.from_dict(embed), **kwargs)
             with contextlib.suppress(Exception):  # so the next refresh pass skips this card
                 cardsync.remember_row(row, interaction.message.id, thumb)
-        verb = DONE.get(action, "")
+        verb = actions.done_word(action, row)   # #499: the same words as the war room and chat
         if action == "details":
-            verb = "Changed " + ", ".join(c.replace("YouTube ", "") for c in text).lower() + " of"
-        if action == "hold":
-            verb = "Held" if row["hold"] else "Released hold on"
-        if action == "pin" and not row["publish_at"]:
-            verb = "Unpinned"
+            verb = "Changed the " + ", ".join(c.replace("YouTube ", "") for c in text).lower()
         if action == "changes" and self.cfg["retake"]["auto"]:
             try:
                 await asyncio.to_thread(serve.start_retake, self.cfg)
@@ -759,11 +752,11 @@ class Bot(discord.Client):
             view = discord.ui.View(timeout=None)
             view.add_item(CardButton("rtfix", row["short"], label="Make it a retake instead",
                                      style=discord.ButtonStyle.primary))
-            await interaction.followup.send(f"{verb} `{row['short']}` in Kitsu{note}. The reason reads like "
+            await interaction.followup.send(f"{verb} in Kitsu: `{row['short']}`{note}. The reason reads like "
                                             "something a retake could fix: make it one instead?",
                                             view=view, ephemeral=True)
             return
-        await interaction.followup.send(f"{verb} `{row['short']}` in Kitsu{note}.", ephemeral=True)
+        await interaction.followup.send(f"{verb} in Kitsu: `{row['short']}`{note}.", ephemeral=True)
 
 
     async def retake_answer(self, interaction: discord.Interaction, verb: str, ref: str, text: str,

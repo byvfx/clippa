@@ -519,6 +519,25 @@ def refresh(cfg: dict, item: Item) -> dict:
 ACTIONS = ("approve", "reject", "changes", "reopen", "hold", "pin", "edit", "thumbtext", "resplit")
 REPLANS = ("approve", "reject", "changes", "reopen", "hold", "pin")  # these move the schedule
 
+# #499: what each surface (the bot, the war room, Clippa chat) says once an action is done, one
+# word per meaning (wiki Reviewing#the-same-words-on-each-surface). "release" and "unpin" are
+# hold and pin turned off.
+DONE_WORDS = {"approve": "Approved", "reject": "Rejected", "changes": "Sent back for a retake",
+              "reopen": "Reopened", "hold": "Held", "release": "Released", "pin": "Pinned",
+              "unpin": "Unpinned", "retitle": "Retitled", "thumbtext": "New thumbnail text",
+              "edit": "Saved", "resplit": "Flagged for a re-split"}
+
+
+def done_word(action: str, row: dict | None = None) -> str:
+    """DONE_WORDS for `action`; a hold or a pin reads the row after it (`hold`, `publish_at`)
+    to say whether it went on or off."""
+    row = row or {}
+    if action == "hold" and not row.get("hold"):
+        action = "release"
+    if action == "pin" and not row.get("publish_at"):
+        action = "unpin"
+    return DONE_WORDS.get(action, "Done")
+
 
 # The review verbs that change one YouTube column, and the column each one edits. The CLI's
 # `clippa review <verb>`, the bot's forms and the war room all go through decide().
