@@ -242,7 +242,7 @@ the callback's OSError), so don't chase it again.
   OpenCode, and its go/no-go should inform the phone bridge call.
 - **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
   retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). **Deploy the hub** (`bash deploy/hub/deploy.sh`)
-  so serve, the bot and the worker run it and report `0.5.0`. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
+  so serve, the bot and the worker run it and report `0.5.0`; it is step 0 of the hardening pass (#497). v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
   is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);
   the nightly checkup is on (`CHECKUP_AT=08:30`).
 - Delete the merged branch `feat/retake-one-video` on origin (#488's; the agent's delete was refused). `uv lock` warns that
@@ -346,8 +346,9 @@ the callback's OSError), so don't chase it again.
 **Priority labels (user, 2026-11-13):** every open issue carries one: `p1-now` (the queue, `gh issue list --label p1-now`),
 `p2-dated` (#259, #158), `p3-track` (one big track at a time, the user picks: desktop install #46 →
 #44/#47/#45/#78; Udder Truth #58-#60; archive tooling #221-#227 before the next mini-doc; b-roll #229), `waiting` (#80, #48,
-#45, #258 step D), `parked` (the rest). **Milestones are versions (#370, set up 11-21):** v0.4.0 and v0.5.0 released (11-23, 12-02), v0.6.0
-Agent-first (01-15: #365, #300, #158, the Pi Durable spike #495), v0.7.0 Editor (02-19: #401, #408, #309, #402-#407, #494),
+#45, #258 step D), `parked` (the rest). **Milestones are versions (#370, set up 11-21):** v0.4.0 and v0.5.0 released (11-23, 12-02), then
+**the hardening pass #497 (user, 12-02): hand-test v0.5.0 from the user's side, 12-03 to 12-16, finds labelled `hardening`,
+ending in a `v0.5.1` tag, before any v0.6.0 code**; v0.6.0 Agent-first (01-29: #365, #300, #158, the Pi Durable spike #495), v0.7.0 Editor (02-19: #401, #408, #309, #402-#407, #494),
 v0.8.0 Second channel (03-12), v0.9.0 Next mini-doc toolkit (04-02), v0.10.0 The Udder Truth (04-30), v1.0.0 Clippa 1.0
 (05-31); #370 lists the issues. Rescoped 12-02 (user): the editor left v0.6.0 for its own milestone and the later
 versions moved up one; #410 (experiments) is parked. **Pi Durable (brainstormed 12-02):** a fit for the NAS orchestrator
