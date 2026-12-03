@@ -12,7 +12,8 @@ async function act(ref, action, extra = {}) {  // true when done, false when it 
     const i = STATE.items.findIndex(x => x.ref === ref);
     if (i >= 0) { STATE.items[i] = { ...STATE.items[i], ...r.row }; MUTATED++; }
     if (OPEN === ref) rebase(action, extra);
-    toast(`${{ approve: "Approved", reject: "Rejected", changes: "Changes requested for", reopen: "Reopened", hold: extra.on ? "Held" : "Released", pin: extra.text ? "Pinned" : "Unpinned", edit: "Saved", thumbtext: "New thumbnail words for" }[action]} ${ref.split("/")[1].split("_")[0]}${r.note ? " — " + r.note : ""}`, false, r.undo);
+    // r.word: the server's word for it, the same the bot and Clippa chat say (#499)
+    toast(`${r.word || "Done"}: ${ref.split("/")[1].split("_")[0]}${r.note ? " — " + r.note : ""}`, false, r.undo);
     if (OPEN === ref) fillModalState(STATE.items.find(x => x.ref === ref));
     refresh();
     return true;
@@ -106,7 +107,7 @@ async function bulk(action) {
       if (!inTab(STATE.items.find(i => i.ref === row.ref) || row)) PICK.delete(row.ref);
     }
     const f = r.failed || [];
-    toast(`${action}: ${r.done} done${f.length ? `, ${f.length} failed (${f[0].ref.split("/")[1]}: ${f[0].error})` : ""}`, !!f.length && !r.done, r.undo);
+    toast(`${r.done ? `${r.word || action}: ${r.done} item${r.done === 1 ? "" : "s"}` : "Nothing done"}${f.length ? `, ${f.length} failed (${f[0].ref.split("/")[1]}: ${f[0].error})` : ""}`, !!f.length && !r.done, r.undo);
     refresh();
   } catch (e) { toast(e.message, true); }
   finally { refs.forEach(r => BUSY.delete(r)); renderQueue(); }

@@ -60,7 +60,7 @@ TAGLINE = "Clippa stays up. You stay in charge."
 # Row 2 is full once the link buttons are added. Re-split is a third row, and only on a
 # message the bot sends (a webhook post is content only and cannot carry a button).
 BUTTONS = [[("approve", "Approve", 3), ("reject", "Reject…", 4), ("changes", "Changes…", 2),
-            ("hold", "Hold / unhold", 2), ("reopen", "Reopen", 2)],
+            ("hold", "Hold / release", 2), ("reopen", "Reopen", 2)],
            [("pin", "Pin time…", 2), ("retitle", "Retitle…", 2),
             ("thumbtext", "Thumbnail text…", 2)]]
 MEDIA = {".mp4": "video/mp4", ".jpg": "image/jpeg"}

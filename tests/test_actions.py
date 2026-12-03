@@ -90,3 +90,15 @@ def test_describe_defaults_for_an_item_nobody_decided_on(defaults, tmp_path, mon
     assert (row["title"], row["decision"], row["status"], row["hold"]) == ("s02_topic", "pending", "wfa", False)
     assert row["scheduled"] == "" and row["uploaded"] is False and row["dropped"] == "stale"
     assert row["duration_s"] is None and row["date"] == "" and row["why"] == ""
+
+
+def test_done_words_are_one_table_for_every_surface():
+    """#499: the bot, the war room and Clippa chat say the same word once an action is done."""
+    assert actions.done_word("changes") == "Sent back for a retake"
+    assert actions.done_word("hold", {"hold": True}) == "Held"
+    assert actions.done_word("hold", {"hold": False}) == "Released"
+    assert actions.done_word("pin", {"publish_at": "2026-12-05 09:00"}) == "Pinned"
+    assert actions.done_word("pin", {"publish_at": ""}) == "Unpinned"
+    assert actions.done_word("thumbtext") == "New thumbnail text"
+    assert actions.done_word("nonsense") == "Done"
+    assert all(w and w[0].isupper() for w in actions.DONE_WORDS.values())
