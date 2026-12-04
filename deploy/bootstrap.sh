@@ -54,6 +54,8 @@ elif ! have ffmpeg; then
   echo "== Installing ffmpeg"
   if have apt-get; then
     apt_install ffmpeg
+  elif have brew; then
+    brew install ffmpeg   # Linux with Homebrew; a Mac took the branch above
   else
     echo "install ffmpeg (macOS: Homebrew from https://brew.sh, which this script then uses), then run this again"
     exit 1

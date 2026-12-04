@@ -113,8 +113,8 @@ def _commands():
             for o in a.option_strings:
                 if o.startswith("--"):
                     flags.add(o)
-                    if a.nargs != 0:
-                        valued.add(o)
+                    if a.nargs is None or a.nargs == "+" or (isinstance(a.nargs, int) and a.nargs > 0):
+                        valued.add(o)   # always takes a value ('?' and '*' may not)
         out[path] = (flags, valued, set(subs))
         for name, sub in subs.items():
             walk(sub, path + (name,))
@@ -142,7 +142,7 @@ def _bad_flags(words, cmds):
     a command group that isn't one of its commands. An invocation whose first word names no
     command (prose like "clipper checkout") isn't checked."""
     path, bad, skip, args = (), [], False, False
-    for i, w in enumerate(words):
+    for w in words:
         if skip:
             skip = False
             continue
@@ -158,11 +158,11 @@ def _bad_flags(words, cmds):
             if not any(flag in f for f, _, _ in mine):
                 bad.append(flag)
             skip = "=" not in w and any(flag in v for _, v, _ in mine)
-        elif w in subs and (path or i == 0 or words[i - 1].startswith("--")):
+        elif w in subs:
             path += (w,)
         elif not path:
             return []
-        elif subs and re.fullmatch(r"[a-z][a-z_]*", w):
+        elif subs and re.fullmatch(r"[a-z][a-z_-]*", w):
             return bad + [f"no command {' '.join(path + (w,))}"]
         else:
             args = True
@@ -183,7 +183,10 @@ def test_bad_flags_reads_an_invocation():
     cmds = _commands()
     assert _bad_flags("review hold --off c03".split(), cmds) == []
     assert _bad_flags("--show kino run latest --from cut".split(), cmds) == []
+    assert _bad_flags("--show kino run latest --bogus".split(), cmds) == ["--bogus"]   # past a global option
+    assert _bad_flags("--config c.toml review auto --dry-rn".split(), cmds) == ["--dry-rn"]
     assert _bad_flags("run latest --no-such-flag".split(), cmds) == ["--no-such-flag"]
     assert _bad_flags("checkout the branch --wat".split(), cmds) == []   # prose, not a command
     assert _bad_flags("review load s1 --arm a".split(), cmds) == ["no command review load"]
+    assert _bad_flags("models gold-propse".split(), cmds) == ["no command models gold-propse"]
     assert _bad_flags("review approve c03 looks good".split(), cmds) == []

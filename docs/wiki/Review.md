@@ -86,7 +86,8 @@ decisions and what's scheduled (`--sync` reads Kitsu first).
 
 ### From the command line
 
-Every button on a card has a `clippa review` command. Each one goes through the same code as the
+Every decision on a card (approve, reject, hold, pin, a note, the text edits) has a `clippa review`
+command. Each one goes through the same code as the
 bot and the war room and writes the same decision to Kitsu, so it's the surface for a script, for
 [Claude on the NAS](Claude-on-the-NAS), or for a terminal when the phone is out of reach. An
 `item` is `kick-131151926/c03_t01`, or just `c03` / `s02` when only one stream has it.

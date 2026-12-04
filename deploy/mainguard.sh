@@ -88,7 +88,7 @@ env_from_nas() {
     fi
     # The deploy appends CLIPPA_DATA to what it ships, so the NAS's copy can hold it twice: keep the last.
     data=$(grep '^CLIPPA_DATA=' "$env_local.tmp" | tail -1 || true)
-    { grep -v '^CLIPPA_DATA=' "$env_local.tmp" || true; [ -z "$data" ] || echo "$data"; } > "$env_local"
+    (umask 077; { grep -v '^CLIPPA_DATA=' "$env_local.tmp" || true; [ -z "$data" ] || echo "$data"; } > "$env_local")
     rm -f "$env_local.tmp"
     chmod 600 "$env_local"
     echo "copied $host:$dir/.env to $env_local" >&2

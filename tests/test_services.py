@@ -319,7 +319,7 @@ def test_deploy_scripts_pack_through_pack_dir():
     """#498: macOS's bsdtar put each file's xattrs in the tar and GNU tar on the NAS warned about
     every one, so a deploy's tar goes through deploy/tarsend.sh's pack_dir, never a bare tar -c."""
     import re
-    bare = re.compile(r"\btar\b[^|\n]*-c\w*f")
+    bare = re.compile(r"\btar\b[^|\n]*(?:-c\w*f|--create)|\btar\s+c\w*f\b")
     scripts = sorted((ROOT / "deploy").glob("*/deploy.sh"))
     assert scripts
     found = [f"{p.relative_to(ROOT)}:{i}" for p in scripts
