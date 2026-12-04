@@ -791,14 +791,19 @@ def make_playlists(gazu, stream_dir: Path, proj: dict, ep: dict, state: dict) ->
 
 
 def publish(stream_dir: Path, cfg: dict, force: bool = False,
-            only: list[str] | None = None) -> list[str]:
+            only: list[str] | None = None, keys: list[str] | None = None) -> list[str]:
     """only: publish just these kinds of [review] include (e.g. re-cut Shorts without
-    sending re-cut segments back for review too). Returns the keys that got a new revision
+    sending re-cut segments back for review too). keys: just these items (a retake's own
+    videos), so nothing else in the stream is checked, previewed or sent again: an old stream
+    whose previews were pruned would otherwise re-encode every one and put each back in
+    Kitsu as a new revision waiting for approval. Returns the keys that got a new revision
     in Kitsu; their Discord cards are the caller's business (notify.publish_and_post), so
     this module never imports Discord."""
     cfg = for_stream(cfg, stream_dir)
     rc = cfg["review"]
     todo = items(stream_dir, [k for k in rc["include"] if not only or k in only], cfg)
+    if keys is not None:
+        todo = [it for it in todo if it["key"] in set(keys)]
     if rc["checks"]:
         add_checks(stream_dir, cfg, todo)
     render_previews(stream_dir, cfg, todo)
@@ -819,9 +824,9 @@ def publish(stream_dir: Path, cfg: dict, force: bool = False,
           f"({project_name(cfg)} / {ep_name})"
           + (f"; {len(skipped)} skipped, over max_upload_mb: {', '.join(skipped)}" if skipped else ""))
     if cfg["thumbnail"]["kitsu"]:
-        keys = ([it["key"] for it in shown] if only
-                else [k for k in state if k not in skipped] if skipped else None)
-        attach_thumbnails(stream_dir, cfg, gazu, keys=keys)
+        covers = ([it["key"] for it in shown] if only or keys is not None
+                  else [k for k in state if k not in skipped] if skipped else None)
+        attach_thumbnails(stream_dir, cfg, gazu, keys=covers)
     return list(published)
 
 
