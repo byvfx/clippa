@@ -676,8 +676,41 @@ def test_a_replan_that_cuts_where_the_last_plan_did_says_so(stream, monkeypatch)
     assert retake.same_cut(["Title: X"], {"window": None}, {"window": None}) == ["Title: X"]
 
 
-def test_a_short_grown_past_what_was_asked_says_why():
-    words = retake.trim_words((100.0, 130.0), (96.0, 111.0), {"start_s": 100.0, "end_s": 110.0}, short=True)
-    assert words[-1] == ("Runs 0:15 instead of 0:30; starts 4.0 s earlier than asked and ends 1.0 s later than asked, "
-                         "at a clean cut between words, within a Short's length limits")
+def test_a_short_held_to_its_length_limit_says_so(stream, monkeypatch):
+    """Copilot on #517: a 60 s ask clamped to a 59 s Short is a 1 s miss the length limit made."""
+    cfg, sdir, _ = stream
+    cfg["shorts"]["max_s"] = 59
+    monkeypatch.setattr(retake, "window", lambda *a: (100.0, 159.0))
+    monkeypatch.setattr(retake, "snap_trim", lambda *a: (99.0, 158.0))
+    p = dict(PLAN, summary="", trim={"start_s": 99.0, "end_s": 159.0})
+    words = retake.settle_plan(cfg, sdir, {**ST, "kind": "short"}, ROW, p)
+    assert words[-1] == "Runs 0:59 instead of 0:59; ends 1.0 s earlier than asked, at a clean cut between words, " \
+                        "within a Short's length limits"
     assert retake.summary_agrees("Runs 41 s", (0.0, 60.0), (0.0, 50.0), lengths=(52.0, 41.2))
+
+
+def test_an_end_snapped_back_where_it_was_still_says_it_missed():
+    """Copilot on #517: asked to start 1 s later, the start snapped back to where it was."""
+    words = retake.trim_words((100.0, 160.0), (100.0, 158.0), {"start_s": 101.0, "end_s": 158.0})
+    assert words == ["Ends 2.0 s earlier (at 2:38 in the stream)",
+                     "Runs 0:58 instead of 1:00; starts 1.0 s earlier than asked, at the nearest clean cut between words"]
+
+
+def test_a_time_inside_a_word_goes_to_the_nearer_gap():
+    """Copilot on #517: snap_window keeps the word (101.85); the gap after it is nearer to 103."""
+    ws = [{"start": 100.0, "end": 101.6}, {"start": 102.0, "end": 103.2}, {"start": 103.4, "end": 104.0}]
+    assert retake.nearest_cut(ws, 103.0, 0.2, True, 101.85) == 103.3
+    assert retake.nearest_cut(ws, 102.2, 0.2, True, 101.85) == 101.8   # nearer the gap before it
+    assert retake.nearest_cut(ws, 102.2, 0.2, False, 103.3) == 101.8   # an end: stop after the word before
+    assert retake.nearest_cut(ws, 103.0, 0.2, False, 103.3) == 103.3
+    assert retake.nearest_cut(ws, 101.8, 0.2, True, 101.85) == 101.85   # in a gap: snap_window's
+
+
+def test_a_summary_number_must_be_true_of_what_it_names():
+    """Copilot on #517: the start moved 6 s later, the end stayed, and it runs 54 s."""
+    cur, win = (100.0, 160.0), (106.0, 160.0)
+    for bad in ("End 6 s earlier.", "Start 6 s earlier.", "Runs 60 s.", "Cut 6 s."):
+        assert not retake.summary_agrees(bad, cur, win), bad
+    for ok in ("Start 6 s later.", "Start 6 s later; the end stays at 160 s.", "Runs 54 s instead of 60 s.",
+               "Start later, on his question.", "Start 6.5 s later at 106.0 s."):
+        assert retake.summary_agrees(ok, cur, win), ok

@@ -512,6 +512,29 @@ def clip_up(cfg: dict, sdir: Path, clip: str | None) -> bool:
 
 # ---------- applying it ----------
 
+def nearest_cut(words: list[dict], t: float, pad: float, start: bool, fallback: float) -> float:
+    """#507: a start or end asked for inside a word goes to the nearer of the gaps on either side
+    of it (snap_window always goes outward, keeping the word: up to a word and a pad further from
+    what was asked). Outside a word: fallback (snap_window's, which keeps clear of the next one)."""
+    k = next((i for i, w in enumerate(words) if w["start"] < t < w["end"]), None)
+    if k is None:
+        return fallback
+
+    def gap(i: int) -> float | None:   # the cut in the gap before words[i] (i == len: after the last)
+        prev = words[i - 1] if i > 0 else None
+        nxt = words[i] if i < len(words) else None
+        if start:   # the video begins on nxt
+            if nxt is None:
+                return None
+            return max(0.0, nxt["start"] - pad if prev is None else max(nxt["start"] - pad, (prev["end"] + nxt["start"]) / 2))
+        if prev is None:   # the video stops after prev
+            return None
+        return prev["end"] + pad if nxt is None else min(prev["end"] + pad, (prev["end"] + nxt["start"]) / 2)
+
+    cuts = [c for c in (gap(k), gap(k + 1)) if c is not None]
+    return round(min(cuts, key=lambda c: abs(c - t)), 3) if cuts else fallback
+
+
 def snap_trim(cfg: dict, sdir: Path, st: dict, trim: dict) -> tuple[float, float] | None:
     from .shorts import grow_window, snap_window
     from .transcript import load_words
@@ -528,9 +551,9 @@ def snap_trim(cfg: dict, sdir: Path, st: dict, trim: dict) -> tuple[float, float
     sa, sb = snap_window(words, a, b, sc["pad_s"])  # never in the middle of a word
     if not cur:
         a, b = sa, sb
-    else:  # an end the note didn't move stays exactly where it is (#507: a Short's too)
-        a = sa if abs(a - cur[0]) >= 0.3 else cur[0]
-        b = sb if abs(b - cur[1]) >= 0.3 else cur[1]
+    else:  # an end the note didn't move stays exactly where it is, one it did goes to the nearest gap (#507)
+        a = nearest_cut(words, a, sc["pad_s"], True, sa) if abs(a - cur[0]) >= 0.3 else cur[0]
+        b = nearest_cut(words, b, sc["pad_s"], False, sb) if abs(b - cur[1]) >= 0.3 else cur[1]
     # #77 L16: no Short under min_s. Snapping can drop silence at the ends, so the
     # check comes after it, and the grown window is snapped again.
     if st["kind"] == "short" and b - a < sc["min_s"]:
@@ -556,7 +579,7 @@ def kept_by(sdir: Path, st: dict) -> list[str]:
 
 def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
                lengths: tuple[float, float] | None = None, k: float | None = None,
-               short: bool = False) -> list[str]:
+               limits: bool = False) -> list[str]:
     """A trim in plain words: which end moves by how much (on the stream's clock), the new
     length, and whether snapping moved it from what was asked. lengths: (now, after) when they
     aren't the windows' (trim_lengths); k: the keyframe the new cut starts on."""
@@ -570,15 +593,17 @@ def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
             out.append(f"{what} {abs(d):.1f} s {'later' if d > 0 else 'earlier'} (at {clock(t)} in the stream)"
                        + (f"; the video starts {a - k:.1f} s before that, on the keyframe (its cut copies the stream)"
                           if what == "Starts" and k is not None and a - k >= 0.3 else ""))
-    off = [(what, t - asked[f"{what.lower()}_s"]) for what, moved, t in (("Start", a - a0, a), ("End", b - b0, b))
-           if abs(moved) >= 0.3 and abs(t - asked[f"{what.lower()}_s"]) >= 0.3]   # an end kept as it was isn't
+    # an end that landed off what was asked, even back where it was; not one asked to stay (within 0.5 s)
+    off = [(what, t - asked[f"{what.lower()}_s"]) for what, t0, t in (("Start", a0, a), ("End", b0, b))
+           if abs(t - asked[f"{what.lower()}_s"]) >= 0.3
+           and (abs(t - t0) >= 0.3 or abs(asked[f"{what.lower()}_s"] - t0) >= 0.5)]
     far = [f"{what.lower()}s {abs(d):.1f} s {'later' if d > 0 else 'earlier'} than asked"
            for what, d in off if abs(d) >= 1.0]   # #507: say how far, not only that it moved
-    # a word gap is at most a word and a pad away; further is a Short grown to min_s or held to max_s
-    why = ("at a clean cut between words, within a Short's length limits"
-           if short and any(abs(d) >= 1.5 for _, d in off) else "at the nearest clean cut between words")
+    # limits: a Short grown to min_s or held to max_s (settle_plan knows), not only a word gap
+    why = "at a clean cut between words, within a Short's length limits" if limits else "at the nearest clean cut between words"
     out.append(f"Runs {length(after)} instead of {length(now)}"
                + (f"; {' and '.join(far)}, {why}" if far
+                  else "; moved to a clean cut between words, within a Short's length limits" if off and limits
                   else "; moved to the nearest clean cut, between words" if off else ""))
     return out
 
@@ -586,19 +611,43 @@ def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
 SECONDS = re.compile(r"(?<![\d:.])(\d+(?:\.\d+)?)\s*(?:s\b|secs?\b|seconds?\b)", re.IGNORECASE)
 
 
+# what a number in a summary is about: the word before it that names an end or a length
+CLAIM = re.compile(r"\b(start|begin|open|end|stop|finish|run|long|length|instead)\w*", re.IGNORECASE)
+ABOUT = {"start": "start", "begin": "start", "open": "start", "end": "end", "stop": "end", "finish": "end",
+         "run": "after", "long": "after", "length": "after", "instead": "now"}
+
+
 def summary_agrees(summary: str, cur: tuple[float, float], win: tuple[float, float],
                    lengths: tuple[float, float] | None = None) -> bool:
-    """#507: whether each number of seconds in the model's summary is one the trim makes: how
-    far an end moves (rounded: within 0.75 s or 15%), an end's stream time (new or kept), or a
-    length (lengths: trim_lengths' when they aren't the windows'). A replan once said "End 1 s
-    earlier, at 9205.8 s" over a trim that ended 2 s earlier, at 9207.9."""
+    """#507: whether each number of seconds in the model's summary is true of the trim, read
+    against what it's about: an end ("Start 3 s later": how far that end moves, that way, within
+    0.75 s or 15%, or its stream time, new or kept) or a length ("Runs 41 s": the new one;
+    "instead of 60 s": the old; lengths: trim_lengths' when they aren't the windows'). A number
+    about neither can't be checked, and fails. A replan once said "End 1 s earlier, at 9205.8 s"
+    over a trim that ended 2 s earlier, at 9207.9."""
     (a0, b0), (a, b) = cur, win
-    moves = [abs(a - a0), abs(b - b0)]
-    times = [a, b, a0, b0, b - a, b0 - a0, *(lengths or ())]
-    for m in SECONDS.finditer(summary or ""):
-        n = float(m.group(1))
-        if not (any(abs(n - x) <= max(0.75, 0.15 * x) for x in moves) or any(abs(n - x) <= 1.0 for x in times)):
-            return False
+    now, after = lengths or (b0 - a0, b - a)
+    ends = {"start": (a - a0, a, a0), "end": (b - b0, b, b0)}
+    for clause in re.split(r"[;]|\.(?!\d)", summary or ""):
+        nums = list(SECONDS.finditer(clause))
+        for i, m in enumerate(nums):
+            n = float(m.group(1))
+            kws = [k for k in CLAIM.finditer(clause) if k.start() < m.start()] \
+                or [k for k in CLAIM.finditer(clause) if k.start() > m.end()][:1]
+            about = ABOUT[kws[-1].group(1).lower()] if kws else None
+            stop = nums[i + 1].start() if i + 1 < len(nums) else len(clause)
+            way = re.search(r"\b(later|earlier)\b", clause[(kws[-1].start() if kws else 0):stop], re.IGNORECASE)
+            sign = 0 if not way else 1 if way.group(1).lower() == "later" else -1
+            if about in ends:
+                d, t, t0 = ends[about]
+                ok = (abs(n - abs(d)) <= max(0.75, 0.15 * abs(d)) and abs(d) >= 0.3 and (sign == 0 or sign * d > 0)
+                      or abs(n - t) <= 1.0 or abs(n - t0) <= 1.0)
+            elif about in ("after", "now"):
+                ok = abs(n - (after if about == "after" else now)) <= 1.0
+            else:
+                ok = False
+            if not ok:
+                return False
     return True
 
 
@@ -673,7 +722,10 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
             lengths, k = trim_lengths(sdir, st, cur, win) if story is None else (None, None)   # a story: its own edit
             if not summary_agrees(p.get("summary") or "", cur, win, lengths):   # #507: the words below say what it cuts
                 p["summary_dropped"], p["summary"] = p.get("summary"), ""
-            lines += trim_words(cur, win, p["trim"], lengths, k, short=st["kind"] == "short")
+            sc = cfg["shorts"]
+            asked = float(p["trim"]["end_s"]) - float(p["trim"]["start_s"])
+            limits = st["kind"] == "short" and (asked < sc["min_s"] or win[1] - win[0] >= sc["max_s"] - 0.01)
+            lines += trim_words(cur, win, p["trim"], lengths, k, limits=limits)
             if story is not None:
                 lines += [*story, "The story is cut again from its parts (one from another site is downloaded again)"]
             if others:
