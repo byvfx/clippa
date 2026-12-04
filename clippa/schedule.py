@@ -563,7 +563,7 @@ def fill(p: Placed, queue: dict[str, list[dict]], all_slots: list[tuple[datetime
     """Open slots of these kinds, in time order, each to the first queued item allowed
     and still current then."""
     for when, kind in all_slots:
-        if kind not in kinds or when <= now or not queue[kind] or not fits(when, p.taken, sc):
+        if kind not in kinds or when <= now or not queue[kind] or when in p.taken or not fits(when, p.taken, sc):
             continue
         pick = next((it for it in queue[kind]
                      if it["earliest"] <= when and current(it, when)), None)
@@ -613,10 +613,13 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
     floor = {"clip": sc["backfill_min_short"], "short": sc["backfill_min_short"],
              "segment": sc["backfill_min_segment"]}
     oldest = now - timedelta(days=sc["backfill_max_age_days"]) if sc["backfill_max_age_days"] else None
-    # A compilation with a slot, now or on the last plan (it may be up, or only lose it for
-    # a run), went on without the segments it let go: they stay out, or they'd go out twice.
+    # A compilation that has or had a slot (it may be up, or only lose it for a run), or may
+    # still get one, goes on without the segments it let go: they stay out, or they'd go out twice.
+    live = {it["key"] for it in items if it["kind"] == "compilation" and not it.get("bad")
+            and not it.get("over") and current(it, now)}
+
     def slotted(key: str) -> bool:
-        return key in p or key in p.old
+        return key in p or key in p.old or key in live
     in_comp = {k for it in items if it["kind"] == "compilation" and slotted(it["key"])
                for k in it.get("segment_keys", [])}
     pool = [it for it in items

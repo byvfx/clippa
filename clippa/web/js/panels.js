@@ -46,7 +46,8 @@ function localPin(iso) {  // "2026-10-29T14:00:00-07:00" -> "2026-10-29 14:00" i
 }
 function ruleWarnings(at, kind, ref) {
   const r = STATE.rules || {}, t = new Date(at), w = [];
-  const others = STATE.schedule.filter(e => e.key !== ref);
+  // a backfilled entry not up yet gives its slot to a pin (#483)
+  const others = STATE.schedule.filter(e => e.key !== ref && !(e.source === "backfill" && e.status !== "uploaded"));
   const day = localPin(at).slice(0, 10);
   const sameDay = others.filter(e => localPin(e.publish_at).slice(0, 10) === day).length;
   if (r.max_per_day && sameDay >= r.max_per_day) w.push(`${day} already has ${sameDay} (max ${r.max_per_day} a day)`);

@@ -426,3 +426,28 @@ def test_a_waiting_backfill_entry_yields_its_slot():
 def test_compilations_of():
     seg = {"compilations": [{"file": "a.mp4", "segments": ["s01", "s02"]}, {"file": "b.mp4", "segments": ["s02"]}]}
     assert schedule.compilations_of("k", seg) == {"s01": ["k/comp-a"], "s02": ["k/comp-a", "k/comp-b"]}
+
+
+def test_backfill_skips_segments_of_a_compilation_that_may_still_go(sc):
+    sc = bf(sc, compilation_days=["sat"])                    # no compilation slot Tue-Thu
+    items = [item("s/a", score=5, budget=1, backfill_score=8),
+             item("s/b", score=1, budget=1, backfill_score=8),
+             item("s/comp", "compilation", segment_keys=["s/a", "s/b"])]
+    _, _, when = plan(items, sc)
+    assert "s/comp" not in when and "s/b" not in when
+
+
+def test_one_slot_one_item_with_no_gap(sc):
+    sc = {**sc, "min_gap_minutes": 0, "horizon_days": 1}
+    items = [item("p/pin", "short", override_text="2026-11-03 10:00"), item("q/auto", "short")]
+    _, _, when = plan(items, sc)
+    assert when == {"p/pin": "Tue 10:00"}
+
+
+def test_a_waiting_backfill_is_not_dropped(tmp_path):
+    from clippa import actions, jsonstate
+    path = tmp_path / "schedule.json"
+    jsonstate.write(path, {"entries": [], "unscheduled": [
+        {"key": "s/a", "reason": "stale: not out by 11-01 10:00"},
+        {"key": "s/b", "reason": "stale: not out by 11-01 10:00", "backfill": "no free slot"}]})
+    assert actions.schedule_dropped({"paths": {"schedule": path}}) == {"s/a": "stale: not out by 11-01 10:00"}

@@ -91,7 +91,7 @@ function renderWeek() {
   const slot = ({ f }) => `<div class="fslot k-${esc(f.kind)}" data-dslot="${esc(f.at)}" data-dkind="${esc(f.kind)}" title="An open ${esc(SKIND[f.kind] || f.kind)} slot: drop an item here to pin it">${esc(tm(f.at))} ${esc(SKIND[f.kind] || f.kind)}</div>`;
   let h = `<div class="wk"><div class="wh corner"></div>`;
   for (const d of days) {
-    const n = es.filter(x => x.day === d).length;
+    const n = es.filter(x => x.day === d && !(x.e.source === "backfill" && x.e.status !== "uploaded")).length;  // backfill gives way (#483)
     h += `<div class="wh${d === today ? " today" : ""}" data-dday="${d}" title="Drop here to pick a time on this day"><b>${esc(dayName(d, { weekday: "short", day: "numeric" }))}${d === today ? " · today" : ""}</b>
       <span class="c${max && n >= max ? " full" : ""}">${n}${max ? ` of ${max}` : ""}</span>${max ? `<span class="capbar"><i style="width:${Math.min(100, 100 * n / max)}%"></i></span>` : ""}</div>`;
   }

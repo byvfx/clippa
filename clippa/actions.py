@@ -609,12 +609,13 @@ def schedule_entries(cfg: dict) -> dict[str, dict]:
 
 
 def schedule_dropped(cfg: dict) -> dict[str, str]:
-    """Approved items the scheduler let go (stale, over the stream's budget): key -> reason."""
+    """Approved items the scheduler let go (stale, over the stream's budget): key -> reason.
+    One waiting for a backfill slot (#483) isn't let go: it goes once a slot frees."""
     from .schedule import DROPPED
 
     data = jsonstate.read(cfg["paths"]["schedule"], {}) or {}
     return {u["key"]: u["reason"] for u in data.get("unscheduled", [])
-            if u["reason"].startswith(DROPPED)}
+            if u["reason"].startswith(DROPPED) and not u.get("backfill")}
 
 
 def _segment_flags(cfg: dict, sdir: Path) -> tuple[float, set[str]]:
