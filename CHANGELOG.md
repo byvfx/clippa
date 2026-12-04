@@ -12,6 +12,10 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-03: Discord, the war room and Clippa chat confirm a decision with the same words: "Sent back
+  for a retake", "Released", "New thumbnail text" and the rest (they used to say "Changes requested
+  for", "Released hold on", "Cover words changed" and so on). Discord's hold button reads **Hold /
+  release**. The Reviewing page covers Clippa chat as a fourth surface (#499).
 - 12-02: The deploy scripts (`deploy/*/deploy.sh`) run on a Mac again. macOS's bash 3.2 stopped them at
   `mainguard.sh` with `t[@]: unbound variable`, because a Mac has no `timeout` command.
 - 12-02: Pinning a release time on an item that approved itself no longer counts as undoing the

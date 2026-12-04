@@ -557,11 +557,12 @@ def apply(cfg: dict, card: dict) -> tuple[str, bool]:
     remember(cfg, action, f"{a['verb']} {item.short} (chat)", [{"ref": item.ref, "before": before, "values": values}])
     if a["verb"] == "changes" and cfg["retake"]["auto"]:
         note = "the retake is on its way" if start_retake(cfg) else "a retake run is going; this one is next"
-    done = {"approve": "Approved", "reject": "Rejected", "changes": "Sent back for a retake",
-            "reopen": "Reopened", "hold": "Held" if a.get("on") else "Released",
-            "pin": f"Pinned for {a.get('text')}" if a.get("text") else "Unpinned",
-            "retitle": "Renamed on YouTube" if a.get("youtube") else "Retitled",
-            "thumbtext": "Cover words changed"}[a["verb"]]
+    # #499: the bot's and the war room's words (actions.DONE_WORDS), from what was asked
+    done = actions.done_word(a["verb"], {"hold": a.get("on"), "publish_at": a.get("text")})
+    if a["verb"] == "pin" and a.get("text"):
+        done += f" for {a['text']}"
+    if a["verb"] == "retitle" and a.get("youtube"):
+        done = "Renamed on YouTube"
     return f"{done}: {item_line(row)}" + (f"; {note}" if note else "") + ".", True
 
 

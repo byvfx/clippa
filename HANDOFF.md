@@ -238,9 +238,11 @@ the callback's OSError), so don't chase it again.
   `claude remote-control` on `clippa-claude`; Option B would be a loopback OpenCode server on
   127.0.0.1:4096 with no password in the environment and no published port. Do not merge until
   that call, and do not edit production `clipper.toml`. `deploy/claude` stays for the burn-in.
+  The Pi Durable spike (#495, v0.6.0, after #365 step 2) tries Pi Durable as this container's runtime instead of
+  OpenCode, and its go/no-go should inform the phone bridge call.
 - **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
-  retakes" closed with #306/#325/#326/#327 closed and #396/#258 moved to v0.6.0). **Deploy the hub** (`bash deploy/hub/deploy.sh`)
-  so serve, the bot and the worker run it and report `0.5.0`. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
+  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). **Deploy the hub** (`bash deploy/hub/deploy.sh`)
+  so serve, the bot and the worker run it and report `0.5.0`; it is step 0 of the hardening pass (#497). v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
   is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);
   the nightly checkup is on (`CHECKUP_AT=08:30`).
 - Delete the merged branch `feat/retake-one-video` on origin (#488's; the agent's delete was refused). `uv lock` warns that
@@ -331,22 +333,27 @@ the callback's OSError), so don't chase it again.
   Answers carry the plan's tag (`retake.plan_tag`): an old message's Apply is refused. A run re-reads its work under
   `.retake.lock` and picks up answers given while it ran. First real use after the deploy: watch a trim plan's preview
   (`review/plans/`, `[retake] preview_s`) and one Undo end to end on the test stream `kick-131151926` first.
-- **Music (#396, v0.6.0 now):** shipped in 0.5.0 and on the hub since 230d228: `clippa music` (PANNs tagger + Demucs on Modal
+- **Music (#396, closed 12-02):** shipped in 0.5.0 and on the hub since 230d228: `clippa music` (PANNs tagger + Demucs on Modal
   `clippa-music`), the cut applying mute/erase (`replace` erases until there's a library to lay under it), `clippa songs
   learn`, `clippa claims import|todo` (the weekly Studio task imports, log 12-01), the review check's music findings and the war
-  room's Music tile and list. A compilation keeps its parts' fixes as joined (`part_music`). Left in #396: replace with a
-  track. The editor is #408 in v0.6.0: one reusable Descript-style editor for one video, span kinds as plugins, `spans.py`,
+  room's Music tile and list. A compilation keeps its parts' fixes as joined (`part_music`). Left: replace with a
+  track, #494 (v0.7.0). The editor is #408 in v0.7.0: one reusable Descript-style editor for one video, span kinds as plugins, `spans.py`,
   `/api/edit/<ref>`. Under #401 in build order: #408, #309 (in/out and cut-outs), #403 Find a quote, #402 stream library, #404
   custom cut, #405 Ask for a moment and marks, #406 GIFs, #407 paste a link. Each action is also a catalog tool (#365's rules:
   agents propose, a person saves). Every feature gets an Options table with safe defaults and a no-cost path (user: "options
   options options"). YouTube has no API for claims or Erase song: assisted only.
 
 **Priority labels (user, 2026-11-13):** every open issue carries one: `p1-now` (the queue, `gh issue list --label p1-now`),
-`p2-dated` (#258, #259, #158), `p3-track` (one big track at a time, the user picks: desktop install #46 →
+`p2-dated` (#259, #158), `p3-track` (one big track at a time, the user picks: desktop install #46 →
 #44/#47/#45/#78; Udder Truth #58-#60; archive tooling #221-#227 before the next mini-doc; b-roll #229), `waiting` (#80, #48,
-#45), `parked` (the rest). **Milestones are versions (#370, set up 11-21):** v0.4.0 and v0.5.0 released (11-23, 12-02), v0.6.0
-Agent-first (01-15), v0.7.0 Second channel (02-05), v0.8.0 Next mini-doc toolkit (02-26), v0.9.0 The Udder Truth (03-31), v1.0.0
-Clippa 1.0 (05-31); #370 lists the issues. A release closes its milestone (wiki Developing#releases). A new issue gets a priority
+#45, #258 step D), `parked` (the rest). **Milestones are versions (#370, set up 11-21):** v0.4.0 and v0.5.0 released (11-23, 12-02), then
+**the hardening pass #497 (user, 12-02): hand-test v0.5.0 from the user's side, 12-03 to 12-16, finds labelled `hardening`,
+ending in a `v0.5.1` tag, before any v0.6.0 code**; v0.6.0 Agent-first (01-29: #365, #300, #158, the Pi Durable spike #495), v0.7.0 Editor (02-19: #401, #408, #309, #402-#407, #494),
+v0.8.0 Second channel (03-12), v0.9.0 Next mini-doc toolkit (04-02), v0.10.0 The Udder Truth (04-30), v1.0.0 Clippa 1.0
+(05-31); #370 lists the issues. Rescoped 12-02 (user): the editor left v0.6.0 for its own milestone and the later
+versions moved up one; #410 (experiments) is parked. **Pi Durable (brainstormed 12-02):** a fit for the NAS orchestrator
+(durable runs, an inbox for steers, approvals as signals, events in), not for clippa's core (Node vs Python, and the
+pipeline already resumes on its own); #495 is the spike. A release closes its milestone (wiki Developing#releases). A new issue gets a priority
 label, and the milestone of the version it is meant for (none for `parked` and `waiting`).
 Write "#77 L6" rather than "fix #77" in commit messages: GitHub closes the issue on "fix". Roadmaps are issues only (byvfx/clippa):
 Instagram Reels #39, lore-order playlists #43, archive fun #63, crisis mode #73, setup #78, live clips #81,

@@ -653,3 +653,24 @@ def test_the_last_upload_run_reads_both_logger_names(defaults, tmp_path):
     assert run["lines"] == ["2 due within 6 h", "uploading kick-1/v01"]
     (tmp_path / "serve.log").write_text("", encoding="utf-8")
     assert data.last_upload_run(cfg)["at"] == "2026-11-21 09:00:00"
+
+
+def test_the_toast_word_is_the_bots_and_chats(defaults, tmp_path, monkeypatch):
+    """#499: /api/action and /api/bulk return actions.done_word, which the toast shows."""
+    from clippa.warroom import review as wr
+
+    item = actions.Item(tmp_path / "kick-1", "s02_blade", {})
+    rows = {"hold": {"hold": False, "publish_at": ""}, "pin": {"hold": False, "publish_at": "2026-12-05 09:00"}}
+    monkeypatch.setattr(actions, "resolve", lambda cfg, ref: item)
+    monkeypatch.setattr(actions, "replan", lambda cfg, it, action, row, via=None: (row, ""))
+    monkeypatch.setattr(wr, "_before", lambda cfg, it: {})
+    monkeypatch.setattr(wr, "_apply", lambda cfg, it, action, body, who: rows.get(action, {}))
+    monkeypatch.setattr(wr, "remember", lambda *a: "u1")
+    monkeypatch.setattr(wr, "row_json", lambda sdir, row: row)
+    defaults["retake"]["auto"] = False
+    defaults["discord"]["replan"] = False
+    assert wr.do_action(defaults, {"ref": "kick-1/s02", "action": "hold", "on": False})["word"] == "Released"
+    assert wr.do_action(defaults, {"ref": "kick-1/s02", "action": "pin", "text": "fri 9am"})["word"] == "Pinned"
+    assert wr.do_action(defaults, {"ref": "kick-1/s02", "action": "changes"})["word"] == "Sent back for a retake"
+    out = wr.do_bulk(defaults, {"refs": ["kick-1/s02"], "action": "hold", "on": False})
+    assert out["done"] == 1 and out["word"] == "Released"

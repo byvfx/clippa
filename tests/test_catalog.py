@@ -475,3 +475,21 @@ def test_a_retake_undo_card(cfg, one, monkeypatch):
     monkeypatch.setattr(actions, "retake_undo", lambda cfg, it, who: undone.append(who))
     text, ok = catalog.apply(cfg, card.as_dict())
     assert ok and undone == ["Clippa chat"] and "this one is next" in text
+
+
+def test_chat_says_the_same_words_as_the_bot(cfg, one, monkeypatch):
+    """#499: a release and a retake note read as actions.DONE_WORDS, not chat's own words."""
+    item = actions.Item(cfg["paths"]["streams"] / "kick-1", "s02_blade", {})
+    monkeypatch.setattr(actions, "resolve", lambda cfg, ref: item)
+    monkeypatch.setattr(actions, "refresh", lambda cfg, it: row(hold=True))
+    monkeypatch.setattr(actions, "decide", lambda *a, **k: row())
+    monkeypatch.setattr(actions, "replan", lambda cfg, it, verb, r: (r, ""))
+    from clippa.warroom import review as wr
+    monkeypatch.setattr(wr, "_before", lambda cfg, it: {})
+    monkeypatch.setattr(wr, "remember", lambda *a: "u1")
+    cfg["retake"]["auto"] = False
+    for verb, on in (("hold", False), ("changes", None)):
+        card = {"tool": verb, "ref": item.ref, "snapshot": catalog.snapshot(row(hold=True)),
+                "args": {"verb": verb, "on": on, "text": "shorter", "print": "p"}}
+        text, ok = catalog.apply(cfg, card)
+        assert ok and text.startswith(actions.done_word(verb, {"hold": on}) + ":"), text

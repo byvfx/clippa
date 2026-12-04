@@ -154,7 +154,9 @@ def do_action(cfg: dict, body: dict) -> dict:
     if action == "changes" and cfg["retake"]["auto"]:
         note = "Clippa is working on the retake" if start_retake(cfg) else \
             "a retake run is going; this one is next"
-    return {"row": row_json(item.stream_dir, row), "note": note, "undo": uid}
+    # word: what the toast says, the bot's and chat's words (#499, actions.DONE_WORDS)
+    return {"row": row_json(item.stream_dir, row), "note": note, "undo": uid,
+            "word": actions.done_word(action, row)}
 
 def retake_answer(cfg: dict, body: dict) -> dict:
     """#306: Apply / Change it / Cancel on an item's waiting retake plan."""
@@ -199,7 +201,8 @@ def do_bulk(cfg: dict, body: dict) -> dict:
     uid = remember(cfg, action, f"{action} {len(done)} items", done) if done else ""
     if done and action == "changes" and cfg["retake"]["auto"]:
         start_retake(cfg)
-    return {"done": len(done), "failed": failed, "rows": rows, "undo": uid}
+    word = actions.done_word(action, {"hold": bool(body.get("on", True)), "publish_at": body.get("text")})
+    return {"done": len(done), "failed": failed, "rows": rows, "undo": uid, "word": word}  # word: #499
 
 SLOT_KINDS = ("clip", "short", "segment")  # a compilation waits for its segments: pin it by hand
 
