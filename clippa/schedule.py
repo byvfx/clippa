@@ -43,6 +43,7 @@ from .states import ENTITY, RELEASE_KIND, split_key
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 # Unscheduled reasons for items that won't go out at all (not just waiting for a slot).
 DROPPED = ("stale", "over the stream's")
+BACKFILL_KEYS = ("backfill", "backfill_min_short", "backfill_min_segment", "backfill_max_age_days")
 
 
 def stream_file(e: dict) -> str:
@@ -182,6 +183,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         # Score column for a segment, which only shows the score.
         rank, by_score = segment_rank(seg_data, heat) if ranked else ({}, False)
         model = {s["id"]: s["score"] for s in seg_data.get("segments", []) if s.get("score") is not None}
+        comps_of = compilations_of(sdir.name, seg_data)
         approved_segments = set()
         from .music import held_songs
         from .retake import music_held
@@ -204,7 +206,8 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                     "priority": priority, "budget": budget.get(kind), "expires": expires,
                     # backfill's floor: the segment's own model score, a Short's Kitsu Score
                     "backfill_score": number(model.get(r["id"]) if kind == "segment"
-                                             else fields.get("Score"))}
+                                             else fields.get("Score")),
+                    "compilations": comps_of.get(r["id"], []) if kind == "segment" else []}
             if r["decision"] != "approved":
                 skipped.append({"key": item["key"], "reason": r["decision"]})
             elif truthy(fields.get("Hold")):
@@ -249,6 +252,30 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                           "segment_keys": seg_keys(comp), "priority": priority,
                           "budget": budget.get("compilation"), "expires": expires})
     return items, skipped
+
+
+def compilations_of(stream: str, seg_data: dict) -> dict[str, list[str]]:
+    """Segment id -> the keys of the compilations that hold it, whatever their decision."""
+    out: dict[str, list[str]] = {}
+    for comp in seg_data.get("compilations", []):
+        for sid in comp["segments"]:
+            out.setdefault(sid, []).append(f"{stream}/comp-{comp['file'].removesuffix('.mp4')}")
+    return out
+
+
+def yields(entry: dict) -> bool:
+    """A backfilled entry not uploaded yet: its slot is open to anything current (a pin, a
+    newly approved item), and it moves on the next replan."""
+    return entry.get("source") == "backfill" and entry.get("status") != "uploaded"
+
+
+def schedule_config(cfg: dict) -> dict:
+    """[schedule] as this cfg has it, but the backfill keys always from the base config: one
+    queue, so a show pinned with --show doesn't change what fills it."""
+    from .config import base
+
+    root = base(cfg)["schedule"]
+    return {**cfg["schedule"], **{k: root[k] for k in BACKFILL_KEYS}}
 
 
 def number(v) -> float | None:
@@ -302,7 +329,7 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
     """reshuffle: place every automatic, not-yet-uploaded entry afresh instead of keeping
     its slot (pinned, pre-show and uploaded entries stay). kitsu_all: read every item's
     Scheduled column in Kitsu, not only the ones whose slot changed (push_to_kitsu)."""
-    sc = cfg["schedule"]
+    sc = schedule_config(cfg)
     tz = ZoneInfo(sc["timezone"])
     streams_dir: Path = cfg["paths"]["streams"]
     out_path: Path = cfg["paths"]["schedule"]
@@ -346,7 +373,7 @@ def first_day(sc: dict, now: datetime) -> date:
 def with_pins(cfg: dict, pins: dict[str, str]) -> tuple[dict, list]:
     """What a replan would do with these items pinned ({key: Publish at text}), from the
     decisions as last synced: (entries by key, the ones left out). Writes nothing."""
-    sc = cfg["schedule"]
+    sc = schedule_config(cfg)
     tz = ZoneInfo(sc["timezone"])
     now = datetime.now(tz)
     items, skipped = candidates(cfg, cfg["paths"]["streams"], sc, tz)
@@ -483,7 +510,7 @@ def over_budget(p: Placed, items: list[dict], skipped: list[dict]) -> None:
         kept = [it for it in group if (it["key"] in p and p.entries[it["key"]]["source"] != "backfill")
                 or it["override_text"]]
         room = group[0]["budget"] - len(kept)
-        rest = sorted((it for it in group if it not in kept),
+        rest = sorted((it for it in group if it not in kept and it["key"] not in p),
                       key=lambda it: (-it["score"], it["key"]))
         for it in rest[max(room, 0):]:
             it["over"] = True
@@ -564,8 +591,9 @@ def after_segments(p: Placed, items: list[dict], queue: dict[str, list[dict]],
 
 
 def leftover(it: dict, now: datetime) -> bool:
-    """Won't go out on its own: stale, or over budget in a stream that never goes stale.
-    Over budget while its stream is still current waits for the window to close."""
+    """Won't go out on its own: stale, or over budget in a stream that never goes stale
+    (stale_days = 0: at once). Over budget while its stream's window is open waits for it
+    to close."""
     expires = it.get("expires")
     if expires:
         return now > expires and not it.get("override_text")
@@ -581,15 +609,19 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
     shows take turns with mix_shows. A slot given on an earlier run is kept while it is
     still ahead and the item still qualifies. A segment in a compilation that has a slot
     stays out: the compilation went on without it. The keys are global ([schedule] only).
-    Returns skipped without the ones placed."""
+    Returns skipped without the ones placed; one still waiting gets "backfill": "no free slot"."""
     floor = {"clip": sc["backfill_min_short"], "short": sc["backfill_min_short"],
              "segment": sc["backfill_min_segment"]}
     oldest = now - timedelta(days=sc["backfill_max_age_days"]) if sc["backfill_max_age_days"] else None
-    # a compilation placed without a segment it holds counted on that one never going
-    in_comp = {k for it in items if it["kind"] == "compilation" and it["key"] in p
+    # A compilation with a slot, now or on the last plan (it may be up, or only lose it for
+    # a run), went on without the segments it let go: they stay out, or they'd go out twice.
+    def slotted(key: str) -> bool:
+        return key in p or key in p.old
+    in_comp = {k for it in items if it["kind"] == "compilation" and slotted(it["key"])
                for k in it.get("segment_keys", [])}
     pool = [it for it in items
             if it["kind"] in floor and it["key"] not in p and it["key"] not in in_comp
+            and not any(slotted(c) for c in it.get("compilations", []))
             and not it.get("bad") and leftover(it, now)
             and it.get("backfill_score") is not None and it["backfill_score"] >= floor[it["kind"]]
             and (oldest is None or it["stream_start"] >= oldest)]
@@ -597,7 +629,7 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
         prev = p.old.get(it["key"])
         if prev and prev["source"] == "backfill" and not reshuffle:
             when = datetime.fromisoformat(prev["publish_at"])
-            if when > after and fits(when, p.taken, sc):
+            if when > after and when >= it["earliest"] and when not in p.taken and fits(when, p.taken, sc):
                 p.place(it, when, "backfill")
                 pool.remove(it)
     pool.sort(key=lambda it: (-it["backfill_score"], -it["stream_start"].timestamp(), it["key"]))
@@ -605,14 +637,18 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
     if sc["mix_shows"]:
         queue = {k: take_turns(q) for k, q in queue.items()}
     for when, kind in all_slots:
-        if queue.get(kind) and when > after and fits(when, p.taken, sc):
-            p.place(queue[kind].pop(0), when, "backfill")
+        if not queue.get(kind) or when <= after or when in p.taken or not fits(when, p.taken, sc):
+            continue
+        pick = next((it for it in queue[kind] if it["earliest"] <= when), None)  # Kick first
+        if pick:
+            queue[kind].remove(pick)
+            p.place(pick, when, "backfill")
     waiting = {it["key"] for q in queue.values() for it in q}
     out = []
     for s in skipped:
         if s["key"] in p:
             continue
-        out.append({**s, "reason": s["reason"] + "; backfill: no free slot"} if s["key"] in waiting else s)
+        out.append({**s, "backfill": "no free slot"} if s["key"] in waiting else s)
     return out
 
 

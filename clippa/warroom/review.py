@@ -212,8 +212,9 @@ def slot_plan(cfg: dict, refs: list[str] | None = None, kind: str = "") -> dict:
             todo.append(r)
     keeps, full = None, set()  # full: streams where a pin would bump an automatic entry
     while True:
+        # a backfilled entry not up yet gives its slot to anything current (#483)
         taken = [datetime.fromisoformat(e["publish_at"]).astimezone(tz) for e in entries
-                 if e["key"] not in mine]
+                 if e["key"] not in mine and not schedule.yields(e)]
         plan, late = [], []
         for r in todo:
             k, stream = RELEASE_KIND[r["kind"]], r["stream"]

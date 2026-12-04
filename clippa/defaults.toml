@@ -889,7 +889,8 @@ stale_days = 0                 # an item not out this many days after its first 
 clip_order = "score"           # score (best first) or stream (oldest stream first)
 mix_shows = true              # shows take turns for slots of each kind; false = one queue, oldest stream first
 # Backfill (#483): slots still free after everything current go to leftovers that scored
-# well, best first: stale items, and over-budget ones once their stream's window has closed.
+# well, best first: stale items, and over-budget ones once their stream's window has closed
+# (stale_days = 0: a window never closes, so at once).
 # For quiet weeks, e.g. while only one show records. Compilations are never backfilled, nor a
 # segment whose compilation has a slot. Global: read here only, not per show or stream.
 backfill = false

@@ -368,7 +368,7 @@ def overview(cfg: dict) -> dict:
                         "thumbnail_url": r.get("thumbnail_url", ""),
                         "views": views.get(e.get("video_id") or "")})
     entries.sort(key=lambda e: e["publish_at"])
-    taken = {e["publish_at"][:16] for e in entries}
+    taken = {e["publish_at"][:16] for e in entries if not schedule.yields(e)}  # backfill gives way (#483)
     free = [{"at": when.isoformat(), "kind": kind}
             for when, kind in schedule.slots({**sc, "horizon_days": horizon}, tz, now.date())
             if when > now + timedelta(minutes=30) and when.isoformat()[:16] not in taken]

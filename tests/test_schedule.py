@@ -328,7 +328,9 @@ def test_backfill_takes_only_what_current_items_leave(sc):
              item("s/old", "short", expires=GONE, backfill_score=9)]
     _, skipped, when = plan(items, sc)
     assert when == {"n/new": "Tue 10:00"}
-    assert skipped["s/old"].endswith("; backfill: no free slot")
+    _, rows = schedule.plan(items, [], {}, {}, sc, TZ, NOW, START, reshuffle=False)
+    assert {r["key"]: r.get("backfill") for r in rows} == {"s/old": "no free slot"}
+    assert skipped["s/old"].startswith("stale:")
 
 
 def test_backfill_best_first_then_newest(sc):
@@ -373,3 +375,54 @@ def test_backfill_skips_a_segment_its_compilation_went_without(sc):
     _, skipped, when = plan(items, sc)
     assert "s/comp" in when and "s/b" not in when
     assert skipped["s/b"] == "over the stream's segment budget (1)"
+
+
+def test_an_uploaded_backfill_takes_no_budget_room(sc):
+    old = {"s/bf": {"key": "s/bf", "stream": "s", "kind": "short", "id": "s/bf", "title": "", "file": "",
+                    "publish_at": datetime(2026, 11, 1, 10, 0, tzinfo=TZ).isoformat(),
+                    "source": "backfill", "status": "uploaded"}}
+    items = [item("s/bf", "short", score=9, budget=1), item("s/new", "short", score=8, budget=1)]
+    _, skipped, when = plan(items, bf(sc), old)
+    assert "s/new" in when and "s/new" not in skipped
+
+
+def test_backfill_skips_segments_of_an_uploaded_compilation_no_longer_approved(sc):
+    old = {"s/comp": {"key": "s/comp", "stream": "s", "kind": "compilation", "id": "t", "title": "",
+                      "file": "", "publish_at": datetime(2026, 11, 1, 14, 0, tzinfo=TZ).isoformat(),
+                      "source": "auto", "status": "uploaded"}}
+    _, _, when = plan([item("s/b", expires=GONE, backfill_score=8, compilations=["s/comp"])], bf(sc), old)
+    assert "s/b" not in when
+
+
+def test_backfill_keeps_the_kick_first_wait(sc):
+    later = NOW + timedelta(days=2, hours=8)                 # Wed 17:00: not before then
+    items = [item("s/top", score=9, budget=1, backfill_score=9),
+             item("s/over", score=1, budget=1, backfill_score=8, earliest=later)]
+    _, _, when = plan(items, bf(sc))
+    assert when == {"s/top": "Tue 16:00", "s/over": "Thu 16:00"}
+
+
+def test_backfill_keys_come_from_the_base_config(defaults):
+    root = {**defaults, "schedule": {**defaults["schedule"], "backfill": False}}
+    pinned = {**root, "schedule": {**root["schedule"], "backfill": True, "max_per_day": 3}, "_root": root}
+    sc = schedule.schedule_config(pinned)
+    assert sc["backfill"] is False and sc["max_per_day"] == 3
+
+
+def test_backfill_never_shares_a_slot(sc):
+    sc = bf(sc, min_gap_minutes=0, horizon_days=1)          # one Short slot: Tue 10:00
+    items = [item("n/new", "short", expires=NOW + timedelta(days=3)),
+             item("s/old", "short", expires=GONE, backfill_score=9)]
+    _, _, when = plan(items, sc)
+    assert when == {"n/new": "Tue 10:00"}
+
+
+def test_a_waiting_backfill_entry_yields_its_slot():
+    assert schedule.yields({"source": "backfill", "status": "scheduled"})
+    assert not schedule.yields({"source": "backfill", "status": "uploaded"})
+    assert not schedule.yields({"source": "auto", "status": "scheduled"})
+
+
+def test_compilations_of():
+    seg = {"compilations": [{"file": "a.mp4", "segments": ["s01", "s02"]}, {"file": "b.mp4", "segments": ["s02"]}]}
+    assert schedule.compilations_of("k", seg) == {"s01": ["k/comp-a"], "s02": ["k/comp-a", "k/comp-b"]}
