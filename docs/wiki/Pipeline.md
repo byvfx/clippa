@@ -79,7 +79,11 @@ A shorter stream keeps the numbers as set. This is the same scaling the
   with a publish time ([Scheduling and uploads](Scheduling-and-uploads)).
 
 Elsewhere after review: [X posts](X-posts), [TikTok](TikTok) (by hand), and `clippa rumble`,
-which prepares folders for Rumble's upload form.
+which prepares folders for Rumble's upload form (Rumble has no upload API): one per scheduled
+item under `[paths] rumble`, with the video, its cover and `upload.txt` to paste from.
+`clippa rumble <stream> --open` then opens the folder and the upload page; `clippa rumble --done
+s02 --url <link>` marks an item uploaded, `--undo s02` clears the mark, and `--status` shows
+what's ready or uploaded.
 
 ## Tightening
 
@@ -191,9 +195,11 @@ and online that the Modal app is deployed.
 `clippa pick` is for when you watched the show and know where the good bits are:
 `clippa pick <stream> --from 4:05:00 --to 4:25:00 --about "the Quartering bit"` (or
 `--at 4:50:00`, or only `--about`, which searches the stream's summary first; `--find <word>`
-lists transcript lines for free). Times are the Kick VOD's clock. The moments found join the
-stream's picks (ids `h01`...) and go through cut, meta, thumbs, Shorts and review like scored
-ones; `--dry-run` shows them without saving.
+lists transcript lines for free). Times are the Kick VOD's clock; `--clock video` reads them
+as the recording's own. The moments found join the stream's picks (ids `h01`...) and go through
+cut, meta, thumbs, Shorts and review like scored ones; `--dry-run` shows them without saving.
+`--no-run` only adds them to `candidates.json`, `--no-notify` posts no review cards to Discord,
+and `--allow-overlap` keeps a moment that overlaps an existing pick (dropped by default).
 
 ## The worker
 
@@ -202,7 +208,7 @@ first (`[worker] fast_lane`): once a stream is transcribed and scored, its picks
 Shorts are cut, written up and sent to review (roughly an hour after an 8-hour show ends), and
 only then does the worker cut the long segments and compilations, which take hours. A newer
 stream's clips go ahead of an older stream's segments. `clippa worker --status` shows each
-recording's stages.
+recording's stages. `clippa worker --once` makes one pass over the recordings, then exits.
 
 ## What reruns cost
 
@@ -214,6 +220,19 @@ recording's stages.
 otherwise keeps its scores), `cut` keeps picks
 whose in/out points are unchanged, `thumbs` keeps a cover whose cut is unchanged, and
 `weekly --render` never drafts.
+
+To redo less than a whole stage:
+
+- `clippa meta <stream> --missing` drafts only videos with no draft yet; `--captions-only`
+  rewrites the `.srt` files and re-masks the metadata text with no model call.
+- `clippa thumbs <stream> --missing` covers only videos without a cover; `--shorts` re-renders
+  only the Shorts' 9:16 covers from their clips' choices (no model call); `--photo PERSON` with
+  `--items` puts a `[thumbnail] photos` portrait on those covers ([Covers](Covers)); `--no-kitsu`
+  doesn't attach them in Kitsu. `meta` and `thumbs` take `--dry-run` for the estimate.
+- `clippa shorts <stream> --rescene` labels the scene layouts again where the model chose them
+  and re-renders the Shorts that change; `--check` prints each Short's layouts and renders nothing.
+- `clippa retake --no-sync` plans and runs the retakes from `review.json` as it is, without
+  reading Kitsu first.
 
 [Pre-shows](Pre-shows) and one-off YouTube videos take a shorter path: one whole video, no
 clips or Shorts.

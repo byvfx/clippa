@@ -21,7 +21,9 @@ recommended portrait size.
    `offline.access`). `clippa doctor` checks the scopes.
 4. **Post**: `clippa x --items <stream>/v04_t21 --dry-run` shows the file and text;
    without `--dry-run` it posts. `clippa x` lists what was posted, with links. A failed post
-   is recorded (`clippa x` shows the error) and `--items` tries it again.
+   is recorded (`clippa x` shows the error) and `--items` tries it again. A post call that
+   timed out is recorded as "unknown" and never retried, since X may have made it: check x.com,
+   then `clippa x --mark <key> posted[:url]` or `clippa x --mark <key> failed`.
 5. **Automatic** (optional): `clippa x --auto` posts approved, scheduled Shorts from streams
    that aired in the last `[x] max_age_hours` (72) and aren't on X yet, newest stream first, up
    to `max_per_24h` (6); titles saying "host(s)" are skipped. It doesn't wait for YouTube: on X a

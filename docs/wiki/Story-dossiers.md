@@ -3,14 +3,18 @@ clippa story new "Jer banned from Kick after the FDA call" --days 7 --dry-run   
 clippa story run jer-banned-kick-fda-call     # transcribe, find the moments, write the dossier
 clippa story show jer-banned-kick-fda-call    # dossier.md again (keeps hand edits)
 clippa story add <slug> <video url>...        # then: clippa story run <slug> --from triage
-clippa story status | trail <slug>
+clippa story status                           # each story's steps, transcripts, moments and cost
+clippa story trail <slug>                     # the swarm's task tree: who found what, from which search
 clippa --show kino story plan <slug>          # the edit: streams/story-<slug>/story.json (~$0.03)
 clippa story cut <slug>                       # render it, meta, thumbs, the Kitsu card
 ```
 
 A brief in, a research dossier out, then a video of it for review. The people
 the brief names (by name, nickname, alias or id, from [`clippa people`](People); `--person`
-adds one) seed the swarm with their YouTube, Kick and Odysee channels. Triage
+adds one) seed the swarm with their YouTube, Kick and Odysee channels. The window is the last
+`--days` (`[story] days`), or `--since` / `--before` YYYY-MM-DD; `--url` (repeatable) adds a video
+to transcribe whatever triage says, and `--slug` names the story (default: from the brief's words).
+Triage
 (Haiku) picks the videos worth transcribing within `--max-videos` / `--max-hours`, the people's own
 uploads first, and prints the Modal estimate; your recorded streams are linked, not transcribed
 again. Ingest transcribes on Modal (YouTube audio, Kick VOD audio, Odysee) into the archive subject
@@ -20,7 +24,8 @@ the transcript, in its own wording. The dossier (Sonnet) is a summary, a timelin
 reported / speculation, people, who said what, conflicts, coverage, gaps and angles, every line
 citing moments (M01) or sources (S01); a cite that doesn't resolve is sent back once, then the step
 fails. In `dossier.json`, `notes` and a source's `struck: true` survive a rerun. Each step is skipped
-when done; `--from` reruns one and everything after it. Files are in `paths.archive/story-<slug>/`;
+when done; `--from` reruns one and everything after it. `clippa story trail <slug>` prints the
+swarm's tasks as a tree ([Search swarm](Search-swarm)). Files are in `paths.archive/story-<slug>/`;
 nothing is uploaded until a video of it is approved.
 
 `story plan` (Sonnet) orders the moments into an edit under a show (`--show`, `[story] show`, or
@@ -28,7 +33,8 @@ the only one): a title and description, and the moments as parts with a chapter 
 each part around its quote (`[story] lead_s` / `tail_s` / `max_clip_s`, at sentence edges), drops a
 part that repeats an earlier one's words (a re-upload, your stream playing the video), merges
 overlaps and stops at `[story] max_minutes`; what it left out stays in `story.json` with
-`use: false` and a note. Edit `story.json` by hand (use, order, start/end, chapter, the lower
+`use: false` and a note. `story plan --force` plans again; the old edit is kept as
+`story.<time>.json`. Edit `story.json` by hand (use, order, start/end, chapter, the lower
 third's channel, title), then `story cut` renders it: each part from your source video on the
 share or a yt-dlp section of the original, re-encoded with the channel and date on a lower third
 and bleeped (the `[receipts]` renderer), joined into one segment of the stream `story-<slug>`
@@ -36,7 +42,8 @@ and bleeped (the `[receipts]` renderer), joined into one segment of the stream `
 lists every source with its link in the description (`[story] credit`); then thumbs and the
 Kitsu card, in an episode of its own. A retake note that trims it is planned as an edit of
 `story.json` and applied on a yes ([Review](Review#retake-plans)), or edit `story.json` by hand and
-cut again (unchanged parts aren't re-rendered). Approved, it goes out as soon as possible
+cut again (unchanged parts aren't re-rendered; `story cut --force` re-renders every part and redoes
+meta and thumbs). Approved, it goes out as soon as possible
 (`[story] publish = "asap"`), with the hourly uploads.
 
 `clippa story cut <slug> --no-review` renders the video alone (no meta, thumbs or Kitsu card), for

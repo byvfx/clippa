@@ -1,6 +1,7 @@
 A web page for running the review and the schedule. `clippa serve` serves it together
 with the background jobs (`http://localhost:8765`, `[warroom] port`); `clippa warroom
---open` runs the page on its own. It
+--open` runs the page on its own and opens it in the browser. `clippa serve --port N` and
+`clippa warroom --port N` use another port for one run. It
 shows what is live, where each stream is in the pipeline, the review queue and the upload
 schedule. Press <kbd>?</kbd> on the page for every keyboard shortcut.
 

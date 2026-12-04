@@ -94,3 +94,96 @@ def test_page_addresses_name_the_wiki():
 
     assert wiki.page("Speakers") == "https://github.com/byvfx/clippa/wiki/Speakers"
     assert wiki.page("War-room", "faces") == "https://github.com/byvfx/clippa/wiki/War-room#faces"
+
+
+def _commands():
+    """Each command path in `clippa`'s parser -> (its --flags, the flags that take a value, its
+    subcommands); the path () is `clippa` itself."""
+    import argparse
+
+    from clippa.cli import build_parser
+
+    out = {}
+
+    def walk(parser, path):
+        flags, valued, subs = set(), set(), {}
+        for a in parser._actions:
+            if isinstance(a, argparse._SubParsersAction):
+                subs.update(a.choices)
+            for o in a.option_strings:
+                if o.startswith("--"):
+                    flags.add(o)
+                    if a.nargs != 0:
+                        valued.add(o)
+        out[path] = (flags, valued, set(subs))
+        for name, sub in subs.items():
+            walk(sub, path + (name,))
+
+    walk(build_parser(), ())
+    return out
+
+
+CODE_SPAN = re.compile(r"`([^`\n]+)`")
+FENCE = re.compile(r"^```[^\n]*\n(.*?)^```", re.DOTALL | re.MULTILINE)
+INVOCATION = re.compile(r"(?:^|[\s(`'\"])clipp(?:a|er) ([^\n]*)")
+STOP = re.compile(r"\s(?:\||&&|;|>|#)\s|[;)]$")
+
+
+def _invocations(text):
+    """Every `clippa ...` (or the old `clipper ...`) in the page's code spans and blocks, as the
+    words after it, up to a pipe, `&&`, a redirect or a comment."""
+    for code in CODE_SPAN.findall(_no_blocks(text)) + [b for blk in FENCE.findall(text) for b in blk.splitlines()]:
+        for m in INVOCATION.finditer(code):
+            yield STOP.split(m.group(1))[0].split()
+
+
+def _bad_flags(words, cmds):
+    """The --flags in one invocation that neither its command nor a parent has, and a word after
+    a command group that isn't one of its commands. An invocation whose first word names no
+    command (prose like "clipper checkout") isn't checked."""
+    path, bad, skip, args = (), [], False, False
+    for i, w in enumerate(words):
+        if skip:
+            skip = False
+            continue
+        w = w.strip("[](){},.;:'\"")
+        flags, valued, subs = cmds[path]
+        if args:
+            subs = set()   # past the command's first argument: no more commands
+        if w.startswith("--"):
+            flag = w.split("=", 1)[0]
+            if "<" in flag or flag in ("--", "--help"):
+                continue
+            mine = [cmds[path[:n]] for n in range(len(path), -1, -1)]
+            if not any(flag in f for f, _, _ in mine):
+                bad.append(flag)
+            skip = "=" not in w and any(flag in v for _, v, _ in mine)
+        elif w in subs and (path or i == 0 or words[i - 1].startswith("--")):
+            path += (w,)
+        elif not path:
+            return []
+        elif subs and re.fullmatch(r"[a-z][a-z_]*", w):
+            return bad + [f"no command {' '.join(path + (w,))}"]
+        else:
+            args = True
+    return bad
+
+
+def test_wiki_flags_exist():
+    """#502: every `clippa <command> ... --flag` the wiki shows is a flag that command (or a
+    parent of it) has, so a renamed or dropped flag can't stay on a page."""
+    cmds = _commands()
+    bad = sorted({f"{name}: clippa {' '.join(words)} ({flag})"
+                  for name, text in _pages().items() for words in _invocations(text)
+                  for flag in _bad_flags(words, cmds)})
+    assert bad == []
+
+
+def test_bad_flags_reads_an_invocation():
+    cmds = _commands()
+    assert _bad_flags("review hold --off c03".split(), cmds) == []
+    assert _bad_flags("--show kino run latest --from cut".split(), cmds) == []
+    assert _bad_flags("run latest --no-such-flag".split(), cmds) == ["--no-such-flag"]
+    assert _bad_flags("checkout the branch --wat".split(), cmds) == []   # prose, not a command
+    assert _bad_flags("review load s1 --arm a".split(), cmds) == ["no command review load"]
+    assert _bad_flags("review approve c03 looks good".split(), cmds) == []

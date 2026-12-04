@@ -238,14 +238,13 @@ approve and changes nothing. Point `--config` at a copy, not at the file serve i
 
 ## Comparing two arms
 
-`clippa review load` counts what a reviewer would see from a finished run, next to that run's
-cost. It writes nothing and calls no model.
+**Not on main yet:** the command for this, `review load`, is in the draft PR
+[byvfx/clippa#380](https://github.com/byvfx/clippa/pull/380), not merged, so `clippa review` doesn't
+have it. As drafted, it counts what a reviewer would see from a finished run, next to that run's
+cost, writes nothing and calls no model; it takes streams and `--config`, `--costs`, `--arm`,
+`--json`.
 
-```bash
-clippa review load <stream...> [--config PATH] [--costs PATH] [--arm NAME] [--json]
-```
-
-`--config` on this command is that arm's `clipper.toml` alone. `clipper.local.toml` and
+`--config` on that command is that arm's `clipper.toml` alone. `clipper.local.toml` and
 `CLIPPER_*` / `CLIPPA_*` are not applied, and the header says so. `--costs` defaults to
 `[paths] costs`. `--arm` defaults to the config file's name. `--json` prints one document;
 concatenate the rows and drop each `total` to put several arms in one table.

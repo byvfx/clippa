@@ -25,7 +25,9 @@ stemming, over ~30 s windows; each hit links to the moment, a few seconds early.
 words, not meaning: "the warehouse store" won't find "Costco" (embeddings are #53). `ask`
 gets most of the way there cheaply: Haiku turns the question into up to 8 searches (synonyms,
 names, how Whisper misspells them), then reads the ~80 pooled windows and returns the ones
-that fit, strong or maybe, each with a quote, a reason and the link.
+that fit, strong or maybe, each with a quote, a reason and the link. Both take `--since` and
+`--before` (YYYY or YYYY-MM-DD) to keep to items dated in that window. `index` adds what's new
+to the index; `index --rebuild` starts it over.
 
 The transcribe `--dry-run` prices the audio at the measured GPU speed plus a fixed cost for each
 call: the download into the container, the model load and the idle time Modal bills. That is
@@ -34,11 +36,14 @@ about a minute a call (Jer's long videos 37 s, short Instagram clips 58 s, HEI d
 average. Many short items cost far more than their hours suggest: 759 clips totalling 20 h came
 to about $10.90, mostly per-call cost. An item listed without a length (an Instagram profile
 lists none before the download) isn't priced: the line says how many there are and what their
-calls alone cost at least.
+calls alone cost at least. `--gpu` and `--parallel N` set the Modal GPU and how many items run
+at once for one run (`[archive] gpu`, `parallel`).
 
 `check` downloads nothing and costs nothing: YouTube's oEmbed endpoint and Odysee's resolve say
 whether each item is alive, restricted (private, embedding off, blocked) or dead, kept in
-`links.json` with when it changed, and reruns report what died since. A dead link with a
+`links.json` with when it changed, and reruns report what died since. A rerun checks only items
+not checked in `[archive] link_recheck_days`; `--all` checks every one. `links` lists every link
+that isn't alive; `links --status dead` (or `restricted`, `alive`, `all`) lists one state. A dead link with a
 transcript is a receipt whose source is gone; `transcribe` skips dead links, except an item
 with a copy kept here (its video, or a source set aside), which it reads in place.
 
@@ -115,7 +120,7 @@ help a voice that changed (`[speakers] max_refs` keeps the last few).
 
 `clippa archive video <subject>` keeps each YouTube or HEI item's best video as `source.mp4` in
 its folder, with the caption tracks as `captions.<lang>.vtt` ([archive] `video_format`,
-`video_parallel`). A download is written under another name and renamed when complete, so an
+`video_parallel`; `--parallel N` for one run). A download is written under another name and renamed when complete, so an
 interrupted one is simply fetched again; a failure leaves `video_error.txt` and the log is
 `<subject>/video.log`. Once an HEI item's video is kept, `transcribe` takes the audio from it
 instead of fetching the stream again. No model cost; the space is about 1.4 GB an hour at 1080p.

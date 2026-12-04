@@ -53,8 +53,9 @@ Pixabay under the user OpenClipart-Vectors.
   A downloaded pack goes in whole, for example the CC0 packs from kenney.nl (speech bubbles,
   emotes):
   `clippa clipart add Downloads/kenney_emotes-pack --credit "Kenney (kenney.nl)" --licence CC0 --tag emote`.
-- `clippa clipart keep|drop <id> ...`: a dropped picture's file is deleted, and the next find
-  doesn't bring its source back. Adding it by hand brings it back.
+- `clippa clipart keep <id> ...` keeps pictures; `clippa clipart drop <id> ...` deletes a
+  picture's file, and the next find doesn't bring its source back. Adding it by hand brings it
+  back.
 
 The files and `clipart.json` are in `[paths] clipart`. A file is `<id>.<ext>`: `.png`, `.jpg`,
 `.gif`, `.webp` or `.svg`. A museum original over `[clipart] max_mb` falls back to the

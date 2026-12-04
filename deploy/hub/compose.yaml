@@ -64,5 +64,8 @@ volumes:
   tailscale-state:
     # The old project's volume, so the renamed one keeps the tailnet sign-in and the phone's
     # war room address (user, 2026-11-22). A rename of its own waits for #286's last pass.
+    # external: it belongs to no project, so compose stops warning that clipper-hub made it
+    # (#498); deploy.sh creates it on a NAS that has none yet.
     name: clipper-hub_tailscale-state
+    external: true
   tailscale-socket:

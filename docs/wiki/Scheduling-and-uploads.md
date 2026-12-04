@@ -18,6 +18,20 @@ outside the release slots.
 the worker's streams, review counts, the next releases and the month's spend (`--days N` looks
 further ahead; `--sync` reads Kitsu first).
 
+### By hand
+
+`clippa schedule` syncs review state from Kitsu (`--no-sync` uses `review.json` as it is),
+replans, and writes each changed slot's Scheduled date back to Kitsu. `--no-kitsu` skips that
+write; `--kitsu-all` checks every item's Scheduled in Kitsu, not only the changed slots. A rerun
+keeps the slots already given; `--reshuffle` places every automatic entry not uploaded yet
+afresh (pinned, pre-show and uploaded ones stay). `--dry-run` prints the plan and writes nothing,
+and `--list` lists what's coming up without a replan (`--days N`, `--json`).
+
+`clippa upload --dry-run` shows what would go up and `--limit N` caps a run.
+`clippa upload --playlists` only adds uploaded videos to playlists they're missing from, such as
+their show's (`[youtube] show_playlist`): 50 quota units each, so `--limit N` spreads a big
+catch-up over days.
+
 ## Staying current
 
 To stay current rather than build a backlog, `[schedule] stream_budget` caps each stream's

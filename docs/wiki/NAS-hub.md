@@ -85,6 +85,25 @@ there), which the laptop's `clipper-cookies` task copies from its Firefox profil
 ([Archives](Archives#keeping-the-nas-hubs-cookies-fresh)). That one job ties the NAS to the
 laptop: with the laptop off for days, signed-in pre-show grabs stop once the cookies rotate.
 
+### Deploying from another machine
+
+A second machine (the Mac, a new laptop) has no `env.local`, and the template's `TS_HOSTNAME`,
+`PUID`/`PGID`, `RENDER_GID` and `CLIPPA_DATA` are placeholders: filling in only the keys would
+ship wrong values. Start from the `.env` the NAS already runs instead. When `env.local` is
+missing and the NAS has the project, the deploy asks at a terminal whether to copy it back
+(and keeps one `CLIPPA_DATA` line); elsewhere it prints the command. By hand:
+
+```bash
+(umask 077; ssh nas 'cat clippa-hub/.env' > deploy/hub/env.local)
+(umask 077; ssh nas 'cat clippa-record/.env' > deploy/record/env.local)
+(umask 077; ssh nas 'cat clippa-claude/.env' > deploy/claude/env.local)
+```
+
+The claude container's `.env` has no `ANTHROPIC_API_KEY` (the deploy moves it to a file beside
+it): add it from the hub's `env.local` before its first deploy. `deploy/keys.sh` then compares
+the keys with this machine's own as usual. On macOS the deploys leave extended attributes out of
+the tar they send (`deploy/tarsend.sh`), so GNU tar on the NAS doesn't warn about every file.
+
 ## Day to day
 
 With `[serve] hub = "clippa-hub"`, `clippa services status|stop|restart serve|bot|worker`

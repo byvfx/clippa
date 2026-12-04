@@ -15,6 +15,11 @@ clippa investigate run jer                                   # facts --new -> le
 clippa investigate post jer [--new-thread]                   # the kept leads to Discord #investigations
 ```
 
+`facts`, `leads` and `run` take `--since` and `--before` (YYYY or YYYY-MM-DD) for the items'
+dates; `facts --limit N` reads at most N items, newest first, and `leads --max N` / `run --max N`
+keep at most N leads (`[investigate] max_leads`). `run --about` narrows its leads as `leads
+--about` does.
+
 `facts` keeps only facts whose quote is found in the item's words (in the part it was read from,
 with its numbers and any negation unchanged), and the receipt keeps his wording, so every receipt in a
 lead is something he said, linked to the moment. Each item's facts are cached

@@ -24,7 +24,8 @@ head-and-shoulders crop per person named `<Person>.jpg` (the whole picture is tr
 face, so crop out watermarks and logos), and set `[thumbnail] photos` to it (a relative
 folder is beside `clipper.toml`, like `[paths]`). The model may then
 use one for a cover's face or teaser box; `clippa thumbs <stream> --items s04 --teaser-photo
-"Hasan Piker"` sets one by hand. The [cast library](Cast-library) keeps several labelled photos
+"Hasan Piker"` sets one by hand, and `--photo "Hasan Piker"` makes it those covers' face (`--photo
+""` goes back to the frame); both re-render without a model call. The [cast library](Cast-library) keeps several labelled photos
 per person in the same folder and fills itself.
 
 Fonts: covers and Short captions use Impact and Bahnschrift, both standard on Windows (on

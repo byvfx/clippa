@@ -82,7 +82,43 @@ pinned moment on the stream's clock as well as the video's (through a Short's cu
 compilation's parts), so it cuts where you paused rather than guessing from words like "around
 when he laughs". Approved items are scheduled and
 uploaded ([Scheduling and uploads](Scheduling-and-uploads)). `clippa review status` shows the
-decisions and what's scheduled.
+decisions and what's scheduled (`--sync` reads Kitsu first).
+
+### From the command line
+
+Every button on a card has a `clippa review` command. Each one goes through the same code as the
+bot and the war room and writes the same decision to Kitsu, so it's the surface for a script, for
+[Claude on the NAS](Claude-on-the-NAS), or for a terminal when the phone is out of reach. An
+`item` is `kick-131151926/c03_t01`, or just `c03` / `s02` when only one stream has it.
+
+| Command | Does |
+|---|---|
+| `clippa review list [stream]` | items waiting for a decision, with Kitsu links and previews; `--all` every item, `--no-sync` skips reading Kitsu, `--json` |
+| `clippa review approve item [text]` | approve, with an optional comment |
+| `clippa review reject item [text]` | reject, with the reason |
+| `clippa review changes item text` | a retake note: a [plan](#retake-plans) follows, as from any other surface |
+| `clippa review reopen item` | back to waiting for approval |
+| `clippa review hold item` | keep it out of the schedule; `--off` releases it |
+| `clippa review pin item "YYYY-MM-DD HH:MM"` | pin a release time (a date alone works); `--clear` unpins |
+| `clippa review retitle item text` | a new YouTube title; a video that's up is renamed on YouTube too |
+| `clippa review thumbtext item text` | new words on the cover |
+| `clippa review description item text` | a new description, without its hashtag line |
+| `clippa review hashtags`, `tags`, `playlist` `item text` | the hashtags closing the description, the YouTube tags, the playlist |
+
+`description`, `hashtags`, `tags` and `playlist` also take `--file F` (`-` reads stdin) for text
+that's awkward to quote.
+
+What the command line can't do yet: answer a retake plan (Apply, Change it, Cancel), Undo a
+retake, or Make it a retake. Those are on the war room, Discord, Kitsu replies and
+[Clippa chat](Clippa-messenger). `clippa retake` plans the notes that are waiting (`--items c03
+--comment "..."` tries a note of your own, `--dry-run` shows the plan and changes nothing), but its
+answers come from those surfaces. The agent tools (#365) are where they'd land.
+
+`clippa review publish <stream>` sends a stream's previews to Kitsu and posts its cards
+(`--no-notify` skips Discord, `--only shorts` sends one kind, `--force` sends unchanged items as
+new revisions). The worker runs it as its last stage; don't run it by hand without a reason.
+`clippa review notify <stream>` posts the cards again: `--items c01,s02` only those, `--force`
+reposts ones already posted.
 
 ## Pre-flight checks
 
@@ -195,4 +231,6 @@ The bot also DMs you when something needs you (`[notify]`): a stream ready for r
 upload failing, a stage failing after its retries, recorder trouble, the streams share
 filling up, a daily digest at 09:00, and the morning [checkup](Checkup) report. Quiet hours
 (00:00-08:00) hold them until morning. `clippa alert test` sends a test DM; `clippa alert
-digest` prints the digest; `clippa alert send "text"` queues one of your own.
+digest` prints today's digest (`--send` DMs it now too); `clippa alert send "text"` queues one of
+your own (`-` or no text reads it from stdin). Its kind is `checkup` unless `--kind` names
+another kind (a kind left out of `[notify] kinds` isn't sent).

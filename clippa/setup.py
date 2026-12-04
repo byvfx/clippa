@@ -593,7 +593,7 @@ def step_machine(cfg: dict, st: dict, ask: Ask) -> None:  # noqa: C901
 
     if not shutil.which("ffmpeg"):
         raise ClipperError("ffmpeg isn't on PATH: run deploy/bootstrap (or winget install Gyan.FFmpeg / "
-                         "brew install ffmpeg), open a new terminal, then clippa setup --step machine")
+                         "brew install ffmpeg-full), open a new terminal, then clippa setup --step machine")
     if control_only(roles) and cfg["serve"]["hub"] and not (cfg["serve"]["url"] or "").strip():
         say("serve runs on the hub, so the war room is at its tailnet address (" + wiki.page("Phone-access") + ").")
 

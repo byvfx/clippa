@@ -185,7 +185,8 @@ It needs `OPENROUTER_API_KEY`, or the key file at `[paths] openrouter_key`
 (`secrets/openrouter_secret.txt` when that path is the default). The GitHub workflow uses
 the repo secret `OPENROUTER_API_KEY`. `clippa codereview` prints the review and posts
 nothing; `clippa codereview --dry-run` shows what would be sent and its cost; `--pr N` posts it
-(with `GITHUB_TOKEN` set). To try another model, set `CLIPPER_CODEREVIEW_REVIEWER` (e.g.
+(with `GITHUB_TOKEN` set, on `--repo owner/name` or `$GITHUB_REPOSITORY`). `--base` (default
+`origin/main`) and `--head` (default `HEAD`) choose what is compared. To try another model, set `CLIPPER_CODEREVIEW_REVIEWER` (e.g.
 `openrouter:openai/gpt-5.6-sol-pro`). Check each finding against the code.
 
 Why Grok: on 2026-11-09, 13 models reviewed the same commit of PR #191 (about 88k tokens in).

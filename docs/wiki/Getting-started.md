@@ -50,23 +50,28 @@ late releases and sign-ins that are gone or expiring. Below that: the services' 
 recording's show, date and stages, review counts, the next releases and the month's spend.
 Streams older than a week with nothing waiting are left out (`--all` lists them); `--json`
 prints the same as data. Behind it:
-`clippa doctor --role gpu|serve|bot|nas` (this machine's setup), `clippa worker --status`,
+`clippa doctor --role gpu|serve|bot|nas|agent|claude|control` (this machine's setup; [Roles and services](Roles-and-services#logs-and-alerts) says which is which), `clippa worker --status`,
 `clippa review status` (decisions and what's scheduled) and `clippa costs` ([Costs](Costs)).
 
 ## Stop and restart
 
 `clippa serve`, the bot and the worker run as containers on the NAS:
-`clippa services status|stop|restart serve|bot|worker` runs `docker compose` there, and code
+`clippa services status|stop|restart serve|bot|worker|all` runs `docker compose` there (`all` is
+the worker, serve and the bot), and code
 changes go out with `bash deploy/hub/deploy.sh` ([Roles and services](Roles-and-services#services),
 [NAS hub](NAS-hub)). Serve and the bot run unattended only through compose (`deploy/hub`, any
 Docker host); only a GPU worker on Windows can be a scheduled task instead
 (`deploy\worker\worker-task.ps1`, which `clippa services` drives when `[serve] hub` is unset). The recorder is its own container on the NAS:
-`bash deploy/record/deploy.sh`, only when no show is live (a restart starts a new recording part).
+`bash deploy/record/deploy.sh`, only when no show is live (a restart starts a new recording part);
+`clippa services status recorder` shows it, but a stop or restart of it has to be named on its own.
 
 ## When something breaks
 
-The bot DMs you (`[notify]`, see [Review](Review)); logs are in `logs/` (`serve.log`,
-`bot.log`, `worker.log`); `clippa doctor` prints a fix for each problem it finds. `clippa
+The bot DMs you (`[notify]`, see [Review](Review)). A failed stage's own output is in
+`streams/<id>/run_<stage>.log`, the first place to look. Serve and the bot also write
+`logs/serve.log` and `logs/bot.log`; the worker and the recorder log to the console only, so on
+the NAS that's `ssh nas 'cd clippa-hub && docker compose logs worker'` (`clippa-record` and
+`recorder` for the recorder). `clippa doctor` prints a fix for each problem it finds. `clippa
 checkup` finds the quiet ones: a stuck stage, a service that stopped, a late upload
 ([Checkup](Checkup)).
 
@@ -77,7 +82,7 @@ one explained. A flag means the same thing wherever it appears: `--items s02,c03
 (the old `--ids`, `--keys`, `--item` and `--segments` still work), times are `H:MM:SS`, `H:MM`
 or seconds, `--dry-run` changes nothing and says what would happen, `--force` redoes what is
 already done, and `--no-sync` skips the Kitsu read. Two are command-specific: `--from` is a
-stage on `run` and `story run` but a time on `pick` and `preshow fetch`, and `--limit N` caps
+stage on `run` and `story run` but a time on `pick`, `preshow fetch` and `broll add`, and `--limit N` caps
 only `upload` and the `archive` and `investigate` commands.
 Flags for different jobs on one command (`upload --links` and `--next`, say) are refused together.
 
@@ -97,5 +102,12 @@ clippa completion powershell > $HOME\clipper-completion.ps1
 Add-Content $PROFILE '. $HOME\clipper-completion.ps1'
 ```
 
-(bash: `clippa completion bash > ~/.clipper-completion.bash` and source it from `~/.bashrc`.)
-A long `clippa run` logs "stage 4 of 15" as each stage starts.
+(bash: `clippa completion bash > ~/.clipper-completion.bash` and source it from `~/.bashrc`.
+zsh, the Mac's own shell, loads the same bash script; in `~/.zshrc`:)
+
+```bash
+autoload -U +X compinit && compinit && autoload -U +X bashcompinit && bashcompinit
+source ~/.clipper-completion.bash
+```
+
+A long `clippa run` logs "stage 4 of 16" as each stage starts.

@@ -21,6 +21,13 @@ Developing#releases.
 - 12-03: `[schedule] backfill` (off by default) fills slots left empty with well-scored items that went
   over budget or stale: Shorts 6+, segments 4+, streams up to 45 days old (#483; wiki
   Scheduling-and-uploads#backfill).
+- 12-03: A deploy from a Mac no longer prints a `tar: Ignoring unknown extended header keyword` line
+  for every file, nor compose's warning about the tailscale volume. A deploy from a machine with no
+  `env.local` yet offers to copy back the `.env` the NAS runs (wiki NAS-hub#deploying-from-another-machine).
+  `deploy/bootstrap.sh` on a Mac installs `ffmpeg-full`, whose subtitles filter Short captions need (#498).
+- 12-03: The wiki names every `clippa review` decision command (Review#from-the-command-line), the
+  `alert` flags, and the subcommands and flags that were on no page; a test fails on a wiki
+  `clippa ...` line whose command or flag doesn't exist (#500, #501, #502).
 
 ## 0.5.0 (2026-12-02)
 

@@ -19,4 +19,5 @@ and a "THEN / date" card before each clip carry the read (`[narrate] voice_id`, 
 edit any line in receipts.json and `cut` re-voices only that one. Every part is normalized to
 `[receipts] lufs`. It needs `ELEVENLABS_API_KEY` ([Character pieces](Character-pieces#narration-voice-elevenlabs)) only when there is a
 script. Nothing is scheduled or made public: the
-upload stays private until someone changes it in Studio, and sending it on is up to you.
+upload stays private until someone changes it in Studio, and sending it on is up to you. A
+second `receipts upload` is refused while a copy is up; `--again` uploads another.

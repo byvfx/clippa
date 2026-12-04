@@ -246,7 +246,9 @@ def check_ffmpeg(cfg: dict, role: str) -> None:
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
             fail("ffmpeg", f"{tool} not on PATH",
-                 "Windows: winget install Gyan.FFmpeg; macOS: brew install ffmpeg; Linux: apt install ffmpeg")
+                 "Windows: winget install Gyan.FFmpeg; macOS: brew install ffmpeg-full, then put "
+                 "\"$(brew --prefix ffmpeg-full)/bin\" first on PATH (bash deploy/bootstrap.sh does both); "
+                 "Linux: apt install ffmpeg")
             return
     ver = run(["ffmpeg", "-hide_banner", "-version"]).stdout.splitlines()[0]
     ok("ffmpeg", ver[:80])

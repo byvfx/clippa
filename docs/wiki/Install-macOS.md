@@ -1,4 +1,5 @@
-Same steps with `brew install uv ffmpeg` and `uv sync --extra mac`, then set these
+Same steps with `brew install uv ffmpeg-full` (keg-only: put `$(brew --prefix ffmpeg-full)/bin` first on
+PATH; Homebrew's plain `ffmpeg` has no libass for Short captions) and `uv sync --extra mac`, then set these
 per machine (env vars, so the shared clipper.toml stays as it is):
 ```bash
 export CLIPPER_TRANSCRIBE_BACKEND=mlx          # mlx-whisper on the Apple GPU

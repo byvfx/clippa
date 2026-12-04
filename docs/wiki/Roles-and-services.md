@@ -43,7 +43,9 @@ cards get posted then).
 
 ## Logs and alerts
 
-Logs go to `logs\` (`serve.log`, `bot.log`, `worker.log`). The bot DMs you when something needs
+Serve and the bot log to `logs/` (`serve.log`, `bot.log`); the worker and the recorder log to
+the console, which on the NAS is `docker compose logs worker` in `clippa-hub` (`recorder` in
+`clippa-record`), and each stage of a stream writes `streams/<id>/run_<stage>.log`. The bot DMs you when something needs
 you ([Review](Review), "Alerts"). `clippa doctor --role gpu|serve|bot|nas|agent|claude|control` checks a machine
 (`agent` and `claude` are the same check)
 and prints a fix for each problem. `clippa status` is the one screen: what needs you first,

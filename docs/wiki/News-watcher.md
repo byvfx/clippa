@@ -27,7 +27,8 @@ to Discord. Only headlines, a short snippet and the link are stored (`[paths] ne
    channel by id instead; with both empty, news goes to the review channel (in a forum, one "News" post).
 3. **Try it**: `clippa news check --no-judge` fetches and matches with no model call;
    `clippa news check` also rates the matches (`[news] judge_model`, Haiku: about $0.004 for
-   30 headlines) and `clippa news list` shows the stories. `clippa news feeds` shows each
+   30 headlines) and `clippa news list` shows the stories of the last 3 days (`--days N`,
+   `--person NAME` for one person's, `--all` with the dismissed ones too). `clippa news feeds` shows each
    source's last fetch and error.
 4. **Automatic**: set `[news] check_minutes = 30` and restart serve (it checks; the bot posts). It posts at most
    `max_posts` (5) new stories a check, the shows' own people first; "maybe" ones too while
@@ -40,7 +41,7 @@ to Discord. Only headlines, a short snippet and the link are stored (`[paths] ne
    why. `[news] preshow_minutes` (60) before a show's usual start (learned from the last three
    weeks of streams; once a day per show) the bot lists that day's stories for it with a
    Context button that previews and adds them.
-5. **Command line**: `clippa news search "Ethan Klein"`, `clippa news dismiss 12`,
+5. **Command line**: `clippa news search "Ethan Klein"` (the last 7 days; `--days N`), `clippa news dismiss 12`,
    `clippa news context 12 --show kino`.
 
 The bot and the worker must see the same `[paths] news` folder; on two machines, put it on the

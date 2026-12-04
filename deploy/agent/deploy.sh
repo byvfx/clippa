@@ -33,6 +33,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 source "$HERE/../mainguard.sh"
+source "$HERE/../tarsend.sh"   # pack_dir: no Mac xattrs in the tar (#498)
 require_main "$ROOT" deploy/agent/deploy.sh "$FORCE"
 
 if [ "$ENV_LOCAL" != "$HERE/env.local" ] && [ ! -f "$ENV_LOCAL" ]; then
@@ -40,6 +41,7 @@ if [ "$ENV_LOCAL" != "$HERE/env.local" ] && [ ! -f "$ENV_LOCAL" ]; then
     exit 1
 fi
 need_env "$ROOT" "$ENV_LOCAL" deploy/agent/env.local   # a worktree of main: the main checkout's, by --env
+[ -f "$ENV_LOCAL" ] || env_from_nas "$HOST" "$DIR" "$ENV_LOCAL" || true   # another machine: the NAS's own .env (#498)
 if [ ! -f "$ENV_LOCAL" ]; then
     cp "$HERE/env.template" "$ENV_LOCAL"
     chmod 600 "$ENV_LOCAL"
@@ -82,7 +84,7 @@ mv "$TMP/env.new" "$TMP/.env"
 
 ssh "$HOST" "test -f '$DATA/clipper.toml'" \
     || { echo "no $DATA/clipper.toml on $HOST: the config lives there (see the NAS-hub wiki page)" >&2; exit 1; }
-tar -C "$TMP" -czf - . | ssh "$HOST" "mkdir -p '$DIR' '$ADIR/repo' '$ADIR/home' && rm -rf '$DIR/src' \
+pack_dir "$TMP" | ssh "$HOST" "mkdir -p '$DIR' '$ADIR/repo' '$ADIR/home' && rm -rf '$DIR/src' \
     && tar -C '$DIR' -xzf - && chmod 600 '$DIR/.env' '$DIR/openrouter_key' && chmod 700 '$ADIR/home'"
 ssh "$HOST" "cd '$DIR' && ${HUB_SUDO:-} docker compose build --build-arg OPENCODE_BUILD=$(date +%F)"
 ssh "$HOST" "cd '$DIR' && ${HUB_SUDO:-} docker compose up -d --remove-orphans && ${HUB_SUDO:-} docker compose ps"

@@ -18,6 +18,7 @@ REPO=https://github.com/mathbou/docker-cgwire.git
 REF=8e9c393d170ac515afb947b6068e6221dc854c16   # pinned; bump deliberately
 HERE=$(cd "$(dirname "$0")" && pwd)
 ENV_LOCAL=$HERE/env.local
+source "$HERE/../tarsend.sh"   # pack_dir: no Mac xattrs in the tar (#498)
 
 if [ ! -f "$ENV_LOCAL" ]; then
     rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-32}"; }
@@ -33,7 +34,7 @@ git clone -q "$REPO" "$TMP/src"
 git -C "$TMP/src" checkout -q "$REF"
 cp "$ENV_LOCAL" "$TMP/src/env.clipper"
 
-tar -C "$TMP/src" --exclude=.git -czf - . \
+pack_dir "$TMP/src" --exclude=.git \
     | ssh "$HOST" "mkdir -p '$DIR' && tar -C '$DIR' -xzf - && chmod 600 '$DIR/env.clipper'"
 ssh -tt "$HOST" "cd '$DIR' && ${KITSU_SUDO:-} bash build.sh -e=\"\$PWD/env.clipper\""
 

@@ -14,7 +14,8 @@ ahead of the thumbnail stage's frames. A machine without the `faces` extra must 
    from OpenCV's model zoo, MIT and Apache-2.0) download on the first scan into `[paths]
    faces/models`, checked against pinned hashes.
 2. `clippa faces <stream>` writes `faces.json` and `faces/F01.jpg`... one contact sheet per
-   group of faces, biggest first. Groups that aren't people (game characters, puppets, a
+   group of faces, biggest first. A rerun reuses the first scan; `--rescan` scans the keyframes
+   again. Groups that aren't people (game characters, puppets, a
    poster on the wall) are fine to leave unnamed.
 3. Name the regulars once from the sheets: `clippa faces <stream> --name F01=Andy --name
    F03=Jer --enroll` keeps them in `[paths] faces/known.json`, one file for every show. Later
