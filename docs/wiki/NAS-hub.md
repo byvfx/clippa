@@ -99,8 +99,9 @@ missing and the NAS has the project, the deploy asks at a terminal whether to co
 (umask 077; ssh nas 'cat clippa-claude/.env' > deploy/claude/env.local)
 ```
 
-The claude container's `.env` has no `ANTHROPIC_API_KEY` (the deploy moves it to a file beside
-it): add it from the hub's `env.local` before its first deploy. `deploy/keys.sh` then compares
+The claude container's `.env` has no `ANTHROPIC_API_KEY`, and the agent's none of
+`OPENROUTER_API_KEY` (each deploy moves its key to a file beside the `.env`): the copy-back adds an
+empty line for it, which the key check fills from this machine's own (or fill it in by hand). `deploy/keys.sh` then compares
 the keys with this machine's own as usual. On macOS the deploys leave extended attributes out of
 the tar they send (`deploy/tarsend.sh`), so GNU tar on the NAS doesn't warn about every file.
 

@@ -41,7 +41,7 @@ if [ "$ENV_LOCAL" != "$HERE/env.local" ] && [ ! -f "$ENV_LOCAL" ]; then
     exit 1
 fi
 need_env "$ROOT" "$ENV_LOCAL" deploy/agent/env.local   # a worktree of main: the main checkout's, by --env
-[ -f "$ENV_LOCAL" ] || env_from_nas "$HOST" "$DIR" "$ENV_LOCAL" || true   # another machine: the NAS's own .env (#498)
+[ -f "$ENV_LOCAL" ] || env_from_nas "$HOST" "$DIR" "$ENV_LOCAL" OPENROUTER_API_KEY || true   # another machine: the NAS's own .env (#498)
 if [ ! -f "$ENV_LOCAL" ]; then
     cp "$HERE/env.template" "$ENV_LOCAL"
     chmod 600 "$ENV_LOCAL"

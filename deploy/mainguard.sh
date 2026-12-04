@@ -66,13 +66,17 @@ need_env() {
     return 0
 }
 
-# env_from_nas <ssh host> <compose dir on the NAS> <env.local>
+# env_from_nas <ssh host> <compose dir on the NAS> <env.local> [KEY ...]
 #   A machine with no env.local yet (a second laptop, the Mac): the template's PUID/PGID,
 #   RENDER_GID, TS_HOSTNAME and CLIPPA_DATA are placeholders, so filling in only the keys ships
 #   wrong values. When the NAS already runs this project, offer to copy back the .env it runs
 #   (#498). At a terminal it asks; otherwise it prints the command and leaves it. 0 when copied.
+#   Each KEY is one the deploy moves out of .env into a file on the NAS (the claude container's
+#   ANTHROPIC_API_KEY, the agent's OPENROUTER_API_KEY), so the copy lacks it: an empty KEY= line
+#   goes in, which check_keys then fills from this machine's own (DEPLOY_KEYS=sync, or at a prompt).
 env_from_nas() {
-    local host=$1 dir=$2 env_local=$3 yn data
+    local host=$1 dir=$2 env_local=$3 yn data key
+    shift 3
     [ ! -f "$env_local" ] || return 1
     ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" "test -f '$dir/.env'" 2>/dev/null || return 1
     if [ ! -t 0 ]; then
@@ -92,5 +96,11 @@ env_from_nas() {
     rm -f "$env_local.tmp"
     chmod 600 "$env_local"
     echo "copied $host:$dir/.env to $env_local" >&2
+    for key in "$@"; do
+        grep -q "^$key=." "$env_local" && continue
+        grep -q "^$key=" "$env_local" || printf '%s=\n' "$key" >> "$env_local"
+        echo "  $key isn't in the NAS's .env (the deploy keeps it in a file there): this machine's own" \
+             "value is copied in at the key check, or fill it in $env_local" >&2
+    done
     return 0
 }

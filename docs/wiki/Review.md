@@ -112,8 +112,10 @@ that's awkward to quote.
 What the command line can't do yet: answer a retake plan (Apply, Change it, Cancel), Undo a
 retake, or Make it a retake. Those are on the war room, Discord, Kitsu replies and
 [Clippa chat](Clippa-messenger). `clippa retake` plans the notes that are waiting (`--items c03
---comment "..."` tries a note of your own, `--dry-run` shows the plan and changes nothing), but its
-answers come from those surfaces. The agent tools (#365) are where they'd land.
+--comment "..."` tries a note of your own), but its answers come from those surfaces. `--dry-run`
+makes no cut and stores no plan, but it isn't free or read-only: each plan is a model call (about
+$0.02), and it reads Kitsu first, which updates `review.json` and can carry over cover-word edits
+made there; add `--no-sync` to use `review.json` as it is. The agent tools (#365) are where they'd land.
 
 `clippa review publish <stream>` sends a stream's previews to Kitsu and posts its cards
 (`--no-notify` skips Discord, `--only shorts` sends one kind, `--force` sends unchanged items as
