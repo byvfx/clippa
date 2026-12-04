@@ -447,8 +447,7 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
                      if it.get("expires")
                      else f"no free {kind} slot in {sc['horizon_days']} days"} for it in rest]
     if sc["backfill"]:
-        skipped = backfill(p, items, skipped, all_slots, sc, now, now + lead, reshuffle,
-                           waiting={it["key"] for it in queue["compilation"]})
+        skipped = backfill(p, items, skipped, all_slots, sc, now, now + lead, reshuffle)
     keep_platforms(p, platforms, skipped)
     return p.entries, skipped
 
@@ -603,24 +602,30 @@ def leftover(it: dict, now: datetime) -> bool:
 
 
 def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[tuple[datetime, str]],
-             sc: dict, now: datetime, after: datetime, reshuffle: bool,
-             waiting: set[str] = frozenset()) -> list[dict]:
+             sc: dict, now: datetime, after: datetime, reshuffle: bool) -> list[dict]:
     """4. Slots still free after everything current go to leftovers that scored well (#483):
     Shorts and clips at backfill_min_short or more by Kitsu Score, segments at
     backfill_min_segment or more by their model score (none: left out), from streams no
     older than backfill_max_age_days (0: any age). Best score first, then the newest stream;
     shows take turns with mix_shows. A slot given on an earlier run is kept while it is
     still ahead and the item still qualifies. A segment in a compilation that has a slot, had
-    one on the last plan, or is waiting for one (`waiting`: past after_segments, no slot yet)
-    stays out: the compilation goes on without it. The keys are global ([schedule] only).
+    one on the last plan, or may still get one (approved, current, none of its segments
+    rejected or gone from review) stays out: the compilation goes on without it. The keys are global ([schedule] only).
     Returns skipped without the ones placed; one still waiting gets "backfill": "no free slot"."""
     floor = {"clip": sc["backfill_min_short"], "short": sc["backfill_min_short"],
              "segment": sc["backfill_min_segment"]}
     oldest = now - timedelta(days=sc["backfill_max_age_days"]) if sc["backfill_max_age_days"] else None
-    # A compilation that has or had a slot (it may be up, or only lose it for a run), or waits
-    # for one, goes on without the segments it let go: they stay out, or they'd go out twice.
+    # A compilation that has or had a slot (it may be up, or only lose it for a run), or may
+    # still get one, goes on without the segments it let go: they stay out, or they'd go out
+    # twice. One with a segment rejected or gone from review is blocked for good: it holds none.
+    known = {it["key"] for it in items} | {s["key"] for s in skipped}
+    gone = {s["key"] for s in skipped if s["reason"] == "rejected"}
+    live = {it["key"] for it in items if it["kind"] == "compilation" and not it.get("bad")
+            and not it.get("over") and current(it, now)
+            and not any(k in gone or k not in known for k in it.get("segment_keys", []))}
+
     def slotted(key: str) -> bool:
-        return key in p or key in p.old or key in waiting
+        return key in p or key in p.old or key in live
     in_comp = {k for it in items if it["kind"] == "compilation" and slotted(it["key"])
                for k in it.get("segment_keys", [])}
     pool = [it for it in items
@@ -647,12 +652,12 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
         if pick:
             queue[kind].remove(pick)
             p.place(pick, when, "backfill")
-    waiting = {it["key"] for q in queue.values() for it in q}
+    left = {it["key"] for q in queue.values() for it in q}
     out = []
     for s in skipped:
         if s["key"] in p:
             continue
-        out.append({**s, "backfill": "no free slot"} if s["key"] in waiting else s)
+        out.append({**s, "backfill": "no free slot"} if s["key"] in left else s)
     return out
 
 

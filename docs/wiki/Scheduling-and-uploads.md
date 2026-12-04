@@ -42,7 +42,7 @@ first, the newest stream breaking ties, the shows taking turns. They show in the
 `backfill`, keep their slot on the next run while they still qualify, and give it up to anything
 current that wants it before they're uploaded: the war room shows their slots as open, so a pin
 can take one. Compilations are never backfilled, nor a segment whose compilation has a slot or
-is waiting for one (its content is out, or will be). An item backfill would still take stays under
+may still get one (its content is out, or will be; one with a segment rejected never will). An item backfill would still take stays under
 "Not going out" in the war room, marked "waiting for a backfill slot". Nothing goes out before its Kick-first wait. These keys are read from
 `[schedule]` only, not from a show's or a stream's own config.
 

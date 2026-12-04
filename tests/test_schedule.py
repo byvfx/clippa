@@ -458,6 +458,10 @@ def test_a_waiting_backfill_says_so(tmp_path):
 def test_a_compilation_blocked_for_good_doesnt_hold_its_segments(sc):
     sc = bf(sc, compilation_days=["sat"])
     items = [item("s/b", score=1, budget=0, backfill_score=8),                 # over, never stale
-             item("s/comp", "compilation", segment_keys=["s/b", "s/held"])]    # s/held: not approved
-    _, skipped, when = plan(items, sc)
-    assert "s/b" in when and skipped["s/comp"] == "a segment has no slot yet"
+             item("s/comp", "compilation", segment_keys=["s/b", "s/x"])]
+    for reason, goes in (("rejected", True), ("pending", False), ("hold", False)):
+        placed, _ = schedule.plan([dict(it) for it in items], [{"key": "s/x", "reason": reason}], {}, {},
+                                  sc, TZ, NOW, START, reshuffle=False)
+        assert ("s/b" in placed) is goes, reason
+    placed, _ = schedule.plan([dict(it) for it in items], [], {}, {}, sc, TZ, NOW, START, reshuffle=False)
+    assert "s/b" in placed                                                     # s/x gone from review

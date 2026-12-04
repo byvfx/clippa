@@ -589,10 +589,6 @@ def replan(cfg: dict, item: Item, action: str, row: dict, via=None) -> tuple[dic
     if row["decision"] == "approved":
         if row["hold"]:
             return row, "held, not scheduled"
-        from .schedule import BACKFILL_WAIT
-
-        if BACKFILL_WAIT in row.get("dropped", ""):
-            return row, f"let go, {row['dropped'].replace('; ', ' (', 1)})"
         return row, f"not going out: {row['dropped']}" if row.get("dropped") else "no free slot yet"
     return row, ""
 
