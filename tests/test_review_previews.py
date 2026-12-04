@@ -178,3 +178,42 @@ def test_a_failed_upload_leaves_no_empty_revision(tmp_path):
             review.upload_preview(SimpleNamespace(task=task), {"id": "t1"}, {"id": "wfa"},
                                   "", f, False)
         assert task.calls == ["comment", "preview"] + ["upload"] * uploads + ["remove"]
+
+
+def _stub_publish(monkeypatch, keys_in_stream):
+    """review.publish with every Kitsu and ffmpeg step stubbed; returns what reached each step."""
+    seen = {}
+    monkeypatch.setattr(review, "for_stream", lambda cfg, sdir: cfg)
+    monkeypatch.setattr(review, "items", lambda sdir, kinds, cfg: [{"key": k} for k in keys_in_stream])
+    monkeypatch.setattr(review, "render_previews", lambda sdir, cfg, todo: seen.update(rendered=[i["key"] for i in todo]))
+    gazu = SimpleNamespace(task=SimpleNamespace(get_task_status_by_short_name=lambda s: {}),
+                           shot=SimpleNamespace(get_episode_by_name=lambda p, n: {"id": "ep"}))
+    monkeypatch.setattr(review, "connect", lambda rc: gazu)
+    monkeypatch.setattr(review, "ensure_project", lambda g, name: ({}, {}))
+    monkeypatch.setattr(review, "project_name", lambda cfg: "p")
+    monkeypatch.setattr(review, "episode_name", lambda sdir, rc, tz: "e")
+
+    def push(gazu, sdir, rc, proj, ep, types, wfa, todo, force):
+        seen["pushed"] = [i["key"] for i in todo]
+        return {i["key"]: {} for i in todo}, seen["pushed"], []
+
+    monkeypatch.setattr(review, "push_previews", push)
+    monkeypatch.setattr(review, "fill_columns", lambda g, p, shown, state, path: state)
+    monkeypatch.setattr(review, "make_playlists", lambda *a: None)
+    monkeypatch.setattr(review, "attach_thumbnails", lambda sdir, cfg, g, keys=None: seen.update(covers=keys))
+    return seen
+
+
+def test_publish_with_keys_touches_only_those_items(tmp_path, monkeypatch):
+    """A retake of one Short on an old stream whose previews were pruned re-encoded every
+    segment's preview and put each back in Kitsu as a new revision (hand test, 2026-12-03):
+    publish(keys=...) checks, renders and sends only those items; covers are attached as
+    before (only the changed ones go up), so a clip's re-picked cover reaches its Shorts too."""
+    cfg = {"review": {"include": ["segments", "shorts"], "checks": False, "host": "h"},
+           "schedule": {"timezone": "UTC"}, "thumbnail": {"kitsu": True}}
+    seen = _stub_publish(monkeypatch, ["s04_a", "s06_b", "v06_w11", "comp-x"])
+    assert review.publish(tmp_path, cfg, keys=["v06_w11", "comp-x"]) == ["v06_w11", "comp-x"]
+    assert seen == {"rendered": ["v06_w11", "comp-x"], "pushed": ["v06_w11", "comp-x"], "covers": None}
+    seen = _stub_publish(monkeypatch, ["s04_a", "v06_w11"])
+    review.publish(tmp_path, cfg)   # no keys: the whole stream, as the review stage does
+    assert seen["rendered"] == ["s04_a", "v06_w11"] and seen["covers"] is None

@@ -1645,7 +1645,8 @@ def publish_retake(cfg: dict, sdir: Path, key: str, entry: dict) -> None:
     summary = entry.get("summary") or "; ".join(done)
     gazu = review.connect(cfg["review"])
     before = st.get("revision")
-    review.publish(sdir, cfg)
+    # only what this retake made: the item and the videos it re-cut, never the whole stream
+    review.publish(sdir, cfg, keys=[key, *entry.get("videos", [])])
     st = jsonstate.read(sdir / "review_state.json", {})[key]
     text = (f"{review.NOTE_PREFIX} Retake applied: {summary}\n"
             + "\n".join(f"- {d}" for d in done)
