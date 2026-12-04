@@ -241,10 +241,14 @@ the callback's OSError), so don't chase it again.
   The Pi Durable spike (#495, v0.6.0, after #365 step 2) tries Pi Durable as this container's runtime instead of
   OpenCode, and its go/no-go should inform the phone bridge call.
 - **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
-  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 47d05c6
-  (deployed 12-03 from the Mac); the hardening pass (#497) is at step 1, the user's hand test. #498 and #500-#502 are
-  in PR fix/hardening-docs-deploy; `tests/test_wiki.py::test_wiki_flags_exist` now fails on a wiki `clippa` line whose
-  command or flag doesn't exist. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
+  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 7a07e41
+  (deployed 12-03 from the Mac, #506 in it; #505, merged at 360852f, is not deployed yet: it only drops the tailscale
+  volume warning). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
+  `v06`; Kitsu reply, Clippa chat, "Make it a retake", a story trim and a Short's cover are still to try. Its tickets:
+  #507 (p1: a trim ignores the seconds asked for and Change it can't correct it), #508-#515. v06 is **held** and has a
+  plan still waiting (`result: proposed`; the Discord Cancel was lost in a gateway outage): keep it held, Cancel it
+  before the next round. #498 and #500-#502 merged in #505; `tests/test_wiki.py::test_wiki_flags_exist` fails on a wiki
+  `clippa` line whose command or flag doesn't exist. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
   is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);
   the nightly checkup is on (`CHECKUP_AT=08:30`).
 - Delete the merged branch `feat/retake-one-video` on origin (#488's; the agent's delete was refused). `uv lock` warns that
