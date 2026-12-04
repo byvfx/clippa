@@ -658,7 +658,8 @@ def test_a_summary_with_seconds_the_trim_does_not_make_is_not_shown(stream, monk
     p = dict(PLAN, summary="End 1 s earlier, at 159.0 s (the nearest line).", trim={"start_s": 100.0, "end_s": 158.0})
     words = retake.settle_plan(cfg, sdir, ST, ROW, p)
     assert p["summary"] == "" and p["summary_dropped"].startswith("End 1 s") and words[0].startswith("Ends 2.0 s earlier")
-    for ok in ("End 2 s earlier.", "End 2 seconds earlier, at 158.0 s; the start stays at 100 s.", "Trim the tail."):
+    for ok in ("End 2 s earlier.", "End 2 seconds earlier, at 158.0 s; the start stays at 100 s.", "Trim the tail.",
+               "End 2.6 s earlier on the laugh."):   # a rounded move isn't a contradiction
         p = dict(PLAN, summary=ok, trim={"start_s": 100.0, "end_s": 158.0})
         retake.settle_plan(cfg, sdir, ST, ROW, p)
         assert p["summary"] == ok and "summary_dropped" not in p
@@ -673,3 +674,10 @@ def test_a_replan_that_cuts_where_the_last_plan_did_says_so(stream, monkeypatch)
     assert h["words"] == ["Starts 6.0 s later (at 1:46 in the stream)", "Runs 0:54 instead of 1:00",
                           "The same cut as the last plan"]
     assert retake.same_cut(["Title: X"], {"window": None}, {"window": None}) == ["Title: X"]
+
+
+def test_a_short_grown_past_what_was_asked_says_why():
+    words = retake.trim_words((100.0, 130.0), (96.0, 111.0), {"start_s": 100.0, "end_s": 110.0}, short=True)
+    assert words[-1] == ("Runs 0:15 instead of 0:30; starts 4.0 s earlier than asked and ends 1.0 s later than asked, "
+                         "at a clean cut between words, within a Short's length limits")
+    assert retake.summary_agrees("Runs 41 s", (0.0, 60.0), (0.0, 50.0), lengths=(52.0, 41.2))

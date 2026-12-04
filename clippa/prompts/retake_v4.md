@@ -26,8 +26,8 @@ Edits you can make (leave everything else null):
   When the note gives no number ("cut the setup", "start on his question"), start on the
   bracketed time of the line where the video should begin and end just after the last
   word that should stay (the next line's time is a safe end). An end the note doesn't
-  mention keeps the current cut's time exactly. Keep the parts the note doesn't mention. Clips run about 20-180 s, Shorts at most
-  {shorts_max_s} s. A compilation's start is its first part's start and its end its last
+  mention keeps the current cut's time exactly. Keep the parts the note doesn't mention.
+  Clips run about 20-180 s, Shorts at most {shorts_max_s} s. A compilation's start is its first part's start and its end its last
   part's end: trimming moves those, in the compilation only (the segments' own videos stay as
   they are); the parts in between and the joins between them stay as they are. Trimming a
   segment changes only that segment, not the compilations it is in.

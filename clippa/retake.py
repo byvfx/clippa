@@ -555,7 +555,8 @@ def kept_by(sdir: Path, st: dict) -> list[str]:
 
 
 def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
-               lengths: tuple[float, float] | None = None, k: float | None = None) -> list[str]:
+               lengths: tuple[float, float] | None = None, k: float | None = None,
+               short: bool = False) -> list[str]:
     """A trim in plain words: which end moves by how much (on the stream's clock), the new
     length, and whether snapping moved it from what was asked. lengths: (now, after) when they
     aren't the windows' (trim_lengths); k: the keyframe the new cut starts on."""
@@ -573,8 +574,11 @@ def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
            if abs(moved) >= 0.3 and abs(t - asked[f"{what.lower()}_s"]) >= 0.3]   # an end kept as it was isn't
     far = [f"{what.lower()}s {abs(d):.1f} s {'later' if d > 0 else 'earlier'} than asked"
            for what, d in off if abs(d) >= 1.0]   # #507: say how far, not only that it moved
+    # a word gap is at most a word and a pad away; further is a Short grown to min_s or held to max_s
+    why = ("at a clean cut between words, within a Short's length limits"
+           if short and any(abs(d) >= 1.5 for _, d in off) else "at the nearest clean cut between words")
     out.append(f"Runs {length(after)} instead of {length(now)}"
-               + (f"; {' and '.join(far)}, at the nearest clean cut between words" if far
+               + (f"; {' and '.join(far)}, {why}" if far
                   else "; moved to the nearest clean cut, between words" if off else ""))
     return out
 
@@ -582,16 +586,18 @@ def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
 SECONDS = re.compile(r"(?<![\d:.])(\d+(?:\.\d+)?)\s*(?:s\b|secs?\b|seconds?\b)", re.IGNORECASE)
 
 
-def summary_agrees(summary: str, cur: tuple[float, float], win: tuple[float, float]) -> bool:
+def summary_agrees(summary: str, cur: tuple[float, float], win: tuple[float, float],
+                   lengths: tuple[float, float] | None = None) -> bool:
     """#507: whether each number of seconds in the model's summary is one the trim makes: how
-    far an end moves, an end's stream time (new or kept), or a length. A replan once said "End 1
-    s earlier, at 9205.8 s" over a trim that ended 2 s earlier, at 9207.9."""
+    far an end moves (rounded: within 0.75 s or 15%), an end's stream time (new or kept), or a
+    length (lengths: trim_lengths' when they aren't the windows'). A replan once said "End 1 s
+    earlier, at 9205.8 s" over a trim that ended 2 s earlier, at 9207.9."""
     (a0, b0), (a, b) = cur, win
     moves = [abs(a - a0), abs(b - b0)]
-    times = [a, b, a0, b0, b - a, b0 - a0]
+    times = [a, b, a0, b0, b - a, b0 - a0, *(lengths or ())]
     for m in SECONDS.finditer(summary or ""):
         n = float(m.group(1))
-        if not (any(abs(n - x) <= 0.6 for x in moves) or any(abs(n - x) <= 1.0 for x in times)):
+        if not (any(abs(n - x) <= max(0.75, 0.15 * x) for x in moves) or any(abs(n - x) <= 1.0 for x in times)):
             return False
     return True
 
@@ -664,10 +670,10 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
                 cant.append(f"Not the trim: {e or type(e).__name__}.")
         if win and cur:
             p["window"] = list(win)
-            if not summary_agrees(p.get("summary") or "", cur, win):   # #507: the words below say what it cuts
-                p["summary_dropped"], p["summary"] = p.get("summary"), ""
             lengths, k = trim_lengths(sdir, st, cur, win) if story is None else (None, None)   # a story: its own edit
-            lines += trim_words(cur, win, p["trim"], lengths, k)
+            if not summary_agrees(p.get("summary") or "", cur, win, lengths):   # #507: the words below say what it cuts
+                p["summary_dropped"], p["summary"] = p.get("summary"), ""
+            lines += trim_words(cur, win, p["trim"], lengths, k, short=st["kind"] == "short")
             if story is not None:
                 lines += [*story, "The story is cut again from its parts (one from another site is downloaded again)"]
             if others:
