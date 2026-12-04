@@ -796,7 +796,8 @@ def publish(stream_dir: Path, cfg: dict, force: bool = False,
     sending re-cut segments back for review too). keys: just these items (a retake's own
     videos), so nothing else in the stream is checked, previewed or sent again: an old stream
     whose previews were pruned would otherwise re-encode every one and put each back in
-    Kitsu as a new revision waiting for approval. Returns the keys that got a new revision
+    Kitsu as a new revision waiting for approval. Covers that changed are still attached for
+    the whole stream. Returns the keys that got a new revision
     in Kitsu; their Discord cards are the caller's business (notify.publish_and_post), so
     this module never imports Discord."""
     cfg = for_stream(cfg, stream_dir)
@@ -824,7 +825,9 @@ def publish(stream_dir: Path, cfg: dict, force: bool = False,
           f"({project_name(cfg)} / {ep_name})"
           + (f"; {len(skipped)} skipped, over max_upload_mb: {', '.join(skipped)}" if skipped else ""))
     if cfg["thumbnail"]["kitsu"]:
-        covers = ([it["key"] for it in shown] if only or keys is not None
+        # not narrowed by keys: a retake's new cover on a clip redraws its Shorts' covers too, and
+        # attaching skips every cover that hasn't changed (no encode, no new revision)
+        covers = ([it["key"] for it in shown] if only
                   else [k for k in state if k not in skipped] if skipped else None)
         attach_thumbnails(stream_dir, cfg, gazu, keys=covers)
     return list(published)

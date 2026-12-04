@@ -207,13 +207,13 @@ def _stub_publish(monkeypatch, keys_in_stream):
 def test_publish_with_keys_touches_only_those_items(tmp_path, monkeypatch):
     """A retake of one Short on an old stream whose previews were pruned re-encoded every
     segment's preview and put each back in Kitsu as a new revision (hand test, 2026-12-03):
-    publish(keys=...) checks, renders, sends and covers only those items."""
+    publish(keys=...) checks, renders and sends only those items; covers are attached as
+    before (only the changed ones go up), so a clip's re-picked cover reaches its Shorts too."""
     cfg = {"review": {"include": ["segments", "shorts"], "checks": False, "host": "h"},
            "schedule": {"timezone": "UTC"}, "thumbnail": {"kitsu": True}}
     seen = _stub_publish(monkeypatch, ["s04_a", "s06_b", "v06_w11", "comp-x"])
     assert review.publish(tmp_path, cfg, keys=["v06_w11", "comp-x"]) == ["v06_w11", "comp-x"]
-    assert seen == {"rendered": ["v06_w11", "comp-x"], "pushed": ["v06_w11", "comp-x"],
-                    "covers": ["v06_w11", "comp-x"]}
+    assert seen == {"rendered": ["v06_w11", "comp-x"], "pushed": ["v06_w11", "comp-x"], "covers": None}
     seen = _stub_publish(monkeypatch, ["s04_a", "v06_w11"])
     review.publish(tmp_path, cfg)   # no keys: the whole stream, as the review stage does
     assert seen["rendered"] == ["s04_a", "v06_w11"] and seen["covers"] is None
