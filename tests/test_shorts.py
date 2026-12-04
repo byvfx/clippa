@@ -149,6 +149,21 @@ def test_a_segment_retake_snaps_only_the_end_it_moves(tmp_path, defaults):
     assert 14.8 <= a <= 15.0 and b == 60.0
 
 
+def test_a_short_retake_moves_by_the_seconds_asked_and_keeps_the_other_end(tmp_path, defaults):
+    """#507: "start 3 s later" on a Short lands at the word gap nearest +3 s, not the next
+    line 5 s on, and the end the note didn't move stays exactly where it was."""
+    import json
+
+    from clippa import retake
+    ws = words(*[(t * 0.5, t * 0.5 + 0.4) for t in range(200)], seg_every=12)   # a line every 6 s
+    (tmp_path / "words.jsonl").write_text("\n".join(json.dumps(w) for w in ws), encoding="utf-8")
+    (tmp_path / "meta.json").write_text(json.dumps({"duration_s": 100}), encoding="utf-8")
+    (tmp_path / "shorts.json").write_text(json.dumps({"v01_t1": {"in_s": 12.0, "out_s": 50.13}}), encoding="utf-8")
+    st = {"kind": "short", "id": "t1", "file": "shorts/v01_t1_x.mp4"}
+    a, b = retake.snap_trim(defaults, tmp_path, st, {"start_s": 15.0, "end_s": 50.13})
+    assert abs(a - 15.0) < 0.3 and b == 50.13
+
+
 def test_a_retake_trim_snapped_under_3_s_is_refused(tmp_path, defaults):
     """Copilot on #151: a 10 s trim holding one short word snaps to under a second."""
     import json

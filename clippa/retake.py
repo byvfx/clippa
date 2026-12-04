@@ -473,8 +473,12 @@ def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str,
         user += ("\n\nYour plan:\n" + "\n".join(f"- {w}" for w in [t.get("summary") or "", *t.get("words", [])] if w)
                  + f"\n\nReviewer's reply:\n{t['text']}")
     if talk:
+        # #507: a correction lost to the system prompt's rules, and the model kept its old trim
         user += ("\n\nPlan again from the whole conversation: the last reply corrects or adds to "
-                 "your plan. Write the full plan, not only what changed.")
+                 "your plan, and it wins over your earlier plan. A number of seconds in it is "
+                 "exact: count it from the current cut above, not from your earlier plan, unless "
+                 "the reply says it is on top of that plan (\"another second\", \"one more\"). "
+                 "Write the full plan, not only what changed.")
     out, meta = claude.json_call(rc["model"], prompts.get("retake"), user, schema, rc["effort"])
     if out is None:
         out = {"summary": "", "trim": None, "layout": None, "title": None, "description": None,
@@ -522,9 +526,9 @@ def snap_trim(cfg: dict, sdir: Path, st: dict, trim: dict) -> tuple[float, float
     words = load_words(sdir)
     cur = window(sdir, st)
     sa, sb = snap_window(words, a, b, sc["pad_s"])  # never in the middle of a word
-    if st["kind"] in ("pick", "short") or not cur:
+    if not cur:
         a, b = sa, sb
-    else:  # a long video's end the note didn't move isn't pulled back into a silence
+    else:  # an end the note didn't move stays exactly where it is (#507: a Short's too)
         a = sa if abs(a - cur[0]) >= 0.3 else cur[0]
         b = sb if abs(b - cur[1]) >= 0.3 else cur[1]
     # #77 L16: no Short under min_s. Snapping can drop silence at the ends, so the
@@ -565,11 +569,31 @@ def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
             out.append(f"{what} {abs(d):.1f} s {'later' if d > 0 else 'earlier'} (at {clock(t)} in the stream)"
                        + (f"; the video starts {a - k:.1f} s before that, on the keyframe (its cut copies the stream)"
                           if what == "Starts" and k is not None and a - k >= 0.3 else ""))
-    snapped = (abs(a - a0) >= 0.3 and abs(asked["start_s"] - a) >= 0.3
-               or abs(b - b0) >= 0.3 and abs(asked["end_s"] - b) >= 0.3)   # an end kept as it was isn't
+    off = [(what, t - asked[f"{what.lower()}_s"]) for what, moved, t in (("Start", a - a0, a), ("End", b - b0, b))
+           if abs(moved) >= 0.3 and abs(t - asked[f"{what.lower()}_s"]) >= 0.3]   # an end kept as it was isn't
+    far = [f"{what.lower()}s {abs(d):.1f} s {'later' if d > 0 else 'earlier'} than asked"
+           for what, d in off if abs(d) >= 1.0]   # #507: say how far, not only that it moved
     out.append(f"Runs {length(after)} instead of {length(now)}"
-               + ("; moved to the nearest clean cut, between words" if snapped else ""))
+               + (f"; {' and '.join(far)}, at the nearest clean cut between words" if far
+                  else "; moved to the nearest clean cut, between words" if off else ""))
     return out
+
+
+SECONDS = re.compile(r"(?<![\d:.])(\d+(?:\.\d+)?)\s*(?:s\b|secs?\b|seconds?\b)", re.IGNORECASE)
+
+
+def summary_agrees(summary: str, cur: tuple[float, float], win: tuple[float, float]) -> bool:
+    """#507: whether each number of seconds in the model's summary is one the trim makes: how
+    far an end moves, an end's stream time (new or kept), or a length. A replan once said "End 1
+    s earlier, at 9205.8 s" over a trim that ended 2 s earlier, at 9207.9."""
+    (a0, b0), (a, b) = cur, win
+    moves = [abs(a - a0), abs(b - b0)]
+    times = [a, b, a0, b0, b - a, b0 - a0]
+    for m in SECONDS.finditer(summary or ""):
+        n = float(m.group(1))
+        if not (any(abs(n - x) <= 0.6 for x in moves) or any(abs(n - x) <= 1.0 for x in times)):
+            return False
+    return True
 
 
 def trim_lengths(sdir: Path, st: dict, cur: tuple[float, float],
@@ -640,6 +664,8 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
                 cant.append(f"Not the trim: {e or type(e).__name__}.")
         if win and cur:
             p["window"] = list(win)
+            if not summary_agrees(p.get("summary") or "", cur, win):   # #507: the words below say what it cuts
+                p["summary_dropped"], p["summary"] = p.get("summary"), ""
             lengths, k = trim_lengths(sdir, st, cur, win) if story is None else (None, None)   # a story: its own edit
             lines += trim_words(cur, win, p["trim"], lengths, k)
             if story is not None:
@@ -1513,6 +1539,15 @@ def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> l
     return out
 
 
+def same_cut(words: list[str], p: dict, before: dict) -> list[str]:
+    """#507: a replan that cuts exactly where the last plan did says so, after the trim's
+    lines, rather than reading like the correction was taken in."""
+    if not p.get("window") or p["window"] != before.get("window"):
+        return words
+    at = next((i + 1 for i, w in enumerate(words) if w.startswith("Runs ")), len(words))
+    return [*words[:at], "The same cut as the last plan", *words[at:]]
+
+
 def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
     """Make a plan someone applied, or plan again one they asked to change."""
     from . import actions
@@ -1528,6 +1563,7 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
         except Exception as e:   # waiting again, not planned on every run: Change it once more
             _settle(sdir, key, h, result="proposed", error=f"{type(e).__name__}: {e}")
             raise
+        words = same_cut(words, p, h.get("plan") or {})
         print(f"{row['short']}: replanned after {h['talk'][-1]['text']!r}\n  plan: "
               f"{json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
         h = _settle(sdir, key, h, plan=p, words=words, result="proposed", error="",

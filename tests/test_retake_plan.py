@@ -159,7 +159,11 @@ def test_the_plan_says_where_snapping_moved_the_cut(stream, monkeypatch):
     monkeypatch.setattr(retake, "snap_trim", lambda *a: (108.3, 160.0))
     p = dict(PLAN, trim={"start_s": 110.0, "end_s": 160.0})
     assert retake.settle_plan(cfg, sdir, ST, ROW, p) == [
-        "Starts 8.3 s later (at 1:48 in the stream)", "Runs 0:52 instead of 1:00; moved to the nearest clean cut, between words"]
+        "Starts 8.3 s later (at 1:48 in the stream)",
+        "Runs 0:52 instead of 1:00; starts 1.7 s earlier than asked, at the nearest clean cut between words"]
+    monkeypatch.setattr(retake, "snap_trim", lambda *a: (109.6, 160.0))   # under a second off: no number
+    p = dict(PLAN, trim={"start_s": 110.0, "end_s": 160.0})
+    assert retake.settle_plan(cfg, sdir, ST, ROW, p)[-1] == "Runs 0:50 instead of 1:00; moved to the nearest clean cut, between words"
     monkeypatch.setattr(retake, "snap_trim", lambda *a: None)   # what it already is
     p = dict(PLAN)
     assert retake.settle_plan(cfg, sdir, ST, ROW, p) == [] and p["trim"] is None
@@ -190,6 +194,7 @@ def test_the_planner_gets_the_conversation(defaults, tmp_path, monkeypatch):
     retake.plan(defaults, tmp_path, KEY, ST, ROW, "start later", talk)
     assert sent["user"].index("start later") < sent["user"].index("Your plan:\n- Start 6 s later.\n- Starts 6.0 s later") \
         < sent["user"].index("Reviewer's reply:\nno, the cover") < sent["user"].index("Plan again")
+    assert "count it from the current cut" in sent["user"]   # #507: a correction's seconds are exact
     assert "question" in sent["schema"]["required"]
 
 
@@ -643,3 +648,28 @@ def test_a_shorts_plan_is_asked_again_when_its_clip_went_up(stream, monkeypatch)
     retake.run(cfg, sync=False)
     h = jsonstate.read(sdir / "retakes.json", {})["v01_t12"][0]
     assert seen["applied"] == [] and h["result"] == "proposed" and h["plan"]["thumbnail"] == {}
+
+
+def test_a_summary_with_seconds_the_trim_does_not_make_is_not_shown(stream, monkeypatch):
+    """#507: the replan said "End 1 s earlier, at 9205.8 s" over a trim that ended 2 s earlier."""
+    cfg, sdir, _ = stream
+    monkeypatch.setattr(retake, "window", lambda *a: (100.0, 160.0))
+    monkeypatch.setattr(retake, "snap_trim", lambda *a: (100.0, 158.0))
+    p = dict(PLAN, summary="End 1 s earlier, at 159.0 s (the nearest line).", trim={"start_s": 100.0, "end_s": 158.0})
+    words = retake.settle_plan(cfg, sdir, ST, ROW, p)
+    assert p["summary"] == "" and p["summary_dropped"].startswith("End 1 s") and words[0].startswith("Ends 2.0 s earlier")
+    for ok in ("End 2 s earlier.", "End 2 seconds earlier, at 158.0 s; the start stays at 100 s.", "Trim the tail."):
+        p = dict(PLAN, summary=ok, trim={"start_s": 100.0, "end_s": 158.0})
+        retake.settle_plan(cfg, sdir, ST, ROW, p)
+        assert p["summary"] == ok and "summary_dropped" not in p
+
+
+def test_a_replan_that_cuts_where_the_last_plan_did_says_so(stream, monkeypatch):
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "end 2 seconds earlier", "n1")
+    retake.answer(cfg, sdir, KEY, "change", "Brandon", "end 1 second earlier")
+    retake.run(cfg, sync=False)
+    h = entries(sdir)[0]
+    assert h["words"] == ["Starts 6.0 s later (at 1:46 in the stream)", "Runs 0:54 instead of 1:00",
+                          "The same cut as the last plan"]
+    assert retake.same_cut(["Title: X"], {"window": None}, {"window": None}) == ["Title: X"]
