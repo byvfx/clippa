@@ -984,7 +984,10 @@ def _unslotted(cfg: dict, args: dict) -> Plan:
         return Plan("answer", text="Every approved item has a slot.")
     by: dict[str, list[str]] = {}
     for u in rows:
-        by.setdefault(u["reason"].split(":")[0], []).append(u["key"])
+        from .schedule import BACKFILL_WAIT
+
+        label = u["reason"].split(":")[0] + (f", {BACKFILL_WAIT}" if u.get("backfill") else "")
+        by.setdefault(label, []).append(u["key"])
     lines = [f"{reason}: {len(keys)} ({', '.join(k.split('/')[-1].split('_')[0] for k in keys[:6])}"
              + (", ..." if len(keys) > 6 else "") + ")" for reason, keys in sorted(by.items(), key=lambda x: -len(x[1]))]
     return Plan("answer", text=f"{len(rows)} approved items without a slot:\n" + "\n".join(lines))

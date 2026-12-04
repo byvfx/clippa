@@ -18,6 +18,9 @@ Developing#releases.
   for a retake", "Released", "New thumbnail text" and the rest (they used to say "Changes requested
   for", "Released hold on", "Cover words changed" and so on). Discord's hold button reads **Hold /
   release**. The Reviewing page covers Clippa chat as a fourth surface (#499).
+- 12-03: `[schedule] backfill` (off by default) fills slots left empty with well-scored items that went
+  over budget or stale: Shorts 6+, segments 4+, streams up to 45 days old (#483; wiki
+  Scheduling-and-uploads#backfill).
 
 ## 0.5.0 (2026-12-02)
 

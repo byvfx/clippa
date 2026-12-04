@@ -22,7 +22,7 @@ function inTime(iso) {
 function entryState(e) {
   const err = (STATE.uploads?.next || []).find(x => x.key === e.key)?.last_error;
   if (err) return `the last upload failed: ${err}`;
-  if (e.status !== "uploaded") return `not uploaded yet${e.source === "pinned" ? ", pinned" : e.source === "asap" ? ", as soon as it may" : ""}`;
+  if (e.status !== "uploaded") return `not uploaded yet${e.source === "pinned" ? ", pinned" : e.source === "asap" ? ", as soon as it may" : e.source === "backfill" ? ", backfill (an older item in a free slot)" : ""}`;
   const pub = new Date(e.publish_at) <= Date.now();
   return `${e.uploaded_at ? `uploaded ${ago(e.uploaded_at)}` : "uploaded"}, ${pub ? "public" : "private until it goes public"}${e.views != null ? ` · ${Number(e.views).toLocaleString()} views` : ""}`;
 }
@@ -91,7 +91,7 @@ function renderWeek() {
   const slot = ({ f }) => `<div class="fslot k-${esc(f.kind)}" data-dslot="${esc(f.at)}" data-dkind="${esc(f.kind)}" title="An open ${esc(SKIND[f.kind] || f.kind)} slot: drop an item here to pin it">${esc(tm(f.at))} ${esc(SKIND[f.kind] || f.kind)}</div>`;
   let h = `<div class="wk"><div class="wh corner"></div>`;
   for (const d of days) {
-    const n = es.filter(x => x.day === d).length;
+    const n = es.filter(x => x.day === d && !(x.e.source === "backfill" && x.e.status !== "uploaded")).length;  // backfill gives way (#483)
     h += `<div class="wh${d === today ? " today" : ""}" data-dday="${d}" title="Drop here to pick a time on this day"><b>${esc(dayName(d, { weekday: "short", day: "numeric" }))}${d === today ? " · today" : ""}</b>
       <span class="c${max && n >= max ? " full" : ""}">${n}${max ? ` of ${max}` : ""}</span>${max ? `<span class="capbar"><i style="width:${Math.min(100, 100 * n / max)}%"></i></span>` : ""}</div>`;
   }

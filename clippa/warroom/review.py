@@ -235,8 +235,9 @@ def slot_plan(cfg: dict, refs: list[str] | None = None, kind: str = "") -> dict:
             todo.append(r)
     keeps, full = None, set()  # full: streams where a pin would bump an automatic entry
     while True:
+        # a backfilled entry not up yet gives its slot to anything current (#483)
         taken = [datetime.fromisoformat(e["publish_at"]).astimezone(tz) for e in entries
-                 if e["key"] not in mine]
+                 if e["key"] not in mine and not schedule.yields(e)]
         plan, late = [], []
         for r in todo:
             k, stream = RELEASE_KIND[r["kind"]], r["stream"]
@@ -261,7 +262,8 @@ def slot_plan(cfg: dict, refs: list[str] | None = None, kind: str = "") -> dict:
             placed, skipped = schedule.with_pins(cfg, {p["ref"]: p["text"] for p in plan})
             reason = {s["key"]: s["reason"] for s in skipped}
             bumped = [{"ref": k, "title": e["title"], "at": e["publish_at"], "why": reason.get(k, "")}
-                      for k, e in keeps.items() if k not in placed and k not in mine]
+                      for k, e in keeps.items() if k not in placed and k not in mine
+                      and not schedule.yields(e)]   # a backfill only filled the slot (#483)
         more = ({b["ref"].split("/")[0] for b in bumped}
                 & {p["ref"].split("/")[0] for p in plan}) - full
         if not every or not more:
