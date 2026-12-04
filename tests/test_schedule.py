@@ -444,10 +444,20 @@ def test_one_slot_one_item_with_no_gap(sc):
     assert when == {"p/pin": "Tue 10:00"}
 
 
-def test_a_waiting_backfill_is_not_dropped(tmp_path):
+def test_a_waiting_backfill_says_so(tmp_path):
     from clippa import actions, jsonstate
     path = tmp_path / "schedule.json"
     jsonstate.write(path, {"entries": [], "unscheduled": [
         {"key": "s/a", "reason": "stale: not out by 11-01 10:00"},
         {"key": "s/b", "reason": "stale: not out by 11-01 10:00", "backfill": "no free slot"}]})
-    assert actions.schedule_dropped({"paths": {"schedule": path}}) == {"s/a": "stale: not out by 11-01 10:00"}
+    assert actions.schedule_dropped({"paths": {"schedule": path}}) == {
+        "s/a": "stale: not out by 11-01 10:00",
+        "s/b": f"stale: not out by 11-01 10:00; {schedule.BACKFILL_WAIT}"}
+
+
+def test_a_compilation_blocked_for_good_doesnt_hold_its_segments(sc):
+    sc = bf(sc, compilation_days=["sat"])
+    items = [item("s/b", score=1, budget=0, backfill_score=8),                 # over, never stale
+             item("s/comp", "compilation", segment_keys=["s/b", "s/held"])]    # s/held: not approved
+    _, skipped, when = plan(items, sc)
+    assert "s/b" in when and skipped["s/comp"] == "a segment has no slot yet"

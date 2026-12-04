@@ -589,6 +589,10 @@ def replan(cfg: dict, item: Item, action: str, row: dict, via=None) -> tuple[dic
     if row["decision"] == "approved":
         if row["hold"]:
             return row, "held, not scheduled"
+        from .schedule import BACKFILL_WAIT
+
+        if BACKFILL_WAIT in row.get("dropped", ""):
+            return row, f"let go, {row['dropped'].replace('; ', ' (', 1)})"
         return row, f"not going out: {row['dropped']}" if row.get("dropped") else "no free slot yet"
     return row, ""
 
@@ -610,12 +614,12 @@ def schedule_entries(cfg: dict) -> dict[str, dict]:
 
 def schedule_dropped(cfg: dict) -> dict[str, str]:
     """Approved items the scheduler let go (stale, over the stream's budget): key -> reason.
-    One waiting for a backfill slot (#483) isn't let go: it goes once a slot frees."""
-    from .schedule import DROPPED
+    One that backfill (#483) would still take says so: it goes once a slot frees."""
+    from .schedule import BACKFILL_WAIT, DROPPED
 
     data = jsonstate.read(cfg["paths"]["schedule"], {}) or {}
-    return {u["key"]: u["reason"] for u in data.get("unscheduled", [])
-            if u["reason"].startswith(DROPPED) and not u.get("backfill")}
+    return {u["key"]: u["reason"] + (f"; {BACKFILL_WAIT}" if u.get("backfill") else "")
+            for u in data.get("unscheduled", []) if u["reason"].startswith(DROPPED)}
 
 
 def _segment_flags(cfg: dict, sdir: Path) -> tuple[float, set[str]]:

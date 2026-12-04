@@ -43,6 +43,7 @@ from .states import ENTITY, RELEASE_KIND, split_key
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 # Unscheduled reasons for items that won't go out at all (not just waiting for a slot).
 DROPPED = ("stale", "over the stream's")
+BACKFILL_WAIT = "waiting for a backfill slot"   # actions.schedule_dropped's note
 BACKFILL_KEYS = ("backfill", "backfill_min_short", "backfill_min_segment", "backfill_max_age_days")
 
 
@@ -446,7 +447,8 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
                      if it.get("expires")
                      else f"no free {kind} slot in {sc['horizon_days']} days"} for it in rest]
     if sc["backfill"]:
-        skipped = backfill(p, items, skipped, all_slots, sc, now, now + lead, reshuffle)
+        skipped = backfill(p, items, skipped, all_slots, sc, now, now + lead, reshuffle,
+                           waiting={it["key"] for it in queue["compilation"]})
     keep_platforms(p, platforms, skipped)
     return p.entries, skipped
 
@@ -601,25 +603,24 @@ def leftover(it: dict, now: datetime) -> bool:
 
 
 def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[tuple[datetime, str]],
-             sc: dict, now: datetime, after: datetime, reshuffle: bool) -> list[dict]:
+             sc: dict, now: datetime, after: datetime, reshuffle: bool,
+             waiting: set[str] = frozenset()) -> list[dict]:
     """4. Slots still free after everything current go to leftovers that scored well (#483):
     Shorts and clips at backfill_min_short or more by Kitsu Score, segments at
     backfill_min_segment or more by their model score (none: left out), from streams no
     older than backfill_max_age_days (0: any age). Best score first, then the newest stream;
     shows take turns with mix_shows. A slot given on an earlier run is kept while it is
-    still ahead and the item still qualifies. A segment in a compilation that has a slot
-    stays out: the compilation went on without it. The keys are global ([schedule] only).
+    still ahead and the item still qualifies. A segment in a compilation that has a slot, had
+    one on the last plan, or is waiting for one (`waiting`: past after_segments, no slot yet)
+    stays out: the compilation goes on without it. The keys are global ([schedule] only).
     Returns skipped without the ones placed; one still waiting gets "backfill": "no free slot"."""
     floor = {"clip": sc["backfill_min_short"], "short": sc["backfill_min_short"],
              "segment": sc["backfill_min_segment"]}
     oldest = now - timedelta(days=sc["backfill_max_age_days"]) if sc["backfill_max_age_days"] else None
-    # A compilation that has or had a slot (it may be up, or only lose it for a run), or may
-    # still get one, goes on without the segments it let go: they stay out, or they'd go out twice.
-    live = {it["key"] for it in items if it["kind"] == "compilation" and not it.get("bad")
-            and not it.get("over") and current(it, now)}
-
+    # A compilation that has or had a slot (it may be up, or only lose it for a run), or waits
+    # for one, goes on without the segments it let go: they stay out, or they'd go out twice.
     def slotted(key: str) -> bool:
-        return key in p or key in p.old or key in live
+        return key in p or key in p.old or key in waiting
     in_comp = {k for it in items if it["kind"] == "compilation" and slotted(it["key"])
                for k in it.get("segment_keys", [])}
     pool = [it for it in items

@@ -41,9 +41,9 @@ one stays out), and streams older than `backfill_max_age_days` (45) are left out
 first, the newest stream breaking ties, the shows taking turns. They show in the schedule as
 `backfill`, keep their slot on the next run while they still qualify, and give it up to anything
 current that wants it before they're uploaded: the war room shows their slots as open, so a pin
-can take one. Compilations are never backfilled, nor a segment whose compilation has a slot or may
-still get one (its content is out, or will be). An item waiting for a backfill slot isn't counted
-as let go. Nothing goes out before its Kick-first wait. These keys are read from
+can take one. Compilations are never backfilled, nor a segment whose compilation has a slot or
+is waiting for one (its content is out, or will be). An item backfill would still take stays under
+"Not going out" in the war room, marked "waiting for a backfill slot". Nothing goes out before its Kick-first wait. These keys are read from
 `[schedule]` only, not from a show's or a stream's own config.
 
 In the [war room](War-room) the schedule shows the open slots of the next two weeks; drag an
