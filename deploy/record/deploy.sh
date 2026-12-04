@@ -48,6 +48,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 source "$HERE/../mainguard.sh"
+source "$HERE/../tarsend.sh"   # pack_dir: no Mac xattrs in the tar (#498)
 require_main "$ROOT" deploy/record/deploy.sh "$ANY_BRANCH" --any-branch
 if [ "$ENV_LOCAL" != "$HERE/env.local" ] && [ ! -f "$ENV_LOCAL" ]; then
     echo "no $ENV_LOCAL (--env)" >&2
@@ -77,6 +78,7 @@ if [ -z "$FORCE" ]; then
     fi
 fi
 
+[ -f "$ENV_LOCAL" ] || env_from_nas "$HOST" "$DIR" "$ENV_LOCAL" || true   # another machine: the NAS's own .env (#498)
 if [ ! -f "$ENV_LOCAL" ]; then
     cp "$HERE/env.template" "$ENV_LOCAL"
     chmod 600 "$ENV_LOCAL"
@@ -97,7 +99,7 @@ cp "$HERE/compose.yaml" "$TMP/"
 cp "$ENV_LOCAL" "$TMP/.env"
 printf '\nCLIPPA_DATA=%s\n' "$DATA" >> "$TMP/.env"   # compose.yaml's mount reads this spelling
 
-tar -C "$TMP" -czf - . | ssh "$HOST" "mkdir -p '$DIR' && rm -rf '$DIR/src' && tar -C '$DIR' -xzf - \
+pack_dir "$TMP" | ssh "$HOST" "mkdir -p '$DIR' && rm -rf '$DIR/src' && tar -C '$DIR' -xzf - \
     && chmod 600 '$DIR/.env' && mkdir -p '$DATA/streams'"
 if [ -n "$TOML" ]; then
     ssh "$HOST" "cat > '$DATA/clipper.toml'" < "$TOML"   # UGOS sftp is chrooted; plain ssh isn't

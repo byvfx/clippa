@@ -33,16 +33,16 @@ The National Archives needs a key from NARA and comes later (#229).
 
 - `clippa broll find "hurricane from orbit"`: searches every source in `[broll] sources` and
   adds up to `[broll] per_source` new clips from each, tagged with the search. `--source nasa`
-  searches one source.
+  searches one source; `-n 10` takes more.
 - `clippa broll list [--tag storm] [--status new|kept|long] [--json]`: the library, newest
   first. `--json` adds each file's path, which you can import into Resolve.
 - `clippa broll add <address|id|file> [--from 0:01:20 --to 0:01:45] [--tag X]`: one clip, from
   an images.nasa.gov/details, dvidshub.net/video, archive.org/details, pixabay.com/videos or
   Commons `File:` page.
   With a library id it takes a part of that clip. A video file you downloaded yourself needs
-  `--credit "U.S. Navy video by ..."`.
-- `clippa broll keep|drop <id> ...`: a dropped clip's file is deleted, and the next find
-  doesn't bring its source back.
+  `--credit "U.S. Navy video by ..."`, and `--licence` when it isn't public domain.
+- `clippa broll keep <id> ...` keeps clips; `clippa broll drop <id> ...` deletes a clip's file,
+  and the next find doesn't bring its source back.
 
 Times read as everywhere else: `0:01:20` (H:MM:SS), `1m20s`, or seconds. `1:20` means one
 hour and twenty minutes.

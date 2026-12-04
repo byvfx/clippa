@@ -21,11 +21,17 @@ work. The same key serves the web and Reddit searches of the [search swarm](Sear
 The library is `photos/<Person>/` folders of several photos each, kept by `clippa cast`
 beside the single files (a person's best kept photo wins over their `<Person>.jpg`).
 
-- `clippa cast grab <stream>`: each named person's sharpest faces in a stream
+- `clippa cast grab <stream>`: each named person's sharpest faces in a stream. `--person Jer`
+  takes one person, `-n 8` tries more photos each (default 4), and `--needed` only people with
+  fewer than `[cast] target` photos (what the worker's `cast` stage runs).
 - `clippa cast set Jer --alias "The Quartering" --channel https://www.youtube.com/@TheQuartering`
-- `clippa cast find Jer`: Wikimedia Commons, the channels' avatars and video thumbnails, image search
+- `clippa cast find Jer`: Wikimedia Commons, the channels' avatars and video thumbnails, image
+  search. `--source commons|channels|search` (repeatable) tries only those.
 - `clippa cast add Jer <file|url>`
-- `clippa cast keep|drop|label ...` and `clippa cast list`
+- `clippa cast keep Jer <id> ...` keeps photos; `clippa cast drop Jer <id> ...` deletes them,
+  and their sources aren't fetched again.
+- `clippa cast label Jer <id> angry`: sets a photo's label by hand, one of `[cast] labels`.
+- `clippa cast list`: everyone in the library.
 
 Every photo is checked for the person's face first (only theirs if they're enrolled in
 `faces/known.json`), cropped 4:5 and labelled by a Haiku call (`[cast] label_model`, about

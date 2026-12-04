@@ -313,3 +313,47 @@ def test_deploy_scripts_guard_their_arrays():
     found = [f"{p.relative_to(ROOT)}:{i}" for p in (ROOT / "deploy").rglob("*.sh")
              for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if bare.search(line)]
     assert found == []
+
+
+def test_deploy_scripts_pack_through_pack_dir():
+    """#498: macOS's bsdtar put each file's xattrs in the tar and GNU tar on the NAS warned about
+    every one, so a deploy's tar goes through deploy/tarsend.sh's pack_dir, never a bare tar -c."""
+    import re
+    bare = re.compile(r"\btar\b[^|\n]*(?:-c\w*f|--create)|\btar\s+c\w*f\b")
+    scripts = sorted((ROOT / "deploy").glob("*/deploy.sh"))
+    assert scripts
+    found = [f"{p.relative_to(ROOT)}:{i}" for p in scripts
+             for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+             if bare.search(line) and not line.lstrip().startswith("#")]
+    assert found == []
+    for p in scripts:
+        text = p.read_text(encoding="utf-8")
+        if "pack_dir" in text:
+            assert 'source "$HERE/../tarsend.sh"' in text, p
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or shutil.which("tar") is None or sys.platform == "win32",
+                    reason="needs bash and tar (on Windows `bash` may be WSL's, which reads no C:/ paths)")
+def test_pack_dir_leaves_out_xattrs_and_appledouble(tmp_path):
+    """pack_dir's tar has the files, no ._ AppleDouble members and no xattr pax headers (#498),
+    and passes extra options (deploy/kitsu's --exclude) through."""
+    import tarfile
+    lib = ROOT / "deploy" / "tarsend.sh"
+    src = tmp_path / "src"
+    (src / "pkg").mkdir(parents=True)
+    (src / "pkg" / "a.py").write_text("x = 1\n")
+    (src / ".git").mkdir()
+    (src / ".git" / "HEAD").write_text("ref\n")
+    if sys.platform == "darwin" and shutil.which("xattr"):
+        subprocess.run(["xattr", "-w", "com.apple.provenance", "x", str(src / "pkg" / "a.py")], check=True)
+    out = tmp_path / "out.tgz"
+    script = (f'set -euo pipefail; source "{lib.as_posix()}"; '
+              f'pack_dir "{src.as_posix()}" --exclude=.git > "{out.as_posix()}"')
+    subprocess.run(["bash", "-c", script], check=True, stdin=subprocess.DEVNULL)
+    with tarfile.open(out) as t:
+        members = t.getmembers()
+    names = {m.name.removeprefix("./") for m in members}
+    assert "pkg/a.py" in names
+    assert not any(n.startswith(".git") for n in names)
+    assert not any(n.rsplit("/", 1)[-1].startswith("._") for n in names)
+    assert not any("xattr" in k for m in members for k in m.pax_headers)

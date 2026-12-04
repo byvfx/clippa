@@ -25,14 +25,39 @@ if ! have uv; then
   export PATH="$HOME/.local/bin:$PATH"
 fi
 
-if ! have ffmpeg; then
+# The login shell's startup file, for a PATH line it should keep.
+login_rc() {
+  case "${SHELL##*/}" in
+    zsh) echo "$HOME/.zshrc" ;;
+    bash) if [ "$(uname)" = Darwin ]; then echo "$HOME/.bash_profile"; else echo "$HOME/.bashrc"; fi ;;
+    *) echo "$HOME/.profile" ;;
+  esac
+}
+
+# Short captions need ffmpeg's subtitles filter (libass). Homebrew's ffmpeg has none, so on a Mac
+# it's ffmpeg-full, which is keg-only: its bin goes first on PATH, here and in the startup file
+# (#498). The filter list goes in a variable: `| grep -q` under pipefail can SIGPIPE ffmpeg.
+has_libass() { local f; f=$(ffmpeg -hide_banner -filters 2>/dev/null || true); case $f in *" subtitles "*) return 0 ;; esac; return 1; }
+if [ "$(uname)" = Darwin ] && have brew && ! { have ffmpeg && has_libass; }; then
+  echo "== Installing ffmpeg-full (Homebrew's ffmpeg has no subtitles filter for Short captions)"
+  brew install ffmpeg-full
+  ffbin="$(brew --prefix ffmpeg-full)/bin"
+  export PATH="$ffbin:$PATH"
+  rc=$(login_rc)
+  # shellcheck disable=SC2016  # $PATH expands when the shell starts
+  line="export PATH=\"$ffbin:\$PATH\""
+  if ! grep -qsF "$line" "$rc"; then
+    printf '\n%s\n' "$line" >> "$rc"
+    echo "== $ffbin added to PATH in $rc (open a new terminal)"
+  fi
+elif ! have ffmpeg; then
   echo "== Installing ffmpeg"
-  if have brew; then
-    brew install ffmpeg
-  elif have apt-get; then
+  if have apt-get; then
     apt_install ffmpeg
+  elif have brew; then
+    brew install ffmpeg   # Linux with Homebrew; a Mac took the branch above
   else
-    echo "install ffmpeg (macOS: Homebrew from https://brew.sh, then brew install ffmpeg), then run this again"
+    echo "install ffmpeg (macOS: Homebrew from https://brew.sh, which this script then uses), then run this again"
     exit 1
   fi
 fi
@@ -78,11 +103,7 @@ done
 case ":$LOGIN_PATH:" in
   *":$HOME/.local/bin:"*) ;;
   *)
-    case "${SHELL##*/}" in
-      zsh) rc="$HOME/.zshrc" ;;
-      bash) if [ "$(uname)" = Darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
-      *) rc="$HOME/.profile" ;;
-    esac
+    rc=$(login_rc)
     # shellcheck disable=SC2016  # $HOME and $PATH expand when the shell starts
     line='export PATH="$HOME/.local/bin:$PATH"'
     if ! grep -qsF "$line" "$rc"; then

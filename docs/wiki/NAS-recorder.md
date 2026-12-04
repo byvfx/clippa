@@ -4,6 +4,13 @@ live, with chat, into the streams share, and the worker takes each recording fro
 > [!WARNING]
 > Deploy only when no show is live: a restart starts a new recording part.
 
+`clippa record watch --channel <slug>` watches only that channel of `[record] channels`
+(repeatable). `clippa record now <slug>` records one Kick channel's current stream, or waits
+for its next one, then exits; `--max-s 600` stops after that many seconds and finalizes.
+`clippa record finalize <stream>` finishes a recording that was cut off before the end: it joins
+the parts and writes the source, `chat.jsonl`, `meta.json` and `audio.wav`, as the recorder does
+when a show ends.
+
 ## Deploy
 
 `bash deploy/record/deploy.sh` from the repo root (ssh alias `nas`). The recorder reads

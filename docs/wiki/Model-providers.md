@@ -146,7 +146,8 @@ catch a model that can't follow the format or the hard rules, not one with poor 
 
 `clippa models gold` grades Pass A against windows a person has labelled: the answer key.
 
-1. `clippa models gold propose` gathers windows from the 12 newest reviewed streams into
+1. `clippa models gold propose` gathers windows from the 12 newest reviewed streams (`--streams N`
+   for another number) into
    `[paths] model_gold` (`logs/model_tests/gold.json`): moments approved in review come in as
    `keep`, already confirmed; windows the stream's model rejected or passed on come with its
    reason as the proposed label (`third_party`, `needs_context`, `casino`, `no_clip`); windows

@@ -50,7 +50,7 @@ docker run --rm -v <volume>:/v -v "$PWD":/b alpine tar czf /b/kitsu-<volume>.tgz
 ## Disk: clippa streams
 
 ```bash
-clippa streams list                  # size per stream: source, audio, cuts, previews
+clippa streams list                  # size per stream: source, audio, cuts, previews (--all: small ones too; --json)
 clippa streams prune                 # what prune would remove (older than 30 days)
 clippa streams prune --yes           # remove it
 clippa streams prune --cuts --yes    # and the long cuts of uploaded or rejected items

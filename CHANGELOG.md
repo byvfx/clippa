@@ -25,6 +25,13 @@ Developing#releases.
   the whole stream: on an old stream whose previews were pruned, one Short's retake re-encoded every
   segment's preview and put each back in Kitsu as a new revision waiting for approval, and the
   Undo after it waited an hour and a half.
+- 12-03: A deploy from a Mac no longer prints a `tar: Ignoring unknown extended header keyword` line
+  for every file, nor compose's warning about the tailscale volume. A deploy from a machine with no
+  `env.local` yet offers to copy back the `.env` the NAS runs (wiki NAS-hub#deploying-from-another-machine).
+  `deploy/bootstrap.sh` on a Mac installs `ffmpeg-full`, whose subtitles filter Short captions need (#498).
+- 12-03: The wiki names every `clippa review` decision command (Review#from-the-command-line), the
+  `alert` flags, and the subcommands and flags that were on no page; a test fails on a wiki
+  `clippa ...` line whose command or flag doesn't exist (#500, #501, #502).
 
 ## 0.5.0 (2026-12-02)
 

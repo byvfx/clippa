@@ -41,6 +41,7 @@ while [ $# -gt 0 ]; do
 done
 set -- ${SERVICES[@]+"${SERVICES[@]}"}
 source "$HERE/../mainguard.sh"
+source "$HERE/../tarsend.sh"   # pack_dir: no Mac xattrs in the tar (#498)
 require_main "$ROOT" deploy/hub/deploy.sh "$FORCE"
 
 if [ "$ENV_LOCAL" != "$HERE/env.local" ] && [ ! -f "$ENV_LOCAL" ]; then
@@ -48,6 +49,7 @@ if [ "$ENV_LOCAL" != "$HERE/env.local" ] && [ ! -f "$ENV_LOCAL" ]; then
     exit 1
 fi
 need_env "$ROOT" "$ENV_LOCAL" deploy/hub/env.local   # a worktree of main: the main checkout's, by --env
+[ -f "$ENV_LOCAL" ] || env_from_nas "$HOST" "$DIR" "$ENV_LOCAL" || true   # another machine: the NAS's own .env (#498)
 if [ ! -f "$ENV_LOCAL" ]; then
     cp "$HERE/env.template" "$ENV_LOCAL"
     chmod 600 "$ENV_LOCAL"
@@ -73,10 +75,12 @@ cp "$HERE/compose.yaml" "$HERE/tailscale-serve.json" "$TMP/"
 cp "$ENV_LOCAL" "$TMP/.env"
 printf '\nCLIPPA_DATA=%s\n' "$DATA" >> "$TMP/.env"   # compose.yaml's mounts read this spelling
 
-tar -C "$TMP" -czf - . | ssh "$HOST" "mkdir -p '$DIR' && rm -rf '$DIR/src' && tar -C '$DIR' -xzf - \
+pack_dir "$TMP" | ssh "$HOST" "mkdir -p '$DIR' && rm -rf '$DIR/src' && tar -C '$DIR' -xzf - \
     && chmod 600 '$DIR/.env' && mkdir -p '$DATA/fonts' '$DATA/logs'"
 ssh "$HOST" "test -f '$DATA/clipper.toml'" \
     || { echo "no $DATA/clipper.toml on $HOST: the config lives there (see the NAS-hub wiki page)" >&2; exit 1; }
+# compose.yaml's tailscale-state is external (#498): create it on a new NAS (a no-op when it's there)
+ssh "$HOST" "${HUB_SUDO:-} docker volume create clipper-hub_tailscale-state >/dev/null"
 ssh "$HOST" "cd '$DIR' && ${HUB_SUDO:-} docker compose build serve"
 retire_old "$HOST" clipper-hub "$DIR" "${HUB_SUDO:-}"   # after the build, so the old one runs until then
 if [ "$RETIRED" = 1 ] && [ $# -gt 0 ]; then

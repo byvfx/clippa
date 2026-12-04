@@ -29,7 +29,8 @@ cover shows a photo panel instead.
    or a portrait you drop in the issue folder: `{"photo": "hila_klein.png"}`. The cover can
    take `"background": "towers.png"` (a picture shown as a dark shadow behind the subject,
    `background_focus: [x, y]` picks the crop) and `subject_height` (pixels, default 940).
-   Then `clippa weekly --render` (`--only 01,03` for a few pages). `--draft` writes a new
+   Then `clippa weekly --render` (`--only 01,03` for a few pages). `--gather` only rebuilds
+   `week.json` and `stats.json`. `--draft` writes a new
    draft and keeps the old file as a backup. `--write 04,05` has the writer prompt redo
    those articles (deck, columns, pull quote) from the week's summaries, matching the voice
    of `clippa/prompts/weekly_article_example.md`; a draft that would run off the page is sent back

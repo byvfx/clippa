@@ -5,7 +5,9 @@ every few minutes, grabs each new pre-show into `streams/yt-<video id>/` and run
 whole video** (less `[preshow] trim_end_s`, 3 s, off the end): transcribe, one segment, cut,
 meta, thumbs, review. No clips and no Shorts. Once approved, `clippa schedule` places it
 "asap", outside the release slots, and the next `clippa upload` publishes it at once.
-`clippa preshow list` shows the feed; `clippa preshow fetch <url>` grabs an older one.
+`clippa preshow check` is that check by hand; serve runs it as `clippa preshow check --run`,
+which then runs the pipeline on each grabbed pre-show not done yet. `clippa preshow list` shows
+the feed; `clippa preshow fetch <url>` grabs an older one.
 When the channel's RSS feed fails (it can 404 for hours), the check lists the channel's videos
 page instead, which has no dates: a pre-show listed below one already grabbed counts as older
 and is left alone, so after a channel switch grab the latest by hand.

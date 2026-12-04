@@ -10,7 +10,8 @@ Research for one still comes from `clippa story run`, [archives](Archives) and
 
 ## Order of work
 
-1. `clippa doc new <slug>`: the piece's folder.
+1. `clippa doc new <slug>`: the piece's folder (`--title "..."` for a working title; the slug
+   otherwise).
 2. Fill in `banned.txt` and write `plan.toml`. Lock the script before buying narration: most
    rebuilds are narration changes.
 3. `clippa doc voice <slug> --dry-run`, then without `--dry-run`. Listen to every take.

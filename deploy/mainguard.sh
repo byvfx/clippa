@@ -1,4 +1,5 @@
-# Sourced by deploy/{hub,claude,agent,record}/deploy.sh: require_main <repo root> <script> [force] [flag].
+# Sourced by deploy/{hub,claude,agent,record}/deploy.sh: require_main <repo root> <script> [force] [flag],
+# need_env, and env_from_nas (a first deploy from another machine).
 #
 # A deploy ships what this checkout has (the hub's code, the claude container's Dockerfile and
 # scripts), so one from a branch behind main puts old files back on the NAS. 2026-11-25: a
@@ -62,5 +63,44 @@ need_env() {
         echo "this worktree has no $rel: deploy with the main checkout's, --env $main/$rel" >&2
         exit 1
     fi
+    return 0
+}
+
+# env_from_nas <ssh host> <compose dir on the NAS> <env.local> [KEY ...]
+#   A machine with no env.local yet (a second laptop, the Mac): the template's PUID/PGID,
+#   RENDER_GID, TS_HOSTNAME and CLIPPA_DATA are placeholders, so filling in only the keys ships
+#   wrong values. When the NAS already runs this project, offer to copy back the .env it runs
+#   (#498). At a terminal it asks; otherwise it prints the command and leaves it. 0 when copied.
+#   Each KEY is one the deploy moves out of .env into a file on the NAS (the claude container's
+#   ANTHROPIC_API_KEY, the agent's OPENROUTER_API_KEY), so the copy lacks it: an empty KEY= line
+#   goes in, which check_keys then fills from this machine's own (DEPLOY_KEYS=sync, or at a prompt).
+env_from_nas() {
+    local host=$1 dir=$2 env_local=$3 yn data key
+    shift 3
+    [ ! -f "$env_local" ] || return 1
+    ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" "test -f '$dir/.env'" 2>/dev/null || return 1
+    if [ ! -t 0 ]; then
+        echo "no $env_local, but $host runs this project: to deploy with its settings," \
+             "(umask 077; ssh $host 'cat $dir/.env' > $env_local)" >&2
+        return 1
+    fi
+    read -r -p "no $env_local: copy back the .env $host runs ($dir/.env)? (recommended) [Y/n] " yn
+    case $yn in [nN]*) return 1 ;; esac
+    if ! (umask 077; ssh "$host" "cat '$dir/.env'" > "$env_local.tmp"); then
+        rm -f "$env_local.tmp"
+        return 1
+    fi
+    # The deploy appends CLIPPA_DATA to what it ships, so the NAS's copy can hold it twice: keep the last.
+    data=$(grep '^CLIPPA_DATA=' "$env_local.tmp" | tail -1 || true)
+    (umask 077; { grep -v '^CLIPPA_DATA=' "$env_local.tmp" || true; [ -z "$data" ] || echo "$data"; } > "$env_local")
+    rm -f "$env_local.tmp"
+    chmod 600 "$env_local"
+    echo "copied $host:$dir/.env to $env_local" >&2
+    for key in "$@"; do
+        grep -q "^$key=." "$env_local" && continue
+        grep -q "^$key=" "$env_local" || printf '%s=\n' "$key" >> "$env_local"
+        echo "  $key isn't in the NAS's .env (the deploy keeps it in a file there): this machine's own" \
+             "value is copied in at the key check, or fill it in $env_local" >&2
+    done
     return 0
 }

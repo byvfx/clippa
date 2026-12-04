@@ -7,6 +7,7 @@ this one looks for patterns.
 ```bash
 clippa audit         # the digest, at most three things to do
 clippa audit --all   # every thing to do, and where to look
+clippa audit --brief [--weeks 6]   # the saved weeks side by side (default [audit] deep_weeks)
 ```
 
 It reads files and makes no model call, so it costs nothing. It covers:
@@ -27,7 +28,8 @@ failed and then finished counts as finished, because `run.json` keeps only the l
 
 The [claude container](Claude-on-the-NAS) runs it after the morning checkup on `AUDIT_WEEKDAY`
 (`deploy/claude/env.local`; 1 is Monday, 7 is Sunday, the default) and DMs it to you. Each week
-is kept as `streams/.audit/weekly-<date>.json`, which is what the deep audit reads. A week it
+is kept as `streams/.audit/weekly-<date>.json` (that run passes `--save`; a run by hand keeps
+nothing), which is what the deep audit reads. A week it
 misses (the container was down) is simply missing, and nothing catches up.
 
 The settings are `[audit]` in the config.
@@ -60,7 +62,8 @@ the code, looks for drift in spend, failures, disk and uploads, reads why picks 
 and checks what came of last month's findings.
 
 You get one DM with the top three findings. The full report, with the evidence, is
-`streams/.audit/deep-<YYYY-MM>.md`, and next month's run reads it. The deep audit needs at least one saved week.
+`streams/.audit/deep-<YYYY-MM>.md` (the run keeps it with `clippa audit --keep-deep FILE`), and
+next month's run reads it. The deep audit needs at least one saved week.
 
 It runs on the Claude subscription, not the API key, and it is read-only in the same way as
 [the nightly report](Checkup#the-nightly-report): the read tools, a fixed list of commands, and

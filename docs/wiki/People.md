@@ -42,7 +42,8 @@ clippa people set jer --subject jer --cast Jer --notes "Rumble first"
 name); `--name` renames and keeps the old name as an alias. A lookup matches the whole name, then
 the words in its brackets: "Phil (Collins)" is never whoever answers to Phil. `merge` moves the
 second record's names, channels and links to the first and removes it; its name stays an alias,
-so the list it came from folds into the first from then on. `--unalias` drops an alias, but a
+so the list it came from folds into the first from then on. `--unchannel youtube=@x` drops a
+channel. `--unalias` drops an alias, but a
 name that comes from `streamers.json` or a cast folder comes back from there: fix it at the
 source. `clippa doctor` (all and serve roles) warns when two people share a name, since a lookup
 by it is then ambiguous; investigate keeps that name apart from both of them, and two people
