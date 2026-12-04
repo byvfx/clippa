@@ -1,4 +1,5 @@
-"""Low-res copies of previews for phones: made on demand, pre-warmed for what is in review."""
+"""Low-res copies of previews for phones: made on demand, pre-warmed for what is in review.
+A Short also gets a poster, a still of its low-res copy (captions burned in), for its card (#325)."""
 from __future__ import annotations
 
 import logging
@@ -11,13 +12,17 @@ from urllib.parse import quote, unquote, urlparse
 
 from ..errors import ClipperError
 from ..media import drop_output_link
-from .data import all_rows
+from .data import CACHE, CACHE_LOCK, all_rows
 
 log = logging.getLogger("clippa.warroom")
 
 LOWRES: dict = {"queue": [], "busy": "", "error": ""}
 
 LOWRES_COND = threading.Condition()
+
+POSTERS: set[str] = set()   # queued sources that also want a poster (Shorts)
+
+POSTER_AT_S = 2.5   # into the Short: past the first frame, usually on a caption
 
 def lowres_path(src: Path) -> Path:
     return src.parent / "lowres" / f"{src.stem}.mp4"
@@ -28,11 +33,22 @@ def lowres_ready(src: Path) -> bool:
     except OSError:
         return False
 
-def lowres_want(src: Path, urgent: bool = False) -> int:
-    """Queue a low-res copy of src; returns how many are ahead of it. Someone waiting on the
-    page (urgent) goes before the prewarm backlog."""
+def poster_path(src: Path) -> Path:
+    return src.parent / "lowres" / f"{src.stem}.jpg"
+
+def poster_ready(src: Path) -> bool:
+    try:
+        return poster_path(src).stat().st_mtime >= src.stat().st_mtime
+    except OSError:
+        return False
+
+def lowres_want(src: Path, urgent: bool = False, poster: bool = False) -> int:
+    """Queue a low-res copy of src (and, with poster, its still); returns how many are ahead
+    of it. Someone waiting on the page (urgent) goes before the prewarm backlog."""
     key = str(src)
     with LOWRES_COND:
+        if poster:
+            POSTERS.add(key)
         if LOWRES["busy"] == key:
             return 0
         if key in LOWRES["queue"] and urgent:
@@ -60,6 +76,32 @@ def render_lowres(src: Path, height: int) -> Path:
     tmp.replace(dst)
     return dst
 
+def render_poster(src: Path) -> Path:
+    """A still of src's low-res copy (made first) at POSTER_AT_S, or its first frame when
+    it is shorter than that."""
+    dst = poster_path(src)
+    tmp = dst.with_name(dst.stem + ".tmp.jpg")
+    drop_output_link(tmp, src.parent.name)
+    for at in (POSTER_AT_S, 0):   # past the end, ffmpeg writes nothing and fails: then from 0
+        tmp.unlink(missing_ok=True)
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
+                        "-ss", str(at), "-i", str(lowres_path(src)), "-frames:v", "1", "-q:v", "5", str(tmp)],
+                       check=not at, capture_output=bool(at))
+        if tmp.is_file() and tmp.stat().st_size:
+            tmp.replace(dst)
+            return dst
+    raise ClipperError(f"{src.name}: no frame for a poster")
+
+def forget_rows(cfg: dict, src: Path) -> None:
+    """Drop src's stream from the rows cache, so its card gets the new poster on the next
+    refresh: a file under lowres/ doesn't change the stream folder's signature."""
+    try:
+        stream = src.relative_to(cfg["paths"]["streams"]).parts[0]
+    except (ValueError, IndexError):
+        return
+    with CACHE_LOCK:
+        CACHE.pop((stream, "rows"), None)
+
 def _lowres_worker(cfg: dict) -> None:
     while True:
         with LOWRES_COND:
@@ -68,9 +110,15 @@ def _lowres_worker(cfg: dict) -> None:
             key = LOWRES["queue"].pop(0)
             LOWRES["busy"] = key
         src = Path(key)
+        with LOWRES_COND:
+            poster = key in POSTERS
+            POSTERS.discard(key)
         try:
             if src.is_file() and not lowres_ready(src):
                 render_lowres(src, cfg["warroom"]["lowres_height"])
+            if poster and src.is_file() and not poster_ready(src):
+                render_poster(src)
+                forget_rows(cfg, src)
         except Exception as e:  # noqa: BLE001
             LOWRES["error"] = f"{src.name}: {type(e).__name__}: {e}"
             log.warning(f"low-res {LOWRES['error']}")
@@ -79,15 +127,17 @@ def _lowres_worker(cfg: dict) -> None:
                 LOWRES["busy"] = ""
 
 def _lowres_prewarm(cfg: dict) -> None:
-    """Every few minutes, queue copies for items waiting for review, newest stream first."""
+    """Every few minutes, queue copies for items waiting for review, newest stream first, and
+    a poster for each such Short."""
     root = cfg["paths"]["streams"]
     while True:
         try:
             for r in reversed(all_rows(cfg)):
                 if r["decision"] in ("pending", "changes_requested") and r["video_url"]:
                     src = root / unquote(urlparse(r["video_url"]).path[len("/media/"):])
-                    if not lowres_ready(src):
-                        lowres_want(src)
+                    poster = r["kind"] == "short" and not poster_ready(src)
+                    if poster or not lowres_ready(src):
+                        lowres_want(src, poster=poster)
         except Exception as e:  # noqa: BLE001
             log.warning(f"low-res prewarm: {type(e).__name__}: {e}")
         time.sleep(300)

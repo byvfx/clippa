@@ -538,6 +538,8 @@ def apply(cfg: dict, card: dict) -> tuple[str, bool]:
         return _bulk_apply(cfg, card)
     if card["tool"] == "undo":
         return _undo_apply(cfg, card)
+    if card["tool"] in ("retake_plan", "retake_undo"):
+        return _retake_apply(cfg, card)
     a = card["args"]
     with LOCK:
         item, _, stale = recheck(cfg, card)
@@ -555,11 +557,12 @@ def apply(cfg: dict, card: dict) -> tuple[str, bool]:
     remember(cfg, action, f"{a['verb']} {item.short} (chat)", [{"ref": item.ref, "before": before, "values": values}])
     if a["verb"] == "changes" and cfg["retake"]["auto"]:
         note = "the retake is on its way" if start_retake(cfg) else "a retake run is going; this one is next"
-    done = {"approve": "Approved", "reject": "Rejected", "changes": "Sent back for a retake",
-            "reopen": "Reopened", "hold": "Held" if a.get("on") else "Released",
-            "pin": f"Pinned for {a.get('text')}" if a.get("text") else "Unpinned",
-            "retitle": "Renamed on YouTube" if a.get("youtube") else "Retitled",
-            "thumbtext": "Cover words changed"}[a["verb"]]
+    # #499: the bot's and the war room's words (actions.DONE_WORDS), from what was asked
+    done = actions.done_word(a["verb"], {"hold": a.get("on"), "publish_at": a.get("text")})
+    if a["verb"] == "pin" and a.get("text"):
+        done += f" for {a['text']}"
+    if a["verb"] == "retitle" and a.get("youtube"):
+        done = "Renamed on YouTube"
     return f"{done}: {item_line(row)}" + (f"; {note}" if note else "") + ".", True
 
 
@@ -1040,15 +1043,102 @@ def _item(cfg: dict, args: dict) -> Plan:
 
 
 def _retakes(cfg: dict, args: dict) -> Plan:
-    from .retake import pending
+    from .retake import pending, review_dirs, waiting
 
     running = (cfg["paths"]["streams"] / ".retake.lock").exists()
     rows = pending(cfg)
     head = "A retake run is going. " if running else ""
-    if not rows:
-        return Plan("answer", text=head + "No retake notes waiting.")
-    lines = [f"{d.name}/{k.split('_')[0]}: {r.get('comment', '')[:100]}" for d, k, r in rows[:10]]
-    return Plan("answer", text=head + f"{len(rows)} retake notes waiting:\n" + "\n".join(lines))
+    # #306: plans waiting for a yes, each in its words
+    plans = [(d, k, h) for d in review_dirs(cfg)
+             for k in (jsonstate.read_or(d / "retakes.json", {}) or {}) if (h := waiting(d, k))]
+    text = []
+    if plans:
+        text.append(f"{len(plans)} retake plans waiting for a yes (apply, change or cancel):\n" + "\n".join(
+            f"{d.name}/{k.split('_')[0]}: {(h.get('plan') or {}).get('summary') or h.get('comment', '')[:100]}"
+            + "".join(f"\n  - {w}" for w in (h.get("words") or [])[:6]) for d, k, h in plans[:10]))
+    if rows:
+        text.append(f"{len(rows)} retake notes waiting:\n" + "\n".join(
+            f"{d.name}/{k.split('_')[0]}: {r.get('comment', '')[:100]}" for d, k, r in rows[:10]))
+    return Plan("answer", text=head + ("\n\n".join(text) if text else "No retake notes or plans waiting."))
+
+
+# ---------- #306: a retake plan's answer, and Undo of a retake ----------
+
+RETAKE_VERBS = {"apply": "Apply", "change": "Change", "cancel": "Cancel"}
+
+
+def _retake_plan_prepare(cfg: dict, args: dict) -> Plan:
+    from .retake import has_edits, waiting
+
+    item, rows = find_item(cfg, args.get("item", ""))
+    if not item:
+        return _which(cfg, args.get("item", ""), rows, "answer the retake plan of")
+    verb, text = args.get("answer", ""), " ".join(str(args.get("text") or "").split())
+    if verb not in RETAKE_VERBS:
+        return Plan("answer", text="Apply, change or cancel the plan?")
+    h = waiting(item.stream_dir, item.key)
+    if not h:
+        return Plan("answer", text=f"{item.short} has no retake plan waiting for an answer.")
+    p = h.get("plan") or {}
+    if verb == "apply" and not has_edits(p):
+        return Plan("answer", text=f"{item.short}'s plan changes nothing yet: "
+                                   + (f"it asks: {p['question']}" if p.get("question") else "say what it should do instead."))
+    if verb == "change" and not text:
+        return Plan("answer", text="What should it do instead?")
+    lines = [p.get("summary") or h.get("comment", ""), *(h.get("words") or [])]
+    if verb == "change":
+        lines.append(f"instead: {text} (it plans again: a model call, about $0.02)")
+    what = {"apply": f"Apply the retake plan for {item.short}? It goes back for review once it's made.",
+            "change": f"Ask for a new retake plan for {item.short}?",
+            "cancel": f"Cancel the retake plan for {item.short}? Nothing changes."}[verb]
+    return Plan("card", text=what, tool="retake_plan", risk=WRITE, ref=item.ref, lines=[x for x in lines if x],
+                args={"answer": verb, "text": text, "plan": h["comment_id"], "round": len(h.get("talk") or [])})
+
+
+def _retake_undo_prepare(cfg: dict, args: dict) -> Plan:
+    from .retake import undo_plan, undoable
+
+    item, rows = find_item(cfg, args.get("item", ""))
+    if not item:
+        return _which(cfg, args.get("item", ""), rows, "undo the retake of")
+    h = undoable(item.stream_dir, item.key)
+    if not h:
+        return Plan("answer", text=f"{item.short} has no retake to undo (only its last one, once it's made).")
+    if _row(cfg, item)["uploaded"]:
+        return Plan("answer", text=f"{item.short} is on YouTube already: its cut can't change there.")
+    _, words = undo_plan(item.stream_dir, item.state, h)
+    return Plan("card", text=f"Undo {item.short}'s last retake? It goes back for review as a new revision.",
+                tool="retake_undo", risk=WRITE, ref=item.ref,
+                lines=[f"the retake: {h.get('summary') or h.get('comment', '')[:120]}", *words],
+                args={"undo": h["comment_id"]})
+
+
+def _retake_apply(cfg: dict, card: dict) -> tuple[str, bool]:
+    """A retake plan's answer or an Undo, re-checked: the plan (or the retake) the card showed
+    is still the one waiting (or the last)."""
+    from .retake import undoable, waiting
+    from .warroom.review import start_retake
+    from .warroom.state import LOCK
+
+    item, a = actions.resolve(cfg, card["ref"]), card["args"]
+    with LOCK:
+        if card["tool"] == "retake_undo":
+            h = undoable(item.stream_dir, item.key)
+            if not h or h["comment_id"] != a["undo"]:
+                return f"{item.short}'s retakes changed since I asked: nothing done. Ask again.", False
+            actions.retake_undo(cfg, item, WHO)
+            done = f"Undoing {item.short}'s last retake"
+        else:
+            h = waiting(item.stream_dir, item.key)
+            if not h or h["comment_id"] != a["plan"] or len(h.get("talk") or []) != a["round"]:
+                return f"{item.short}'s retake plan changed since I asked: nothing done. Ask again.", False
+            actions.retake_answer(cfg, item, a["answer"], WHO, a.get("text") or "")
+            done = {"apply": f"Applied the retake plan for {item.short}",
+                    "change": f"Asked for a new retake plan for {item.short}",
+                    "cancel": f"Cancelled the retake plan for {item.short}; nothing changed"}[a["answer"]]
+    if card["tool"] == "retake_undo" or a["answer"] != "cancel":
+        done += "; Clippa is on it" if start_retake(cfg) else "; a retake run is going, this one is next"
+    return done + ".", True
 
 
 def _health(cfg: dict, args: dict) -> Plan:
@@ -1147,7 +1237,8 @@ def build() -> dict[str, Tool]:
              _obj({"query": {"type": "string"}}), _items),
         Tool("item", READ, "one item: its decision, slot, notes, checks and Kitsu link",
              _obj({"item": ITEM}, ("item",)), _item),
-        Tool("retakes", READ, "retake notes not acted on yet, and whether a retake run is going", _obj({}), _retakes),
+        Tool("retakes", READ, "retake plans waiting for a yes, retake notes not acted on yet, and whether a "
+             "retake run is going", _obj({}), _retakes),
         Tool("health", READ, "serve, the bot, the worker and the recorder, from their heartbeats", _obj({}), _health),
         Tool("costs", READ, "what was spent today (UTC) or this month, by stage",
              _obj({"period": {"type": "string", "enum": ["today", "month"]}}), _costs),
@@ -1168,6 +1259,13 @@ def build() -> dict[str, Tool]:
              _bulk_prepare),
         Tool("undo", WRITE, "undo the last review action made here or in the war room, as "
              "the war room's Undo does", _obj({}), _undo_prepare),
+        Tool("retake_plan", WRITE, "answer an item's retake plan waiting for a yes: apply it, change it (say "
+             "what it should do instead: it plans again) or cancel it",
+             _obj({"item": ITEM, "answer": {"type": "string", "enum": list(RETAKE_VERBS)},
+                   "text": {"type": "string", "description": "change only: what it should do instead"}},
+                  ("item", "answer")), _retake_plan_prepare),
+        Tool("retake_undo", WRITE, "undo an item's last retake: its cut, title, cover and so on as they were, "
+             "sent for review as a new revision", _obj({"item": ITEM}, ("item",)), _retake_undo_prepare),
         Tool("slot", WRITE, "pin an approved item to the next open release slot of its kind",
              _obj({"item": ITEM}, ("item",)), _slot_prepare),
         Tool("story", SPEND, story_help, story_schema, _story_prepare),

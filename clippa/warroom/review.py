@@ -154,7 +154,29 @@ def do_action(cfg: dict, body: dict) -> dict:
     if action == "changes" and cfg["retake"]["auto"]:
         note = "Clippa is working on the retake" if start_retake(cfg) else \
             "a retake run is going; this one is next"
-    return {"row": row_json(item.stream_dir, row), "note": note, "undo": uid}
+    # word: what the toast says, the bot's and chat's words (#499, actions.DONE_WORDS)
+    return {"row": row_json(item.stream_dir, row), "note": note, "undo": uid,
+            "word": actions.done_word(action, row)}
+
+def retake_answer(cfg: dict, body: dict) -> dict:
+    """#306: Apply / Change it / Cancel on an item's waiting retake plan."""
+    verb, ref = body.get("verb", ""), checked_ref(body.get("ref", ""))
+    with LOCK:
+        h = actions.retake_answer(cfg, actions.resolve(cfg, ref), verb, WHO, str(body.get("text") or ""),
+                                  str(body.get("tag") or ""))
+    note = {"apply": "Clippa is making it", "change": "Clippa is planning it again",
+            "cancel": "Plan cancelled; nothing was changed"}[verb]
+    if verb != "cancel" and not start_retake(cfg):
+        note += " (a retake run is going; this one is next)"
+    return {"result": h.get("result"), "note": note}
+
+def retake_undo(cfg: dict, body: dict) -> dict:
+    """#306: put an item's last applied retake back, as a new revision for review."""
+    ref = checked_ref(body.get("ref", ""))
+    with LOCK:
+        actions.retake_undo(cfg, actions.resolve(cfg, ref), WHO)
+    note = "Clippa is putting it back" + ("" if start_retake(cfg) else " (a retake run is going; this one is next)")
+    return {"result": "go", "note": note}
 
 BULK = ("approve", "reopen", "hold", "pin", "changes", "reject")
 
@@ -179,7 +201,8 @@ def do_bulk(cfg: dict, body: dict) -> dict:
     uid = remember(cfg, action, f"{action} {len(done)} items", done) if done else ""
     if done and action == "changes" and cfg["retake"]["auto"]:
         start_retake(cfg)
-    return {"done": len(done), "failed": failed, "rows": rows, "undo": uid}
+    word = actions.done_word(action, {"hold": bool(body.get("on", True)), "publish_at": body.get("text")})
+    return {"done": len(done), "failed": failed, "rows": rows, "undo": uid, "word": word}  # word: #499
 
 SLOT_KINDS = ("clip", "short", "segment")  # a compilation waits for its segments: pin it by hand
 

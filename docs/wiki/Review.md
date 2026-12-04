@@ -9,9 +9,78 @@ reviewing from a phone starts at [Reviewing](Reviewing).
 ## Decisions
 
 Approve, reject, hold, or leave a note asking for a change. A note becomes a retake: the item
-is re-cut or re-thumbnailed and comes back for review. A note to start or end a compilation
-earlier or later trims its first or last segment, which comes back for review too; the middle
-of a compilation can't be changed by a note. Approved items are scheduled and
+is re-cut or re-thumbnailed and comes back for review. An edit stays on the video it was asked
+for: a note to start or end a compilation earlier or later moves its first or last part in the
+compilation only (cut from the stream for it, `compilations/parts/`; the segment's own video
+stays as it is), and trimming a segment leaves the compilations it's in as they were (each keeps
+the segment's old in and out points, `parts_override` in `segments.json`). The middle of a
+compilation can't be changed by a note.
+
+### Retake plans
+
+A note doesn't change anything by itself. Clippa reads it and writes a **plan**: what it will do,
+one line an edit, with the times it will really cut at ("Starts 8.3 s later; moved to the
+nearest clean cut, between words"), the other videos a trim cuts again, and what it can't do.
+When a note could mean two things (the cover or the length?) the plan asks instead of guessing.
+The plan waits for an answer where the note was left:
+
+- **Apply** makes it, with no second model call: the item is cut again or re-covered and comes
+  back for review as a new revision.
+- **Change it** says what it should do instead. Clippa plans again from the note, its plans so far
+  and every reply, as one conversation (a model call, about $0.02 a round).
+- **Cancel** drops it; nothing changes, and the item stays in retake until you decide it.
+
+The buttons are on the item in the war room ([War room](War-room#review-queue)) and on the plan's
+message in the Discord thread. In Kitsu the plan is a `[clippa]` note on the task: reply with a
+comment, keeping the retake status. "apply" (or "yes", "ok", "do it") applies it, "cancel" (or
+"no") drops it, and anything else changes it. A note left in the war room or with Discord's
+Changes while a plan waits is a reply too. Two Kitsu replies before Clippa reads them (a
+correction, then "apply") are both taken: the correction is planned again and asked again.
+An answer on an older round of the plan (an earlier Discord message) is refused; answer the
+plan that's waiting now.
+
+A plan that moves the cut carries a short preview: for each end it moves, `[retake] preview_s`
+(6 s) of how it is now and how the plan would make it, labelled BEFORE and AFTER (local ffmpeg
+from the stream's source, no model). It plays under the plan in the war room and comes attached
+to the plan's Discord message, so a changed end can be checked before Apply (a card's excerpt
+is only the first minute).
+
+A video that's up on YouTube keeps its cut, layout, cover and description: a plan for it changes
+only the title, and applying it renames the video on YouTube. A plan applied after its video
+went up is asked again with what it can still do. `[retake] confirm = false` applies every plan
+straight away, as before 2026-12.
+
+A trim's words count what the cut really makes: a segment or a compilation starts on the
+keyframe before its new start (its cut copies the stream), and a compilation's length is its
+parts, not the stream between them.
+
+A **story** ([Story dossiers](Story-dossiers)) is trimmed through its edit: the plan says which
+cards and parts the new start and end leave out and how far the part an end lands in moves in its
+own video (a card is kept whole), and Apply writes `story.json` (the old one kept beside it) and
+cuts the story again. A **Short's cover**, once Shorts' covers go up (`[youtube]
+short_thumbnails` with enquirer covers), is drawn from its clip's: a plan for it says the clip's
+cover changes too.
+
+**Undo** puts an item's last retake back in one step: its cut, layout, title, description,
+hashtags, cover words and the cover itself as they were before it (kept in `review/before/`, so
+no new pick and no model call), sent for review as a new revision. It's on the retake in the war
+room, on the retake's Discord card (**Undo retake**) and in [Clippa chat](Clippa-messenger)
+("undo retake c03"). A description or hashtags that were empty before are cleared again, a
+Short with several scenes gets its scenes back, and a Short's cover comes back with its clip's
+(the cover it is drawn from). Not for a music change (the Music list sets those back) or a video
+that's on YouTube already, nor a Short's cover once its clip is.
+
+A reject never starts a retake. When its reason reads like a fix ("say PPP, not Andy", "starts
+too late", a wrong name in the title), the war room's item window shows **Make it a retake** and
+the bot's reply to the Reject has **Make it a retake instead**: either asks what should change,
+starting from the reason, and sends it back as a retake note. Otherwise the reject stays.
+
+A line of the note that starts with a time is pinned to that moment of the video: `0:12 — cut
+here`. The war room's **Note here** writes the time for you ([War room](War-room#review-queue)),
+and a line typed that way in Kitsu or on Discord counts the same. The retake planner gets each
+pinned moment on the stream's clock as well as the video's (through a Short's cut pauses and a
+compilation's parts), so it cuts where you paused rather than guessing from words like "around
+when he laughs". Approved items are scheduled and
 uploaded ([Scheduling and uploads](Scheduling-and-uploads)). `clippa review status` shows the
 decisions and what's scheduled.
 

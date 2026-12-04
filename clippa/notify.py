@@ -60,7 +60,7 @@ TAGLINE = "Clippa stays up. You stay in charge."
 # Row 2 is full once the link buttons are added. Re-split is a third row, and only on a
 # message the bot sends (a webhook post is content only and cannot carry a button).
 BUTTONS = [[("approve", "Approve", 3), ("reject", "Reject…", 4), ("changes", "Changes…", 2),
-            ("hold", "Hold / unhold", 2), ("reopen", "Reopen", 2)],
+            ("hold", "Hold / release", 2), ("reopen", "Reopen", 2)],
            [("pin", "Pin time…", 2), ("retitle", "Retitle…", 2),
             ("thumbtext", "Thumbnail text…", 2)]]
 MEDIA = {".mp4": "video/mp4", ".jpg": "image/jpeg"}
@@ -367,7 +367,15 @@ def card(r: dict, now: float | None = None) -> tuple[dict, list[dict]]:
              "footer": {"text": footer_text(r.get("short") or "")}}
     if r.get("kitsu_url"):
         embed["url"] = r["kitsu_url"]
-    return embed, _rows(r)
+    rows = _rows(r)
+    if r.get("retake_undo") and len(rows) < 5:   # #306: the last retake can be put back
+        rows.append(undo_row(r))
+    return embed, rows
+
+
+def undo_row(r: dict) -> dict:
+    return {"type": 1, "components": [{"type": 2, "style": 2, "label": "Undo retake",
+                                       "custom_id": f"clippa:rtundo:{r.get('short') or ''}"}]}
 
 
 def in_review_embed(show: str, n: int, n_seg: int, n_clip: int, episode_url: str, short: str,
@@ -617,9 +625,10 @@ def open_thread(api: Rest, channel_id: str, name: str, header: dict) -> tuple[st
 
 
 def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = False,
-         note: str = "") -> int:
+         note: str = "", undo: bool = False) -> int:
     """Post (or repost, for a new Kitsu revision) review cards for a stream's items.
-    keys: item keys or their short names (c01, s02)."""
+    keys: item keys or their short names (c01, s02). undo: the card is for a retake, and has
+    its Undo button (#306)."""
     cfg = for_stream(cfg, sdir)
     from . import actions, review
 
@@ -649,6 +658,9 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
         t = time.time()
         file, excerpt = discord_preview(r, dc)
         embed, components = card(r)
+        # the card() of a row whose retake is recorded already has it; a retake posts before that
+        if undo and not r.get("retake_undo") and len(components) < 5:
+            components.append(undo_row(r))
         content = (f"First {int(dc['excerpt_s'])} s of {length(r['duration_s'])}; "
                    f"full preview in Kitsu." if excerpt else None)
         if note:

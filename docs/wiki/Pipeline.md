@@ -73,8 +73,8 @@ A shorter stream keeps the numbers as set. This is the same scaling the
   ([Adding a show](Adding-a-show)). With `[edit] tighten` on, the dead air goes too
   ([Tightening](#tightening)).
 - **review**: every item goes to Kitsu and Discord. Approve, reject, hold, or leave a note
-  asking for a change. Notes become retakes: the item is re-cut or re-thumbnailed and comes
-  back for review ([Review](Review), [War room](War-room)).
+  asking for a change. Notes become retakes: a plan you apply, change or cancel, then the item
+  is re-cut or re-thumbnailed and comes back for review ([Review](Review), [War room](War-room)).
 - **schedule / upload**: approved items get release slots and go to YouTube as private videos
   with a publish time ([Scheduling and uploads](Scheduling-and-uploads)).
 

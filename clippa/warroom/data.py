@@ -14,6 +14,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from .. import actions, daemon, jsonstate, review, schedule, worker
+from .. import retake as retake_mod
 from ..config import base, for_stream
 from ..timefmt import age_s
 from .state import SYNC, TAILNET
@@ -42,6 +43,13 @@ def row_json(sdir: Path, r: dict, ls: review.Listing | None = None) -> dict:
     prev = r.get("preview")
     src = prev if prev and ls.exists(prev) else r.get("file")
     out["video_url"] = media_url(sdir, src) if src and ls.exists(src) else ""
+    # #325: a Short's card shows the Short, a still of it with its captions (lowres.render_poster)
+    # (lowres.poster_path: lowres imports this module)
+    out["poster_url"] = ""
+    if out["video_url"] and r.get("kind") == "short":
+        poster = Path(src).parent / "lowres" / f"{Path(src).stem}.jpg"
+        if (ls.mtime(poster) or 0) >= (ls.mtime(src) or 0) > 0:   # not one from before a re-cut
+            out["poster_url"] = media_url(sdir, poster) + f"?v={int(ls.mtime(poster))}"
     return out
 
 # Per-stream results, rebuilt when the stream folder's top-level entries change (any file
@@ -213,17 +221,34 @@ def all_retakes(cfg: dict) -> list[dict]:
     out = []
     for p in cfg["paths"]["streams"].glob("*/retakes.json"):
         for key, hs in jsonstate.read_or(p, {}).items():
+            last = retake_mod.last_undoable(hs)
             for h in hs:
                 out.append({"stream": p.parent.name, "key": key, "comment": h.get("comment", ""),
                             "result": h.get("result", ""), "applied": h.get("applied", []),
                             "summary": (h.get("plan") or {}).get("summary", ""),
                             "unsupported": (h.get("plan") or {}).get("unsupported") or "",
                             "error": h.get("error", ""), "at": h.get("at", ""),
-                            "cost_usd": h.get("cost_usd")})
+                            "cost_usd": h.get("cost_usd"),
+                            # #306: a plan waiting for a yes, in plain words, and the replies so far
+                            "words": h.get("words") or [],
+                            "question": (h.get("plan") or {}).get("question") or "",
+                            "can_apply": retake_mod.has_edits(h.get("plan") or {}),
+                            "tag": retake_mod.plan_tag(h) if h.get("comment_id") else "",
+                            "talk": [{"who": t.get("who", ""), "text": t.get("text", ""), "at": t.get("at", "")}
+                                     for t in h.get("talk") or []],
+                            "answered_by": h.get("answered_by", ""),
+                            "preview_url": media_url(p.parent, p.parent / h["preview"])
+                            if h.get("preview") and h.get("result") in retake_mod.OPEN else "",
+                            "can_undo": last is h, "undone": bool(h.get("undone_by")),
+                            "undo_of": bool(h.get("undo_of"))})
     return sorted(out, key=lambda h: h["at"], reverse=True)
 
 def retakes(cfg: dict, limit: int = 12) -> list[dict]:
-    return all_retakes(cfg)[:limit]
+    return newest_and_open(all_retakes(cfg), limit)
+
+def newest_and_open(hs: list[dict], limit: int = 12) -> list[dict]:
+    """The newest retakes, and every plan still open (#306) however old: the page answers them."""
+    return hs[:limit] + [h for h in hs[limit:] if h["result"] in retake_mod.OPEN]
 
 def _month(at: str, tz) -> str:
     try:
@@ -383,8 +408,9 @@ def overview(cfg: dict) -> dict:
                 "uploaded": sum(e.get("status") == "uploaded" for e in sched.get("entries", []))},
             "streams": infos[:20],
             "items": rows, "schedule": entries, "schedule_generated_at": sched.get("generated_at"),
-            "retakes": hs[:12], "retake_cost": {**retake_cost(hs, now.strftime("%Y-%m"), tz),
-                                                "auto": bool(cfg["retake"]["auto"])},
+            "retakes": newest_and_open(hs), "retake_cost": {**retake_cost(hs, now.strftime("%Y-%m"), tz),
+                                                "auto": bool(cfg["retake"]["auto"]),
+                                                "confirm": bool(cfg["retake"]["confirm"])},
             "health": health(cfg), "stages": worker.STAGES,
             "uploads": upload_status(cfg, sched)}
 

@@ -93,9 +93,19 @@ Each card shows its show as a small tag in that show's colour, the same colour o
 (`--show-1` to `--show-6` in each look, in `[shows]` order; a show not in `[shows]` is grey), and
 the title without its "SHOW NAME |" prefix, which the tag already says (hover for the full title).
 
+A Short's card is phone-shaped: a 9:16 still of the Short itself, captions burned in as they'll go
+out, with its words beside it, rather than its cover. The war room makes the still (`lowres/<key>.jpg`
+beside the preview, from its low-res copy, 2.5 s in) for each Short waiting for review, with the
+low-res copies; until it's there, a desktop shows the video's frame and a phone its cover, if it has one.
+
 The tabs along the top are Waiting, Changes, Approved, Uploaded, Rejected, All and **Retakes**:
 the items with a retake, newest first, each card with its last note, when it ran, what it cost and
-what it did (the Retakes panel before 2026-11-18). When Waiting is empty it says "Nothing
+what it did (the Retakes panel before 2026-11-18). A retake plan waiting for an answer shows on
+its card and in the open item, with the replies so far: **Apply**, **Change it** (asks what it
+should do instead) and **Cancel** ([Review](Review#retake-plans)), and a trim's before/after video
+under it. An item's last retake has **Undo** (it puts back what the retake changed, as a new
+revision), and a rejected item whose reason reads like a fix has **Make it a retake** in its window.
+When Waiting is empty it says "Nothing
 waiting" and when the next upload goes out.
 
 It works from the keyboard:
@@ -122,15 +132,33 @@ picked: the editor pass's reason for a clip or a Short (or the model's for a [ha
 the segment score's reason for a segment; items with neither, like a compilation, have none. Hover it for the whole line; the open item shows
 it in full under **Why**.
 
+An item with more than one revision has **compare** beside its revision number: the cut before
+its last retake and the new one, side by side and playing together from the start (on a phone one
+at a time, **Before** / **After** switching at the same moment), with what changed above them
+(in and out points moved by how much, the length, the title, the cover words, a new cover, a
+Short's layout) and the note that asked for it, and **Approve the new cut** under them. A retake
+keeps the item as it was, its last one only: `review/before/<key>.r<revision>.mp4` (a hard
+link where the disk allows, so it costs nothing; a copy otherwise) and a copy of its cover. A
+revision with no retake behind it (made before 2026-12, or by a re-cut since) is compared with
+the one before it, fetched from Kitsu the first time and kept there too.
+
+In the open item, **Note here** pauses the video and starts a line of the retake note at that
+moment (`0:12 — `; on a phone, play it, tap the scrubber, then Note here). Each pinned line is a
+mark under the video, amber for the note being written and grey for the last one sent; click
+one to go there. The retake planner uses the times ([Review](Review#decisions)).
+
 <kbd>Tab</kbd> reaches the card titles, schedule slots and live chips too; <kbd>Enter</kbd> or
 <kbd>Space</kbd> opens them. The card buttons name their key on hover.
 
 The search box looks through every stream's titles, descriptions, topics and hashtags, and
-what is said in each video (its captions). Show, kind, status, order and dates sit behind
+what is said in each video (its captions). Show, kind, status, order, grouping and dates sit behind
 **Filters**; each one that is on shows as a chip beside it (× clears it, "Clear all" clears them
 all), and they combine with the search. The queue is newest stream first; the order filter sorts
-by score, length or kind instead. The view,
-order included, is in the page's URL, so it can be bookmarked.
+by score, length or kind instead. **By stream** groups it one stream at a time: a header per
+stream (its show, day, how many items and how many are waiting, and its title), its items under
+it in the queue's order. A tap on the header folds it; on a phone they start folded. <kbd>J</kbd> /
+<kbd>K</kbd> and Select shown skip a folded stream. The view, order and grouping included, is in
+the page's URL, so it can be bookmarked.
 
 Tick items (shift-click for a range, "Fill the gaps" on a phone, or "Select shown") to approve, reject, hold, release,
 pin, reopen or send the same retake note to all of them, or to find and replace in their

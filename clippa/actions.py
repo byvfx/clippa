@@ -18,10 +18,14 @@ in Kitsu:
               back to the generated metadata)
     thumbtext Thumbnail text column (2-4 words); the sync re-renders the .jpg
     resplit   a comment only: the segment is over [segments] split_over_s. No model call.
+    retake_answer  apply, change or cancel the retake plan waiting on an item (#306): the
+              plan lives in retakes.json; `clippa retake` makes or re-plans it
+    retake_undo  put back what an item's last applied retake changed (#306): a new revision
 Column changes also leave a "[clippa] ..." comment on the task, so Kitsu shows who
 changed what. A person's title change on a video that's up renames it on YouTube first
 (edit_meta's rename_live, youtube.retitle): the CLI, the bot, the war room (its edits, find
-and replace, undo) and the chat. A retake's planned title never does.
+and replace, undo) and the chat. A retake's planned title does only once a person applies
+the plan (#306), never when [retake] confirm is off.
 
 Items are named <stream>/<key>, e.g. kick-131151926/c03_t01. The key's first part (c03,
 s02) or any unique prefix works too, with the stream left out when only one stream has
@@ -368,6 +372,24 @@ def resplit(cfg: dict, item: Item, who: str = "") -> dict:
     return refresh(cfg, item)
 
 
+def retake_answer(cfg: dict, item: Item, verb: str, who: str = "", text: str = "", tag: str = "") -> dict:
+    """apply / change (text: what to do instead) / cancel the item's waiting retake plan; tag:
+    the plan it was given on (retake.plan_tag), refused if another waits now. Returns the
+    retakes.json entry; the caller starts `clippa retake` for apply and change."""
+    from . import retake
+
+    _touched(item, f"retake {verb}", who)
+    return retake.answer(for_stream(cfg, item.stream_dir), item.stream_dir, item.key, verb, who, text, tag)
+
+
+def retake_undo(cfg: dict, item: Item, who: str = "") -> dict:
+    """Put the item's last applied retake back (#306): its entry, for `clippa retake` to make."""
+    from . import retake
+
+    _touched(item, "retake undo", who)
+    return retake.undo(for_stream(cfg, item.stream_dir), item.stream_dir, item.key, who)
+
+
 def set_music(cfg: dict, item: Item, fixes: dict, who: str = "", songs: dict | None = None) -> dict:
     """The war room's Music list (#396 step 5): fixes chosen by hand for the item's music spans
     ({span id: fix}) go into music.json as hand spans, and a music retake is queued: every
@@ -496,6 +518,25 @@ def refresh(cfg: dict, item: Item) -> dict:
 
 ACTIONS = ("approve", "reject", "changes", "reopen", "hold", "pin", "edit", "thumbtext", "resplit")
 REPLANS = ("approve", "reject", "changes", "reopen", "hold", "pin")  # these move the schedule
+
+# #499: what each surface (the bot, the war room, Clippa chat) says once an action is done, one
+# word per meaning (wiki Reviewing#the-same-words-on-each-surface). "release" and "unpin" are
+# hold and pin turned off.
+DONE_WORDS = {"approve": "Approved", "reject": "Rejected", "changes": "Sent back for a retake",
+              "reopen": "Reopened", "hold": "Held", "release": "Released", "pin": "Pinned",
+              "unpin": "Unpinned", "retitle": "Retitled", "thumbtext": "New thumbnail text",
+              "edit": "Saved", "resplit": "Flagged for a re-split"}
+
+
+def done_word(action: str, row: dict | None = None) -> str:
+    """DONE_WORDS for `action`; a hold or a pin reads the row after it (`hold`, `publish_at`)
+    to say whether it went on or off."""
+    row = row or {}
+    if action == "hold" and not row.get("hold"):
+        action = "release"
+    if action == "pin" and not row.get("publish_at"):
+        action = "unpin"
+    return DONE_WORDS.get(action, "Done")
 
 
 # The review verbs that change one YouTube column, and the column each one edits. The CLI's
@@ -626,9 +667,11 @@ def describe(cfg: dict, sdir: Path, gazu=None, links: bool = True) -> dict[str, 
     autos = (review_auto.verdicts(cfg, sdir, state=state, decisions=decisions, checks=checks)
              if cfg["review"]["auto_approve"] else {})
     limit, flagged = _segment_flags(cfg, sdir)
+    from . import retake as retake_mod
     from .notify import is_resplit
 
     ls = review.Listing()
+    retakes = jsonstate.read_or(sdir / "retakes.json", {}) or {}
     out = {}
     for key, st in state.items():
         r = decisions.get(key, {})
@@ -679,6 +722,11 @@ def describe(cfg: dict, sdir: Path, gazu=None, links: bool = True) -> dict[str, 
             "auto_at": v.at.isoformat(timespec="seconds") if v and v.at else "",
             "resplit": flag,
             "resplit_limit_s": limit if flag else 0,
+            # #306: a reject whose reason reads like a fix: "make it a retake instead?"
+            "retake_offer": r.get("decision") == "rejected" and not (entry and entry.get("status") == "uploaded")
+            and retake_mod.reads_like_a_fix(r.get("comment", "")),
+            # #306: its last retake can be undone (the card's Undo retake button)
+            "retake_undo": bool(retake_mod.last_undoable(retakes.get(key) or [])),
         }
     from . import music
 

@@ -910,7 +910,12 @@ def item_music(sdir: Path, described: dict, spans: list[dict] | None = None) -> 
         f = r.get("file")
         side = jsonstate.read_or(Path(f).with_suffix(".json"), {}) if f else {}
         side = side if isinstance(side, dict) else {}
-        if side.get("parts"):   # a compilation: through its segments' files
+        if isinstance(side.get("part_music"), list):   # a compilation: the fixes of the files it joined, as joined (#306)
+            rows = comp_rows(spans, side, [{"music": m} for m in side["part_music"]])
+        elif side.get("part_files"):   # cut before part_music: through the files it joined
+            parts = [jsonstate.read_or((sdir / f).with_suffix(".json"), {}) or {} for f in side["part_files"]]
+            rows = comp_rows(spans, side, parts)
+        elif side.get("parts"):   # one cut before part_files: through its segments' files
             if seg_files is None:
                 seg_files = {s["id"]: s["file"] for s in
                              (jsonstate.read_or(sdir / "segments.json", {}) or {}).get("segments", [])}

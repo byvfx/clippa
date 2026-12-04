@@ -279,3 +279,11 @@ def test_the_card_has_the_music_line():   # #396
     assert {"name": "Music", "value": "♪ 2 music stretches erased", "inline": False} in embed["fields"]
     embed, _ = notify.card(row())
     assert not [f for f in embed["fields"] if f["name"] == "Music"]
+
+
+def test_a_card_whose_retake_can_be_undone_keeps_its_undo_button():
+    """#306: card() draws it from the row, so a refresh (cardsync) or a button's edit keeps it."""
+    _, plain = notify.card(row())
+    _, rows = notify.card(row(retake_undo=True))
+    assert len(rows) == len(plain) + 1
+    assert rows[-1]["components"][0]["custom_id"] == "clippa:rtundo:stream-a/c04"

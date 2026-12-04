@@ -310,6 +310,26 @@ def test_recut_music_joins_the_compilation_again_unless_up_or_a_part_is(cfg, sdi
     assert any("comp-rtu not cut again" in d and "s01" in d for d in done)
 
 
+def test_a_compilations_own_part_over_the_change_joins_it_again(cfg, sdir, monkeypatch):
+    """Copilot on #488: s01 trimmed to 120-135 after its compilation kept 90-115 for itself; a
+    fix at 100-110 is over the compilation's part, not over the segment."""
+    import clippa.cut as cut
+
+    comp_stream(sdir)
+    data = jsonstate.read(sdir / "segments.json", {})
+    data["segments"][0].update(start_s=120, end_s=135)
+    data["compilations"][0]["parts_override"] = {"s01": [90, 115]}
+    jsonstate.write(sdir / "segments.json", data)
+    did = []
+    monkeypatch.setattr(cut, "cut_segments", lambda d, c, ids: did.append(("seg", ids)))
+    monkeypatch.setattr(cut, "cut_compilations", lambda d, c, topics: did.append(("comp", topics)))
+    monkeypatch.setattr(retake, "window", lambda d, st: {"s01": (120, 135), "s02": (115, 140)}.get(st["id"]))
+    monkeypatch.setattr(actions, "describe", lambda c, d: {})
+    ch = [{"id": "m000100", "start_s": 100, "end_s": 110, "label": "music", "was": "erase", "fix": "mute"}]
+    done, videos = retake.recut_music(cfg, sdir, ch)
+    assert did == [("comp", ["RTU"])] and videos == ["comp-rtu"]
+
+
 def test_schedule_holds_what_a_music_change_will_cut_again(cfg, item, monkeypatch):
     it, rows = item
     rows["v01_t20"] = {}
@@ -356,6 +376,41 @@ def test_item_music_lists_a_compilations_rows(sdir):
                                                           "segments": ["s01", "s02"]})
     out = wmusic.item_music(sdir, {"comp-rtu": {"file": str(sdir / "compilations" / "rtu.mp4")}})
     assert [(r["at"], r["until"]) for r in out["comp-rtu"]] == [(12.0, 44.0)]
+
+
+def test_a_compilations_rows_follow_the_files_it_joined(sdir):
+    """#306: a part with its own in and out points is its own file (compilations/parts), with the
+    fixes its cut applied; the segment's sidecar is another video's."""
+    comp_stream(sdir)
+    jsonstate.write(music.music_json(sdir), {"version": 1, "spans": [span(100, 130)]})
+    for d in ("segments", "compilations", "compilations/parts"):
+        (sdir / d).mkdir()
+    jsonstate.write(sdir / "segments" / "s01_rtu.json", {"cut_start_s": 50, "end_s": 70})   # trimmed away
+    jsonstate.write(sdir / "compilations" / "parts" / "rtu.s01.json", {"cut_start_s": 88, "end_s": 115, "music": [
+        {"id": "m000100", "start_s": 12.0, "end_s": 27.0, "fix": "erase", "applied": "mute"}]})
+    jsonstate.write(sdir / "segments" / "s02_rtu.json", {"cut_start_s": 113, "end_s": 140, "music": [
+        {"id": "m000100", "start_s": 0.0, "end_s": 17.0, "fix": "erase", "applied": "mute"}]})
+    jsonstate.write(sdir / "compilations" / "rtu.json", {
+        "parts": [[88, 115, 0], [113, 140, 27]], "segments": ["s01", "s02"],
+        "part_files": ["compilations/parts/rtu.s01.mp4", "segments/s02_rtu.mp4"]})
+    out = wmusic.item_music(sdir, {"comp-rtu": {"file": str(sdir / "compilations" / "rtu.mp4")}})
+    assert [(r["at"], r["until"], r["applied"]) for r in out["comp-rtu"]] == [(12.0, 44.0, "mute")]
+
+
+
+def test_a_compilations_rows_are_its_fixes_as_joined(sdir):
+    """Copilot on #488: a segment cut again later rewrites its sidecar, not the compilation."""
+    comp_stream(sdir)
+    jsonstate.write(music.music_json(sdir), {"version": 1, "spans": [span(100, 130)]})
+    (sdir / "segments").mkdir()
+    (sdir / "compilations").mkdir()
+    jsonstate.write(sdir / "segments" / "s02_rtu.json", {"cut_start_s": 120, "end_s": 140, "music": []})   # cut again
+    mute = lambda a, b: [{"id": "m000100", "start_s": a, "end_s": b, "fix": "erase", "applied": "mute"}]
+    jsonstate.write(sdir / "compilations" / "rtu.json", {
+        "parts": [[88, 115, 0], [113, 140, 27]], "segments": ["s01", "s02"],
+        "part_files": ["segments/s01_rtu.mp4", "segments/s02_rtu.mp4"], "part_music": [mute(12.0, 27.0), mute(0.0, 17.0)]})
+    out = wmusic.item_music(sdir, {"comp-rtu": {"file": str(sdir / "compilations" / "rtu.mp4")}})
+    assert [(r["at"], r["until"], r["applied"]) for r in out["comp-rtu"]] == [(12.0, 44.0, "mute")]
 
 
 def test_schedule_leaves_out_an_item_whose_music_fix_isnt_cut(defaults, tmp_path):

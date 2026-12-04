@@ -12,9 +12,79 @@ Developing#releases.
 
 ### 2026-12
 
-- 12-01: `[schedule] backfill` (off by default) fills slots left empty with well-scored items that went
+- 12-02: The deploy scripts (`deploy/*/deploy.sh`) run on a Mac again. macOS's bash 3.2 stopped them at
+  `mainguard.sh` with `t[@]: unbound variable`, because a Mac has no `timeout` command.
+- 12-03: Discord, the war room and Clippa chat confirm a decision with the same words: "Sent back
+  for a retake", "Released", "New thumbnail text" and the rest (they used to say "Changes requested
+  for", "Released hold on", "Cover words changed" and so on). Discord's hold button reads **Hold /
+  release**. The Reviewing page covers Clippa chat as a fourth surface (#499).
+- 12-03: `[schedule] backfill` (off by default) fills slots left empty with well-scored items that went
   over budget or stale: Shorts 6+, segments 4+, streams up to 45 days old (#483; wiki
   Scheduling-and-uploads#backfill).
+
+## 0.5.0 (2026-12-02)
+
+Review and retakes. A retake note now makes a plan that waits for your yes, and a retake changes
+only the video it was asked for. The music check, which finds songs and fixes them in the cut,
+runs as a pipeline stage. Clippa also takes videos you already have.
+
+- **Retake plans (#306):** the plan says, one line per edit, what it will change. Answer it with
+  Apply, Change it or Cancel in the war room, on Discord, in Kitsu or in Clippa chat. A trim comes
+  with a before/after preview. A reject that reads like a fix offers a retake instead, and the
+  last retake can be undone in one step. Stories and Shorts' covers can be retaken too.
+- **One video at a time (#306):** trimming a segment no longer changes the compilations it is in,
+  and trimming a compilation cuts its own parts from the stream.
+- **Reviewing (#325, #326, #327):** phone-shaped Short cards and the queue grouped by stream.
+  Notes can be pinned to a moment of the video, and a retake can be compared with the cut before
+  it, side by side.
+- **Music (#396):** `clippa music` finds the music in segments. The cut mutes or erases
+  it, the review check holds a known song, and the war room's Music list sets a fix by hand.
+  `clippa songs learn` and `clippa claims import` teach it from YouTube's claims.
+- **Bringing your own video:** `clippa fetch` takes a file, several files or a folder, with
+  `--chat` for its chat log and `--run` to process them.
+- **Running it:** media is read as local files only (#447), and a source whose timestamps jump is
+  refused (#440). Deploys refuse a checkout behind main. Clippa can fall back to OpenRouter when
+  Anthropic is out of credits, and `clippa-agent` runs checkups on the NAS.
+
+### 2026-12
+
+- 12-02: A retake note makes a plan and changes nothing until you say yes (#306). The plan says
+  what it will do, one line an edit, with the times it will really cut at, the other videos a trim
+  cuts again and what it can't do, and asks when a note could mean two things. **Apply** makes it
+  (no second model call), **Change it** plans again from the whole conversation (about $0.02 a
+  round), **Cancel** drops it: in the war room, on the plan's Discord message, or as a reply comment
+  in Kitsu ("apply", "cancel", or what to do instead). A video on YouTube keeps its cut; only its
+  title changes, renamed on YouTube on Apply. `[retake] confirm = false` applies at once, as before
+  (wiki Review#retake-plans).
+- 12-02: Undo a retake (#306): an item's last retake can be put back in one step (the war room's
+  **Undo**, **Undo retake** on its Discord card, "undo retake c03" in Clippa chat). Its cut,
+  layout, title, description, cover words and the cover itself come back as they were, with no
+  new pick, and the item goes back for review as a new revision (wiki Review#retake-plans).
+- 12-02: A retake plan that moves the cut carries a short video of each end it moves, before and
+  after (`[retake] preview_s`, local ffmpeg), in the war room and on the plan's Discord message.
+  A reject whose reason reads like a fix offers **Make it a retake** instead. A story's trim is
+  planned as an edit of `story.json` and applied on a yes; a Short's cover can be planned once
+  `[youtube] short_thumbnails` is on (it changes its clip's cover too). Clippa chat answers plans:
+  "apply c03", "change plan c03 ...", "cancel plan c03" (wiki Review#retake-plans).
+- 12-02: A retake changes only the video it was asked for (#306). Trimming a compilation moves its
+  first or last part in the compilation alone, cut from the stream for it; the segment's own
+  video and the other compilations with it stay as they are and don't come back for review.
+  Trimming a segment leaves its compilations as they were (wiki Review#decisions).
+- 12-01: Compare a retake with the cut before it (#327): an item window's **compare** (any item
+  past its first revision) plays the two cuts side by side and in sync (one at a time with
+  Before / After on a phone), lists what changed (in/out points, length, title, cover words and
+  cover, a Short's layout) with the note that asked for it, and can approve the new cut. A retake
+  now keeps the item as it was in `review/before/`; an older revision comes from Kitsu once
+  (wiki War-room#review-queue).
+- 12-01: Retake notes pinned to a moment (#326): in the war room's item window, **Note here** pauses
+  the video and starts a line like `0:12 — cut here`; pinned lines show as marks under the video
+  (click to go there). The retake planner gets each one on the stream's clock too (through a
+  Short's cut pauses and a compilation's parts) and cuts there instead of guessing. A line typed
+  that way in Kitsu or Discord works too (wiki Review#decisions).
+- 12-01: The war room's Review grid (#325): a Short's card is phone-shaped, a 9:16 still of the
+  Short with its captions burned in (made beside its low-res copy) rather than its cover, and
+  **Filters** can group the queue **By stream**, a foldable header per stream with how many of its
+  items are waiting (folded on a phone) (wiki War-room#review-queue).
 - 12-01: `clippa fetch <file> --chat <log>` brings an imported video's chat with it: a TwitchDownloader
   or chat-downloader JSON, yt-dlp's YouTube `live_chat.json`, or another stream's `chat.jsonl`. The
   chat's spikes then count in the picks, as on any VOD. A log that doesn't line up with the video is

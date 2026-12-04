@@ -100,7 +100,7 @@ the same code path, so a click in one place shows up in the other two.
 1. **Arrives:** video, title, description, chapters and cover, already checked, in Kitsu, as a
    Discord card, and in the war room queue.
 2. **Decide:** approve, reject, hold or leave a note, from any of the three, with undo.
-3. **A note becomes a retake:** re-cut, re-trimmed or redrawn automatically, then back to review.
+3. **A note becomes a retake:** Clippa plans the re-cut, re-trim or new cover, and on your Apply makes it and sends it back to review.
 4. **Approved:** scheduled and uploaded in the next free slot on YouTube, and on X while the topic
    is hot.
 
@@ -190,7 +190,8 @@ What makes it hold up unattended.
 **People decide, in one place.** Every review action, whether a Discord button, a war room click or
 a Kitsu status, goes through one module and lands in Kitsu. There is no second database to fall out
 of sync. A note on an item ("start two seconds later", "wrong face on the cover") becomes an
-automatic retake: Clippa re-cuts or redraws that item and sends it back for review.
+retake: Clippa says what it will do, and once you apply the plan it re-cuts or redraws that item
+and sends it back for review.
 
 **Spend money only where it changes the answer.** A cheap model reads everything and a strong model
 judges the shortlist. Paid stages refuse to rerun without `--force`. Cut keeps picks whose in and
