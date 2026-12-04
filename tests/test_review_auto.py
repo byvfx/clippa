@@ -122,6 +122,14 @@ def test_touch_takes_it_out_for_good_and_marks_an_undone_approval(tmp_path):
     assert review_auto.load(tmp_path)["v02"]["undone"] == "reject by Brandon"
 
 
+def test_a_pin_after_an_automatic_approval_doesnt_undo_it(tmp_path):
+    jsonstate.write(review_auto.path(tmp_path), {"v01": {"approved_at": T0.isoformat()}})
+    review_auto.touch(tmp_path, "v01", "pin", "Reviewer")   # a release time: when, not whether
+    assert "undone" not in review_auto.load(tmp_path)["v01"]
+    review_auto.touch(tmp_path, "v01", "hold", "Reviewer")
+    assert review_auto.load(tmp_path)["v01"]["undone"] == "hold by Reviewer"
+
+
 def test_a_person_action_goes_through_touch(tmp_path, monkeypatch):
     monkeypatch.setattr(actions, "_status", lambda *a: None)
     monkeypatch.setattr(actions, "refresh", lambda cfg, item: {})
