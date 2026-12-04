@@ -106,3 +106,23 @@ def test_pinned_lines_go_to_the_planner_on_both_clocks(tmp_path):
     assert retake.stream_time(tmp_path, {"kind": "pick", "file": "clips/none.mp4"}, 3) is None
     assert retake.pinned_lines(tmp_path, {"kind": "pick", "file": "clips/none.mp4"}, "0:03 — x")[-1] \
         == "- 0:03 into the video = its stream time is unknown: x"
+
+
+def test_publish_retake_sends_only_its_own_videos(tmp_path, monkeypatch):
+    """publish_retake publishes the retaken item and the videos it re-cut, not the stream."""
+    from clippa import actions, notify
+
+    jsonstate.write(tmp_path / "review_state.json", {"v06_w11": {"revision": 4}, "comp-x": {"revision": 2}})
+    jsonstate.write(tmp_path / "retakes.json", {"v06_w11": [{"comment_id": "c1", "publish": "pending"}]})
+    calls = []
+    monkeypatch.setattr(retake, "for_stream", lambda cfg, sdir: cfg)
+    monkeypatch.setattr(review, "connect", lambda rc: object())
+    monkeypatch.setattr(review, "publish", lambda sdir, cfg, **kw: calls.append(kw) or [])
+    monkeypatch.setattr(review, "sync", lambda *a, **k: {})
+    monkeypatch.setattr(actions, "_comment", lambda *a: None)
+    monkeypatch.setattr(notify, "post", lambda *a, **k: None)
+    entry = {"comment_id": "c1", "comment": "start later", "applied": ["cut"], "videos": ["comp-x"]}
+    retake.publish_retake({"review": {}, "discord": {"enabled": False, "review_channel_id": ""}},
+                          tmp_path, "v06_w11", entry)
+    assert calls == [{"keys": ["v06_w11", "comp-x"]}]
+    assert jsonstate.read(tmp_path / "retakes.json", {})["v06_w11"][0]["publish"] == "done"

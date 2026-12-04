@@ -21,6 +21,10 @@ Developing#releases.
 - 12-03: `[schedule] backfill` (off by default) fills slots left empty with well-scored items that went
   over budget or stale: Shorts 6+, segments 4+, streams up to 45 days old (#483; wiki
   Scheduling-and-uploads#backfill).
+- 12-03: A retake sends only its own videos to Kitsu (the item and any it re-cut). It used to publish
+  the whole stream: on an old stream whose previews were pruned, one Short's retake re-encoded every
+  segment's preview and put each back in Kitsu as a new revision waiting for approval, and the
+  Undo after it waited an hour and a half.
 
 ## 0.5.0 (2026-12-02)
 
