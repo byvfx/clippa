@@ -189,6 +189,15 @@ the callback's OSError), so don't chase it again.
   unattended. Clone `~/clipper`; `CLIPPER_CONFIG=/Volumes/docker/clipper/clipper.toml` and
   `CLIPPER_LOCAL_CONFIG=~/clipper/clipper.local.toml` in `~/.zshrc` (mount the share in Finder first); ssh
   alias `nas` (user **`Brandon`**, capital B). `doctor --role control` clean; Homebrew ffmpeg has no libass.
+- **Weekly rotation (user, 12-01):** one show recorded a week, Monday start, Kino → Chud → Channel 404, repeating
+  (Kino 11-30, Chud 12-07, 404 12-14, Kino 12-21). Switched by hand on Sunday evening PT (Chud goes live ~00:00 PT): back
+  up `clipper.toml`, set `[record] channels`, then the user runs `bash deploy/record/deploy.sh` (the recorder reads its
+  channels only at start). Chud's weeks: default budget (segment 10 / short 10 per 8 h) and auto-approve like Kino's
+  (Shorts 6+, segments 4+), user OK 12-03; a `send_later` reminder fires 12-06 17:00 PT. Quiet weeks' empty slots go to
+  **`[schedule] backfill`** (#483, merged 12-03 in #484, off by default): well-scored over-budget/stale leftovers
+  (Shorts 6+, segments 4+, streams ≤45 days); the 12-01 dry run placed 83 (~13 a day through 12-11). To turn on after
+  the hub deploy: `backfill = true` in `/data/clipper.toml` (backup first). If the trial sticks, ticket a date-based
+  rotation in the recorder.
 - **Shows:** kino and c404 live through review → schedule; `chud` (ChudLogic, since 11-04: daily ~10 h from
   ~00:00-02:00 PT, budget segment 3 / short 5 per 8 h, 8-Bit Guy moments ranked up, cam panels `focus = "face"`
   since 11-07). His 10-18 VOD `kick-132975332` is fetched and transcribed only: its 821.8 s jump back was
