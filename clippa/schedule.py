@@ -232,9 +232,12 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
             if split_key(key)[1] in review:
                 # Published as its own Kitsu item: its decision was used above; it still
                 # waits for its segments' slots.
+                in_review = {r["id"] for r in review.values() if r["kind"] == "segment"}
                 for it in items:
                     if it["key"] == key:
                         it["segment_keys"] = seg_keys(comp)
+                        # a segment gone from review: it can never go (backfill, #483)
+                        it["segments_gone"] = any(s not in in_review for s in comp["segments"])
                         it["score"] = it["score"] or comp_score
                 continue
             missing = [s for s in comp["segments"] if s not in approved_segments]
@@ -621,7 +624,7 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
     known = {it["key"] for it in items} | {s["key"] for s in skipped}
     gone = {s["key"] for s in skipped if s["reason"] == "rejected"}
     live = {it["key"] for it in items if it["kind"] == "compilation" and not it.get("bad")
-            and not it.get("over") and current(it, now)
+            and not it.get("over") and current(it, now) and not it.get("segments_gone")
             and not any(k in gone or k not in known for k in it.get("segment_keys", []))}
 
     def slotted(key: str) -> bool:
