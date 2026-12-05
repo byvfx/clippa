@@ -32,6 +32,11 @@ Developing#releases.
 - 12-03: The wiki names every `clippa review` decision command (Review#from-the-command-line), the
   `alert` flags, and the subcommands and flags that were on no page; a test fails on a wiki
   `clippa ...` line whose command or flag doesn't exist (#500, #501, #502).
+- 12-04: A retake note's number of seconds is taken as asked: "start 3 seconds later" moves the start
+  3 s to the nearest gap between words, not to the next whole line (5.6 s in the test), and **Change
+  it** with a corrected number now changes the cut. An end the note didn't mention stays exactly where
+  it was, a plan says how far the cut landed from what was asked, and a replan that cuts where the last
+  one did says so (`retake_v4`, #507).
 
 ## 0.5.0 (2026-12-02)
 

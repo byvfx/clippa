@@ -473,8 +473,12 @@ def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str,
         user += ("\n\nYour plan:\n" + "\n".join(f"- {w}" for w in [t.get("summary") or "", *t.get("words", [])] if w)
                  + f"\n\nReviewer's reply:\n{t['text']}")
     if talk:
+        # #507: a correction lost to the system prompt's rules, and the model kept its old trim
         user += ("\n\nPlan again from the whole conversation: the last reply corrects or adds to "
-                 "your plan. Write the full plan, not only what changed.")
+                 "your plan, and it wins over your earlier plan. A number of seconds in it is "
+                 "exact: count it from the current cut above, not from your earlier plan, unless "
+                 "the reply says it is on top of that plan (\"another second\", \"one more\"). "
+                 "Write the full plan, not only what changed.")
     out, meta = claude.json_call(rc["model"], prompts.get("retake"), user, schema, rc["effort"])
     if out is None:
         out = {"summary": "", "trim": None, "layout": None, "title": None, "description": None,
@@ -508,6 +512,29 @@ def clip_up(cfg: dict, sdir: Path, clip: str | None) -> bool:
 
 # ---------- applying it ----------
 
+def nearest_cut(words: list[dict], t: float, pad: float, start: bool, fallback: float) -> float:
+    """#507: a start or end asked for inside a word goes to the nearer of the gaps on either side
+    of it (snap_window always goes outward, keeping the word: up to a word and a pad further from
+    what was asked). Outside a word: fallback (snap_window's, which keeps clear of the next one)."""
+    k = next((i for i, w in enumerate(words) if w["start"] < t < w["end"]), None)
+    if k is None:
+        return fallback
+
+    def gap(i: int) -> float | None:   # the cut in the gap before words[i] (i == len: after the last)
+        prev = words[i - 1] if i > 0 else None
+        nxt = words[i] if i < len(words) else None
+        if start:   # the video begins on nxt
+            if nxt is None:
+                return None
+            return max(0.0, nxt["start"] - pad if prev is None else max(nxt["start"] - pad, (prev["end"] + nxt["start"]) / 2))
+        if prev is None:   # the video stops after prev
+            return None
+        return prev["end"] + pad if nxt is None else min(prev["end"] + pad, (prev["end"] + nxt["start"]) / 2)
+
+    cuts = [c for c in (gap(k), gap(k + 1)) if c is not None]
+    return round(min(cuts, key=lambda c: abs(c - t)), 3) if cuts else fallback
+
+
 def snap_trim(cfg: dict, sdir: Path, st: dict, trim: dict) -> tuple[float, float] | None:
     from .shorts import grow_window, snap_window
     from .transcript import load_words
@@ -522,11 +549,11 @@ def snap_trim(cfg: dict, sdir: Path, st: dict, trim: dict) -> tuple[float, float
     words = load_words(sdir)
     cur = window(sdir, st)
     sa, sb = snap_window(words, a, b, sc["pad_s"])  # never in the middle of a word
-    if st["kind"] in ("pick", "short") or not cur:
+    if not cur:
         a, b = sa, sb
-    else:  # a long video's end the note didn't move isn't pulled back into a silence
-        a = sa if abs(a - cur[0]) >= 0.3 else cur[0]
-        b = sb if abs(b - cur[1]) >= 0.3 else cur[1]
+    else:  # an end the note didn't move stays exactly where it is, one it did goes to the nearest gap (#507)
+        a = nearest_cut(words, a, sc["pad_s"], True, sa) if abs(a - cur[0]) >= 0.3 else cur[0]
+        b = nearest_cut(words, b, sc["pad_s"], False, sb) if abs(b - cur[1]) >= 0.3 else cur[1]
     # #77 L16: no Short under min_s. Snapping can drop silence at the ends, so the
     # check comes after it, and the grown window is snapped again.
     if st["kind"] == "short" and b - a < sc["min_s"]:
@@ -551,7 +578,8 @@ def kept_by(sdir: Path, st: dict) -> list[str]:
 
 
 def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
-               lengths: tuple[float, float] | None = None, k: float | None = None) -> list[str]:
+               lengths: tuple[float, float] | None = None, k: float | None = None,
+               limits: bool = False) -> list[str]:
     """A trim in plain words: which end moves by how much (on the stream's clock), the new
     length, and whether snapping moved it from what was asked. lengths: (now, after) when they
     aren't the windows' (trim_lengths); k: the keyframe the new cut starts on."""
@@ -565,11 +593,63 @@ def trim_words(cur: tuple[float, float], win: tuple[float, float], asked: dict,
             out.append(f"{what} {abs(d):.1f} s {'later' if d > 0 else 'earlier'} (at {clock(t)} in the stream)"
                        + (f"; the video starts {a - k:.1f} s before that, on the keyframe (its cut copies the stream)"
                           if what == "Starts" and k is not None and a - k >= 0.3 else ""))
-    snapped = (abs(a - a0) >= 0.3 and abs(asked["start_s"] - a) >= 0.3
-               or abs(b - b0) >= 0.3 and abs(asked["end_s"] - b) >= 0.3)   # an end kept as it was isn't
+    # an end that landed off what was asked, even back where it was; not one asked to stay (within 0.5 s)
+    off = [(what, t - asked[f"{what.lower()}_s"]) for what, t0, t in (("Start", a0, a), ("End", b0, b))
+           if abs(t - asked[f"{what.lower()}_s"]) >= 0.3
+           and (abs(t - t0) >= 0.3 or abs(asked[f"{what.lower()}_s"] - t0) >= 0.5)]
+    far = [f"{what.lower()}s {abs(d):.1f} s {'later' if d > 0 else 'earlier'} than asked"
+           for what, d in off if abs(d) >= 1.0]   # #507: say how far, not only that it moved
+    # limits: a Short grown to min_s or held to max_s (settle_plan knows), not only a word gap
+    why = "at a clean cut between words, within a Short's length limits" if limits else "at the nearest clean cut between words"
     out.append(f"Runs {length(after)} instead of {length(now)}"
-               + ("; moved to the nearest clean cut, between words" if snapped else ""))
+               + (f"; {' and '.join(far)}, {why}" if far
+                  else "; moved to a clean cut between words, within a Short's length limits" if off and limits
+                  else "; moved to the nearest clean cut, between words" if off else ""))
     return out
+
+
+SECONDS = re.compile(r"(?<![\d:.])(\d+(?:\.\d+)?)\s*(?:s\b|secs?\b|seconds?\b)", re.IGNORECASE)
+
+
+# what a number in a summary is about: the word before it that names an end or a length
+CLAIM = re.compile(r"\b(start|begin|open|end|stop|finish|run|long|length|instead)(?:s|es)?\b", re.IGNORECASE)
+ABOUT = {"start": "start", "begin": "start", "open": "start", "end": "end", "stop": "end", "finish": "end",
+         "run": "after", "long": "after", "length": "after", "instead": "now"}
+
+
+def summary_agrees(summary: str, cur: tuple[float, float], win: tuple[float, float],
+                   lengths: tuple[float, float] | None = None) -> bool:
+    """#507: whether each number of seconds in the model's summary is true of the trim, read
+    against what it's about: an end ("Start 3 s later": how far that end moves, that way, within
+    0.75 s or 15%, or its stream time, new or kept) or a length ("Runs 41 s": the new one;
+    "instead of 60 s": the old; lengths: trim_lengths' when they aren't the windows'). A number
+    about neither can't be checked, and fails. A replan once said "End 1 s earlier, at 9205.8 s"
+    over a trim that ended 2 s earlier, at 9207.9."""
+    (a0, b0), (a, b) = cur, win
+    now, after = lengths or (b0 - a0, b - a)
+    ends = {"start": (a - a0, a, a0), "end": (b - b0, b, b0)}
+    for clause in re.split(r"[;]|\.(?!\d)", summary or ""):
+        nums = list(SECONDS.finditer(clause))
+        for i, m in enumerate(nums):
+            n = float(m.group(1))
+            kws = [k for k in CLAIM.finditer(clause) if k.start() < m.start()] \
+                or [k for k in CLAIM.finditer(clause) if k.start() > m.end()][:1]
+            about = ABOUT[kws[-1].group(1).lower()] if kws else None
+            stop = nums[i + 1].start() if i + 1 < len(nums) else len(clause)
+            way = re.search(r"\b(later|earlier)\b", clause[(nums[i - 1].end() if i else 0):stop], re.IGNORECASE)
+            sign = 0 if not way else 1 if way.group(1).lower() == "later" else -1
+            if about in ends:
+                d, t, t0 = ends[about]
+                was = re.search(r"\b(stays?|kept|keeps?|still|was|from|instead)\b", clause, re.IGNORECASE)
+                ok = (abs(n - abs(d)) <= max(0.75, 0.15 * abs(d)) and abs(d) >= 0.3 and (sign == 0 or sign * d > 0)
+                      or abs(n - t) <= 1.0 or bool(was) and abs(n - t0) <= 1.0)   # the old time only as the old one
+            elif about in ("after", "now"):
+                ok = abs(n - (after if about == "after" else now)) <= 1.0
+            else:
+                ok = False
+            if not ok:
+                return False
+    return True
 
 
 def trim_lengths(sdir: Path, st: dict, cur: tuple[float, float],
@@ -641,7 +721,12 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
         if win and cur:
             p["window"] = list(win)
             lengths, k = trim_lengths(sdir, st, cur, win) if story is None else (None, None)   # a story: its own edit
-            lines += trim_words(cur, win, p["trim"], lengths, k)
+            if not summary_agrees(p.get("summary") or "", cur, win, lengths):   # #507: the words below say what it cuts
+                p["summary_dropped"], p["summary"] = p.get("summary"), ""
+            sc = cfg["shorts"]
+            asked = float(p["trim"]["end_s"]) - float(p["trim"]["start_s"])
+            limits = st["kind"] == "short" and (asked < sc["min_s"] or win[1] - win[0] >= sc["max_s"] - 0.01)
+            lines += trim_words(cur, win, p["trim"], lengths, k, limits=limits)
             if story is not None:
                 lines += [*story, "The story is cut again from its parts (one from another site is downloaded again)"]
             if others:
@@ -1513,6 +1598,15 @@ def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> l
     return out
 
 
+def same_cut(words: list[str], p: dict, before: dict) -> list[str]:
+    """#507: a replan that cuts exactly where the last plan did says so, after the trim's
+    lines, rather than reading like the correction was taken in."""
+    if not p.get("window") or p["window"] != before.get("window"):
+        return words
+    at = next((i + 1 for i, w in enumerate(words) if w.startswith("Runs ")), len(words))
+    return [*words[:at], "The same cut as the last plan", *words[at:]]
+
+
 def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
     """Make a plan someone applied, or plan again one they asked to change."""
     from . import actions
@@ -1528,6 +1622,7 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
         except Exception as e:   # waiting again, not planned on every run: Change it once more
             _settle(sdir, key, h, result="proposed", error=f"{type(e).__name__}: {e}")
             raise
+        words = same_cut(words, p, h.get("plan") or {})
         print(f"{row['short']}: replanned after {h['talk'][-1]['text']!r}\n  plan: "
               f"{json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
         h = _settle(sdir, key, h, plan=p, words=words, result="proposed", error="",
