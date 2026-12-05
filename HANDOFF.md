@@ -245,9 +245,9 @@ the callback's OSError), so don't chase it again.
   (deployed 12-03 from the Mac, #506 in it; #505, merged at 360852f, is not deployed yet: it only drops the tailscale
   volume warning). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
   `v06`; Kitsu reply, Clippa chat, "Make it a retake", a story trim and a Short's cover are still to try. Its tickets:
-  #507 (p1: a trim ignores the seconds asked for and Change it can't correct it), #508-#515. v06 is **held** and has a
-  plan still waiting (`result: proposed`; the Discord Cancel was lost in a gateway outage): keep it held, Cancel it
-  before the next round. #498 and #500-#502 merged in #505; `tests/test_wiki.py::test_wiki_flags_exist` fails on a wiki
+  #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; check it on v06 after the next hub deploy with
+  "start 3 seconds later", ~$0.01 a plan), #508-#515. v06 is **held** with no plan waiting (cancelled 12-04): keep it
+  held. #498 and #500-#502 merged in #505; `tests/test_wiki.py::test_wiki_flags_exist` fails on a wiki
   `clippa` line whose command or flag doesn't exist. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
   is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);
   the nightly checkup is on (`CHECKUP_AT=08:30`).
