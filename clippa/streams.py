@@ -173,7 +173,9 @@ def _stream_dirs(cfg: dict, only: list[str] | None = None) -> list[Path]:
 
 
 def removable(sdir: Path, c: dict, cuts: bool) -> list[Path]:
-    """The files prune would remove from a stream that passed check()."""
+    """The files prune would remove from a stream that passed check(). With cuts, the review
+    previews go too: a later publish doesn't send those items again while their videos are
+    unchanged (review.already_published, #514), and --force re-encodes them."""
     out = [p for p in sdir.iterdir() if p.is_file() and _part(p.name) in ("source", "audio")]
     if cuts:
         for key in c["done"]:

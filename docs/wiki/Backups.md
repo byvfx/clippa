@@ -63,7 +63,8 @@ and compilation cuts 20-50 GB and the review previews 3-8 GB.
 prune removes the source (`source.*`) and the audio (`audio.*`). It keeps every JSON file
 (transcript, picks, review state, `config.toml`), so the cheap stages and archive lookups still
 work. `--cuts` also removes the segment and compilation video and the review preview of each
-item that is uploaded or rejected. An approved item the scheduler let go keeps its file, so a
+item that is uploaded or rejected. A later `clippa review publish` doesn't re-make those previews or
+send the items back for review while their videos are unchanged (`--force` does). An approved item the scheduler let go keeps its file, so a
 pin can still send it. Clips and Shorts always stay, because X and TikTok post from them. What
 was removed goes in the stream's `pruned.json`, and a stage that needs the source afterwards
 says it was pruned.

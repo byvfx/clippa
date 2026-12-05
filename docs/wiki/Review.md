@@ -124,7 +124,9 @@ made there; add `--no-sync` to use `review.json` as it is. The agent tools (#365
 
 `clippa review publish <stream>` sends a stream's previews to Kitsu and posts its cards
 (`--no-notify` skips Discord, `--only shorts` sends one kind, `--force` sends unchanged items as
-new revisions). The worker runs it as its last stage; don't run it by hand without a reason.
+new revisions). An item whose video hasn't changed since it went to Kitsu isn't sent again, even
+when its preview was pruned: no re-encode, and its approval stands. The worker runs it as its last
+stage; don't run it by hand without a reason.
 `clippa review notify <stream>` posts the cards again: `--items c01,s02` only those, `--force`
 reposts ones already posted.
 
