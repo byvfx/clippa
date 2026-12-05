@@ -55,16 +55,26 @@ def now_iso(now: datetime | None = None) -> str:
     return (now or datetime.now(UTC)).isoformat(timespec="seconds")
 
 
+# The actions that take an automatic approval back (the audit and the checkup count them); a
+# pin, an edit or new music leaves the approval standing.
+UNDOES = ("reject", "changes", "reopen", "undo", "hold")
+
+
+def _undoes(why: str) -> bool:
+    """An auto.json "undone" ("<action> by <who>") names an action that takes it back."""
+    return why.split(" by ", 1)[0] in UNDOES
+
+
 def touch(sdir: Path, key: str, what: str, who: str = "") -> None:
     """A person acted on the item (actions.py calls this for every action but an automatic
-    approval): it waits for a person from now on, or, approved automatically already, the
-    approval was undone by hand (the audit counts those)."""
+    approval): it waits for a person from now on, or, approved automatically already and the
+    action one of UNDOES, the approval was undone by hand (the audit counts those)."""
     if who == WHO:
         return
     why = f"{what} by {who}" if who else what
     with jsonstate.update(path(sdir), {}) as state:
         e = state.setdefault(key, {})
-        if e.get("approved_at") and what != "approve":
+        if e.get("approved_at") and what in UNDOES:
             e.setdefault("undone", why)
             e.setdefault("undone_at", now_iso())
         if not e.get("out") and not (e.get("approved_at") and what == "approve"):
@@ -478,6 +488,8 @@ def history(cfg: dict) -> list[dict]:
             r = decisions.get(key) or {}
             dec = r.get("decision") or "approved"
             undone = e.get("undone") or ""
+            if not _undoes(undone):   # a pin or an edit an older touch() recorded
+                undone = ""
             if not undone and e.get("approved_at"):   # its decision now (a re-render resets it)
                 undone = {"approved": "", "pending": "reopened",
                           "changes_requested": "sent back for changes"}.get(dec, dec)

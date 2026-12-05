@@ -228,6 +228,25 @@ def test_history_and_the_checkup_finding(cfg, tmp_path):
     assert "was then rejected" in found[2]["text"]
 
 
+def test_a_pin_or_an_edit_doesnt_undo_an_automatic_approval(cfg, tmp_path):
+    from clippa import checkup
+
+    sd = fake(cfg, tmp_path)
+    at = datetime.now(UTC) - timedelta(days=1)
+    jsonstate.write(review_auto.path(sd), {"v01_t1": {"approved_at": at.isoformat()},     # an older touch():
+                                           "v02_t2": {"approved_at": at.isoformat(), "undone": "pin by Someone"}})
+    with jsonstate.update(sd / "review.json", {}) as rv:
+        rv["v01_t1"]["decision"] = rv["v02_t2"]["decision"] = "approved"
+    review_auto.touch(sd, "v01_t1", "pin", "Someone")
+    review_auto.touch(sd, "v01_t1", "edit", "Someone")
+    e = review_auto.load(sd)["v01_t1"]
+    assert "undone" not in e and e["out"] == "pin by Someone"                  # still a person's from now on
+    assert {h["key"]: h["undone"] for h in review_auto.history(cfg)} == {"v01_t1": "", "v02_t2": ""}
+    assert checkup.check_auto(cfg, datetime.now(UTC)) == []
+    review_auto.touch(sd, "v01_t1", "hold", "Someone")
+    assert [f["key"] for f in checkup.check_auto(cfg, datetime.now(UTC))] == ["auto:kick-9/v01_t1"]
+
+
 def test_the_card_says_when_it_approves_itself():
     from clippa import notify
 
