@@ -281,6 +281,28 @@ def test_the_folders_source_in_another_case_still_finishes_it(cfg, tmp_path):
     assert jsonstate.read(d / "meta.json")["stream_id"] == d.name
 
 
+def test_a_name_typed_in_another_case_reads_as_the_folder_spells_it(tmp_path):
+    # macOS ignores case but its resolve() keeps the typed one, so LOCAL-x/SOURCE.MKV wasn't the import's own
+    d = tmp_path / "local-x-abc123"
+    d.mkdir()
+    (d / "source.mkv").write_bytes(b"")
+    assert local._real_case(tmp_path / "LOCAL-X-ABC123" / "SOURCE.MKV") == d / "source.mkv"
+    assert local._real_case(tmp_path / "other" / "x") == tmp_path / "other" / "x"
+
+
+def test_a_mac_finishes_the_import_typed_in_another_case(cfg, tmp_path):
+    # a Mac's resolve() keeps the typed case, as Linux's does for a name that isn't there
+    f = video(tmp_path)
+    fetch(cfg, f, move=True)
+    (d,) = cfg["paths"]["streams"].iterdir()
+    (d / "meta.json").unlink()
+    streams = cfg["paths"]["streams"]
+    assert local._unfinished(streams, d.parent / d.name.upper() / "SOURCE.MKV") == d
+    typed_root = streams.parent / streams.name.upper()  # the streams folder typed in another case too
+    with pytest.raises(ClipperError, match="already in the streams folder"):
+        local._unfinished(streams, typed_root / d.name / "notes.mkv")
+
+
 def test_a_kept_copy_it_cant_stat_is_one_line(cfg, tmp_path, monkeypatch):
     # Grok on #466: is_link re-raises a refused stat (Python 3.12); link_or_raise names it instead
     f = video(tmp_path)

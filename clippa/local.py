@@ -295,8 +295,9 @@ def videos(paths: list[str]) -> tuple[list[Path], list[str]]:
         out += found
     seen: set[Path] = set()
     unique = []
+    listed: dict[Path, list[str]] = {}
     for f in out:
-        key = f.resolve()
+        key = _real_case(f.resolve(), listed)  # a.mkv and A.MKV are one file on a Mac too
         if key not in seen:
             seen.add(key)
             unique.append(f)
@@ -337,15 +338,36 @@ def _has_source(d: Path) -> bool:
         return False
 
 
+def _real_case(p: Path, listed: dict[Path, list[str]] | None = None) -> Path:
+    """An absolute `p` with each name as its folder spells it, where a name typed in another case
+    matches one there (a file system that ignores case): Windows' resolve() gives the real case,
+    macOS's keeps the typed one. A name with no single match is kept as typed. `listed` keeps the
+    folders already read, for many paths in one call."""
+    listed = {} if listed is None else listed
+    out = Path(p.anchor)
+    for part in p.parts[1:]:
+        if out not in listed:
+            try:
+                listed[out] = [e.name for e in os.scandir(out)]
+            except OSError:
+                listed[out] = []
+        names = listed[out]
+        same = [n for n in names if n.lower() == part.lower()]
+        out = out / (part if part in names or len(same) != 1 else same[0])
+    return out
+
+
 def _unfinished(streams: Path, src: Path) -> Path | None:
     """The stream folder when `src` is a stopped import's own `source.*` (a local stream with no
     meta.json yet: a --move killed between the rename and meta.json), so fetching it finishes that
     import. Anything else inside the streams folder is refused: importing it would make a second
     stream of a video that is already one."""
     try:
-        real, root = src.resolve(), streams.resolve()  # the names' real case, on Windows too
+        real, root = src.resolve(), streams.resolve()
     except (OSError, RuntimeError):  # a share that won't resolve: it can't be compared, so not refused
         return None
+    listed: dict[Path, list[str]] = {}
+    real, root = _real_case(real, listed), _real_case(root, listed)  # as on Windows, on a Mac too
     if not real.is_relative_to(root):
         return None
     d = real.parent  # as the import wrote it, however the path was typed (Source.MKV, Local-...)
