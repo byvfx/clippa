@@ -315,3 +315,76 @@ def test_a_recut_compilation_is_joined_again_though_its_segment_previews_are_old
     os.utime(comp, (300, 300))   # re-cut after its preview was joined
     review.concat_previews([part], dst, comp)
     assert len(calls) == 1
+
+
+def _render_setup(tmp_path, monkeypatch, its, segs=()):
+    """render_previews over `its` with ffmpeg faked (it writes a 10-byte file); returns its calls."""
+    monkeypatch.setattr(review, "items", lambda sdir, kinds, cfg: list(segs))
+    calls = []
+
+    def run(cmd, check):
+        calls.append(cmd)
+        Path(cmd[-1]).write_bytes(b"x" * 10)
+
+    monkeypatch.setattr(review.subprocess, "run", run)
+    cfg = {"review": {"preview_codec": "libx264", "preview_height": 540, "preview_quality": 23,
+                      "preview_fps": 30, "max_upload_mb": 100}, "cut": {"clip_codec": "libx264"}}
+    return calls, lambda: review.render_previews(tmp_path, cfg, [dict(it) for it in its])
+
+
+def test_a_cut_put_back_with_an_older_mtime_gets_a_new_preview(tmp_path, monkeypatch):
+    """Copilot on #519: a video of another size whose mtime is older than its cached preview (a
+    copy that kept the mtime) reused the preview of the cut that went up, so a --force publish
+    sent the old cut under the new video's stamp and later publishes skipped the new one."""
+    import os
+
+    from clippa import jsonstate
+
+    it = _published_item(tmp_path, "v06_w11")
+    it.update(duration_s=40, meta={"id": "v06"})
+    it["preview"].parent.mkdir()
+    it["preview"].write_bytes(b"the old cut's preview")
+    jsonstate.write(tmp_path / "review_state.json",
+                    {"v06_w11": {"preview_id": "p", "preview_mtime": it["preview"].stat().st_mtime,
+                                 "video": review.video_id(it["file"])}})
+    calls, render = _render_setup(tmp_path, monkeypatch, [it])
+    render()
+    assert calls == []   # the same video: its preview stands
+    old = it["file"].stat().st_mtime_ns - 3600 * 10**9
+    it["file"].write_bytes(b"the kept cut, put back")
+    os.utime(it["file"], ns=(old, old))
+    render()
+    assert len(calls) == 1 and it["preview"].read_bytes() == b"x" * 10
+
+
+def test_a_compilation_isnt_joined_from_a_re_cut_segments_old_preview(tmp_path, monkeypatch):
+    """Copilot on #519: `publish --only compilations` after a segment re-cut joined the segment's
+    old preview and stamped the compilation's new video on it. Encoded from its own file instead."""
+    import os
+
+    seg = _published_item(tmp_path, "s01_a", "segment")
+    seg["meta"] = {"id": "s01"}
+    (tmp_path / "review").mkdir()
+    sp = tmp_path / "review" / "s01_a.mp4"
+    sp.write_bytes(b"old")
+    comp = _published_item(tmp_path, "comp-x", "compilation")
+    comp.update(segments=["s01"], duration_s=60, meta={"id": "comp-x"})
+    calls, render = _render_setup(tmp_path, monkeypatch, [comp], [seg])
+    render()
+    assert len(calls) == 1 and "concat" in calls[0]   # a fresh segment preview is joined
+    later = sp.stat().st_mtime_ns + 60 * 10**9
+    os.utime(seg["file"], ns=(later, later))            # the segment re-cut since
+    os.utime(comp["file"], ns=(later, later))
+    render()
+    assert len(calls) == 2 and "concat" not in calls[1] and str(comp["file"]) in calls[1]
+
+
+def test_a_cached_preview_of_the_file_a_key_used_to_name_isnt_reused(tmp_path):
+    it = _published_item(tmp_path, "s04_a", "segment")
+    it["preview"].parent.mkdir()
+    it["preview"].write_bytes(b"p")
+    st = {"preview_id": "p", "preview_mtime": it["preview"].stat().st_mtime,
+          "file": "shorts/s04_a.mp4"}
+    assert review.current_preview(it["preview"], it, st, tmp_path)
+    assert not review.current_preview(it["preview"], it, {**st, "file": "segments/s04_old.mp4"},
+                                      tmp_path)
