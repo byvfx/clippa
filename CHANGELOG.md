@@ -12,6 +12,9 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-05: On a Mac, fetching a local import's own `source.*` again with its folder typed in another case
+  (`LOCAL-…/SOURCE.MKV`) finishes that import, as on Windows, instead of refusing it as "already in the
+  streams folder".
 - 12-02: The deploy scripts (`deploy/*/deploy.sh`) run on a Mac again. macOS's bash 3.2 stopped them at
   `mainguard.sh` with `t[@]: unbound variable`, because a Mac has no `timeout` command.
 - 12-03: Discord, the war room and Clippa chat confirm a decision with the same words: "Sent back

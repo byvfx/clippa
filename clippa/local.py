@@ -295,8 +295,9 @@ def videos(paths: list[str]) -> tuple[list[Path], list[str]]:
         out += found
     seen: set[Path] = set()
     unique = []
+    listed: dict[Path, tuple[set[str], dict[str, list[str]]]] = {}
     for f in out:
-        key = f.resolve()
+        key = _real_case(f.resolve(), listed)  # a.mkv and A.MKV are one file on a Mac too
         if key not in seen:
             seen.add(key)
             unique.append(f)
@@ -337,21 +338,46 @@ def _has_source(d: Path) -> bool:
         return False
 
 
+def _real_case(p: Path, listed: dict[Path, tuple[set[str], dict[str, list[str]]]] | None = None) -> Path:
+    """An absolute `p` with each name as its folder spells it, where a name typed in another case
+    matches one there (a file system that ignores case): Windows' resolve() gives the real case,
+    macOS's keeps the typed one. A name with no single match is kept as typed. `listed` keeps each
+    folder read, as its names and their lowercase index, for many paths in one call."""
+    listed = {} if listed is None else listed
+    out = Path(p.anchor)
+    for part in p.parts[1:]:
+        if out not in listed:
+            try:
+                names = {e.name for e in os.scandir(out)}
+            except OSError:
+                names = set()
+            lower: dict[str, list[str]] = {}
+            for n in names:
+                lower.setdefault(n.lower(), []).append(n)
+            listed[out] = names, lower
+        names, lower = listed[out]
+        same = lower.get(part.lower(), [])
+        out = out / (part if part in names or len(same) != 1 else same[0])
+    return out
+
+
 def _unfinished(streams: Path, src: Path) -> Path | None:
     """The stream folder when `src` is a stopped import's own `source.*` (a local stream with no
     meta.json yet: a --move killed between the rename and meta.json), so fetching it finishes that
     import. Anything else inside the streams folder is refused: importing it would make a second
     stream of a video that is already one."""
     try:
-        real, root = src.resolve(), streams.resolve()  # the names' real case, on Windows too
+        real, root = src.resolve(), streams.resolve()
     except (OSError, RuntimeError):  # a share that won't resolve: it can't be compared, so not refused
         return None
+    listed: dict[Path, tuple[set[str], dict[str, list[str]]]] = {}
+    real, root = _real_case(real, listed), _real_case(root, listed)  # as on Windows, on a Mac too
     if not real.is_relative_to(root):
         return None
     d = real.parent  # as the import wrote it, however the path was typed (Source.MKV, Local-...)
     if (real.stem.lower() == "source" and d.name.startswith(PREFIX) and d.parent == root
             and not (d / "meta.json").exists()):
-        return d
+        return streams / d.name  # the folder's own name under the streams path as configured
     raise ClipperError(f"{src.name}: already in the streams folder; `clippa run <stream>` runs a stream")
 
 
