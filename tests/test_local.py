@@ -299,6 +299,9 @@ def test_a_mac_finishes_the_import_typed_in_another_case(cfg, tmp_path):
     streams = cfg["paths"]["streams"]
     assert local._unfinished(streams, d.parent / d.name.upper() / "SOURCE.MKV") == d
     typed_root = streams.parent / streams.name.upper()  # the streams folder typed in another case too
+    # Copilot on #518: the folder comes back under the streams path as configured, which
+    # refuse_link_stream compares case and all
+    assert local._unfinished(typed_root, d / "source.mkv") == typed_root / d.name
     with pytest.raises(ClipperError, match="already in the streams folder"):
         local._unfinished(streams, typed_root / d.name / "notes.mkv")
 
