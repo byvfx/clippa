@@ -37,6 +37,10 @@ Developing#releases.
   it** with a corrected number now changes the cut. An end the note didn't mention stays exactly where
   it was, a plan says how far the cut landed from what was asked, and a replan that cuts where the last
   one did says so (`retake_v4`, #507).
+- 12-05: `clippa review publish` and the review stage skip an item whose video hasn't changed since it
+  went to Kitsu, even when its preview was pruned. On an old stream they used to re-encode every
+  missing preview (hours on the NAS) and send approved, already uploaded videos back to waiting for
+  approval. `--force` still sends everything (#514).
 
 ## 0.5.0 (2026-12-02)
 

@@ -217,3 +217,82 @@ def test_publish_with_keys_touches_only_those_items(tmp_path, monkeypatch):
     seen = _stub_publish(monkeypatch, ["s04_a", "v06_w11"])
     review.publish(tmp_path, cfg)   # no keys: the whole stream, as the review stage does
     assert seen["rendered"] == ["s04_a", "v06_w11"] and seen["covers"] is None
+
+
+def _published_item(sdir: Path, key: str, cfg_kind: str = "short") -> dict:
+    f = sdir / "shorts" / f"{key}.mp4"
+    f.parent.mkdir(exist_ok=True)
+    f.write_bytes(b"cut")
+    return {"key": key, "kind": cfg_kind, "file": f, "preview": sdir / "review" / f"{key}.mp4"}
+
+
+def test_already_published_is_the_same_video_whether_or_not_its_preview_is_there(tmp_path):
+    """#514: a pruned preview of an unchanged video isn't a new revision."""
+    import os
+
+    it = _published_item(tmp_path, "v06_w11")
+    st = {"preview_id": "p1", "preview_mtime": 1.0, "video": review.video_id(it["file"])}
+    assert review.already_published(it, st)
+    assert not it["preview"].exists()
+    os.utime(it["file"], ns=(0, st["video"]["mtime_ns"] + 1_000_000_000))   # the share's rounding
+    assert review.already_published(it, st)
+    os.utime(it["file"], ns=(0, st["video"]["mtime_ns"] + 60 * 10**9))     # re-cut
+    assert not review.already_published(it, st)
+    os.utime(it["file"], ns=(0, st["video"]["mtime_ns"]))
+    it["file"].write_bytes(b"a new cut")
+    os.utime(it["file"], ns=(0, st["video"]["mtime_ns"]))
+    assert not review.already_published(it, st)                             # another size
+    assert not review.already_published(it, None)                           # never published
+    assert not review.already_published(it, {"video": st["video"]})         # no revision yet
+    it["file"].unlink()
+    assert not review.already_published(it, st)                             # no video to compare
+
+
+def test_already_published_reads_an_entry_from_before_the_video_was_recorded(tmp_path):
+    it = _published_item(tmp_path, "s04_a")
+    v = it["file"].stat().st_mtime
+    assert review.already_published(it, {"preview_id": "p1", "preview_mtime": v + 30})
+    assert not review.already_published(it, {"preview_id": "p1", "preview_mtime": v - 30})
+
+
+def test_publish_after_a_prune_renders_and_sends_only_the_changed_videos(tmp_path, monkeypatch):
+    """kick-131151926, 2026-12-03: a whole-stream publish of a 56-day-old stream re-encoded every
+    pruned preview (~6 h of video) and would have sent ~15 approved, uploaded videos back to
+    waiting for approval. Unchanged videos are left out of render and push; --force sends all."""
+    import os
+
+    from clippa import jsonstate
+
+    cfg = {"review": {"include": ["shorts"], "checks": False, "host": "h"},
+           "schedule": {"timezone": "UTC"}, "thumbnail": {"kitsu": False}}
+    its = [_published_item(tmp_path, k) for k in ("v01_a", "v02_b", "v03_c")]
+    jsonstate.write(tmp_path / "review_state.json",
+                    {it["key"]: {"preview_id": "p", "preview_mtime": 1.0,
+                                 "video": review.video_id(it["file"])} for it in its[:2]})
+    new = its[1]["file"].stat().st_mtime_ns + 600 * 10**9
+    os.utime(its[1]["file"], ns=(new, new))   # v02 re-cut since; v03 never published
+    seen = _stub_publish(monkeypatch, [])
+    monkeypatch.setattr(review, "items", lambda sdir, kinds, cfg: [dict(it) for it in its])
+    shown = {}
+    monkeypatch.setattr(review, "fill_columns",
+                        lambda g, p, todo, state, path: shown.update(keys=[i["key"] for i in todo]) or state)
+    review.publish(tmp_path, cfg)
+    assert seen["rendered"] == seen["pushed"] == ["v02_b", "v03_c"]
+    assert shown["keys"] == ["v01_a", "v02_b", "v03_c"]   # its columns are still kept up to date
+    review.publish(tmp_path, cfg, force=True)
+    assert seen["rendered"] == seen["pushed"] == ["v01_a", "v02_b", "v03_c"]
+
+
+def test_push_previews_records_the_video_it_published(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, "upload_preview", lambda *a: {"id": "p1", "revision": 1})
+    monkeypatch.setattr(review, "ensure_task", lambda gazu, entity, ttype: {"id": "t1"})
+    gazu = SimpleNamespace(shot=SimpleNamespace(get_sequence_by_name=lambda *a, **k: {"id": "seq"}))
+    it = _published_item(tmp_path, "comp-x", "compilation")
+    it["preview"].parent.mkdir()
+    it["preview"].write_bytes(b"p")
+    it.update(seq="x", seq_title="X", duration_s=60, text="", type="Compilation", meta={"id": "comp-x"})
+    rc = {"max_upload_mb": 1, "preview_fps": 30, "normalize": False, "host": "http://kitsu.test/api"}
+    state, keys, _ = review.push_previews(gazu, tmp_path, rc, {"id": "pr"}, {"id": "ep"},
+                                          {"Compilation": {"id": "tt"}}, {"id": "wfa"}, [it], False)
+    assert keys == ["comp-x"] and state["comp-x"]["video"] == review.video_id(it["file"])
+    assert review.already_published(it, state["comp-x"])
