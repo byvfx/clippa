@@ -433,9 +433,12 @@ def render_to_size(src: Path, big: Path, duration_s: float, rc: dict, codec: str
     return dst
 
 
-def concat_previews(parts: list[Path], dst: Path) -> Path:
-    """Join segment previews (same encoder settings) into one, without re-encoding."""
-    if dst.exists() and all(dst.stat().st_mtime >= p.stat().st_mtime for p in parts):
+def concat_previews(parts: list[Path], dst: Path, src: Path | None = None) -> Path:
+    """Join segment previews (same encoder settings) into one, without re-encoding. Joined again
+    when a part, or the compilation's own video (src), is newer than dst: a re-cut compilation
+    kept its old preview, which then never went to Kitsu."""
+    if dst.exists() and all(dst.stat().st_mtime >= p.stat().st_mtime
+                            for p in [*parts, *([src] if src else [])]):
         return dst
     listing = dst.with_suffix(".txt")
     listing.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in parts),
@@ -574,18 +577,20 @@ def video_id(path: Path) -> dict:
     return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
 
 
-def already_published(it: dict, st: dict | None) -> bool:
+def already_published(stream_dir: Path, it: dict, st: dict | None) -> bool:
     """Whether the item's video is the one its last revision in Kitsu was made from (#514), so
     publishing it again would only re-encode the same cut and send it back to waiting for
     approval: true even when its preview file is gone (`streams prune --cuts`, a deleted
     review/ folder). The same size and the mtime within the share's rounding, as transcribe
     compares a source. An entry from before "video" was recorded: the video is no newer than the
     preview that went up (a preview is always rendered after its video). A video that can't be
-    read, or an item never published, is not."""
+    read, an item never published, or one whose key now names another file, is not."""
     from .transcribe import MTIME_ROUNDING_S
 
     if not st or not st.get("preview_id"):
         return False
+    if st.get("file") and st["file"] != it["file"].relative_to(stream_dir).as_posix():
+        return False   # the key names another video now (segments renumbered)
     try:
         now = video_id(it["file"])
     except OSError:
@@ -617,10 +622,13 @@ def render_previews(stream_dir: Path, cfg: dict, todo: list[dict]) -> None:
            if c.get("parts_override")}
     for it in sorted(todo, key=lambda it: it["kind"] == "compilation"):
         t = time.time()
+        # the video this preview is made from, taken first: push_previews records it, and a cut
+        # replaced while this publish runs must not pass for the one that went up
+        it["video"] = video_id(it["file"])
         dst = prev_dir / f"{it['key']}.mp4"
         parts = [seg_previews.get(s) for s in it.get("segments", [])]
         if it["kind"] == "compilation" and it["key"] not in own and parts and all(p and p.exists() for p in parts):
-            it["preview"] = concat_previews(parts, dst)
+            it["preview"] = concat_previews(parts, dst, it["file"])
         else:
             it["preview"] = render_preview(it["file"], dst, rc, codec)
         if it["preview"].stat().st_size > rc["max_upload_mb"] * 1e6:
@@ -733,7 +741,7 @@ def push_previews(gazu, stream_dir: Path, rc: dict, proj: dict, ep: dict, types:
                             "sequence": it["seq"], "entity_id": entity["id"],
                             "task_id": task["id"], "preview_id": preview["id"],
                             "revision": preview.get("revision"), "preview_mtime": mtime,
-                            "video": video_id(it["file"]),
+                            **({"video": it["video"]} if it.get("video") else {}),
                             **links(rc, proj["id"], ep["id"], it["kind"], task["id"])}
         published.append(it["key"])
         state = jsonstate.merge(state_path, state, [it["key"]])  # a retake may write it too
@@ -845,7 +853,7 @@ def publish(stream_dir: Path, cfg: dict, force: bool = False,
     # with its preview pruned: that would re-encode hours of an old stream and put approved,
     # uploaded videos back to waiting for approval. Its columns are still filled below.
     sent = {} if force else jsonstate.read(stream_dir / "review_state.json", {})
-    same = {it["key"] for it in todo if already_published(it, sent.get(it["key"]))}
+    same = {it["key"] for it in todo if already_published(stream_dir, it, sent.get(it["key"]))}
     if same:
         print(f"{len(same)} unchanged since they were published, not sent again "
               "(--force sends them)", flush=True)

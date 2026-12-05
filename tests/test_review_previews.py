@@ -232,27 +232,29 @@ def test_already_published_is_the_same_video_whether_or_not_its_preview_is_there
 
     it = _published_item(tmp_path, "v06_w11")
     st = {"preview_id": "p1", "preview_mtime": 1.0, "video": review.video_id(it["file"])}
-    assert review.already_published(it, st)
+    assert review.already_published(tmp_path, it, st)
     assert not it["preview"].exists()
+    assert review.already_published(tmp_path, it, {**st, "file": "shorts/v06_w11.mp4"})
+    assert not review.already_published(tmp_path, it, {**st, "file": "shorts/v07_w12.mp4"})  # renumbered
     os.utime(it["file"], ns=(0, st["video"]["mtime_ns"] + 1_000_000_000))   # the share's rounding
-    assert review.already_published(it, st)
+    assert review.already_published(tmp_path, it, st)
     os.utime(it["file"], ns=(0, st["video"]["mtime_ns"] + 60 * 10**9))     # re-cut
-    assert not review.already_published(it, st)
+    assert not review.already_published(tmp_path, it, st)
     os.utime(it["file"], ns=(0, st["video"]["mtime_ns"]))
     it["file"].write_bytes(b"a new cut")
     os.utime(it["file"], ns=(0, st["video"]["mtime_ns"]))
-    assert not review.already_published(it, st)                             # another size
-    assert not review.already_published(it, None)                           # never published
-    assert not review.already_published(it, {"video": st["video"]})         # no revision yet
+    assert not review.already_published(tmp_path, it, st)                             # another size
+    assert not review.already_published(tmp_path, it, None)                           # never published
+    assert not review.already_published(tmp_path, it, {"video": st["video"]})         # no revision yet
     it["file"].unlink()
-    assert not review.already_published(it, st)                             # no video to compare
+    assert not review.already_published(tmp_path, it, st)                             # no video to compare
 
 
 def test_already_published_reads_an_entry_from_before_the_video_was_recorded(tmp_path):
     it = _published_item(tmp_path, "s04_a")
     v = it["file"].stat().st_mtime
-    assert review.already_published(it, {"preview_id": "p1", "preview_mtime": v + 30})
-    assert not review.already_published(it, {"preview_id": "p1", "preview_mtime": v - 30})
+    assert review.already_published(tmp_path, it, {"preview_id": "p1", "preview_mtime": v + 30})
+    assert not review.already_published(tmp_path, it, {"preview_id": "p1", "preview_mtime": v - 30})
 
 
 def test_publish_after_a_prune_renders_and_sends_only_the_changed_videos(tmp_path, monkeypatch):
@@ -292,7 +294,24 @@ def test_push_previews_records_the_video_it_published(tmp_path, monkeypatch):
     it["preview"].write_bytes(b"p")
     it.update(seq="x", seq_title="X", duration_s=60, text="", type="Compilation", meta={"id": "comp-x"})
     rc = {"max_upload_mb": 1, "preview_fps": 30, "normalize": False, "host": "http://kitsu.test/api"}
+    it["video"] = review.video_id(it["file"])   # as render_previews took it, before the render
+    it["file"].write_bytes(b"a retake's cut, written during the upload")
     state, keys, _ = review.push_previews(gazu, tmp_path, rc, {"id": "pr"}, {"id": "ep"},
                                           {"Compilation": {"id": "tt"}}, {"id": "wfa"}, [it], False)
-    assert keys == ["comp-x"] and state["comp-x"]["video"] == review.video_id(it["file"])
-    assert review.already_published(it, state["comp-x"])
+    assert keys == ["comp-x"] and state["comp-x"]["video"] == it["video"]
+    assert not review.already_published(tmp_path, it, state["comp-x"])   # the new cut still goes up
+
+
+def test_a_recut_compilation_is_joined_again_though_its_segment_previews_are_older(tmp_path,
+                                                                                   monkeypatch):
+    import os
+
+    calls = _fake_ffmpeg(monkeypatch, [10, 10])
+    part, comp, dst = (tmp_path / n for n in ("s01.mp4", "comp.mp4", "comp-x.mp4"))
+    for f, t in ((part, 100), (dst, 200), (comp, 150)):
+        f.write_bytes(b"x")
+        os.utime(f, (t, t))
+    assert review.concat_previews([part], dst, comp) == dst and calls == []
+    os.utime(comp, (300, 300))   # re-cut after its preview was joined
+    review.concat_previews([part], dst, comp)
+    assert len(calls) == 1
