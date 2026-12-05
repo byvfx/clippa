@@ -612,7 +612,7 @@ SECONDS = re.compile(r"(?<![\d:.])(\d+(?:\.\d+)?)\s*(?:s\b|secs?\b|seconds?\b)",
 
 
 # what a number in a summary is about: the word before it that names an end or a length
-CLAIM = re.compile(r"\b(start|begin|open|end|stop|finish|run|long|length|instead)\w*", re.IGNORECASE)
+CLAIM = re.compile(r"\b(start|begin|open|end|stop|finish|run|long|length|instead)(?:s|es)?\b", re.IGNORECASE)
 ABOUT = {"start": "start", "begin": "start", "open": "start", "end": "end", "stop": "end", "finish": "end",
          "run": "after", "long": "after", "length": "after", "instead": "now"}
 
@@ -636,12 +636,13 @@ def summary_agrees(summary: str, cur: tuple[float, float], win: tuple[float, flo
                 or [k for k in CLAIM.finditer(clause) if k.start() > m.end()][:1]
             about = ABOUT[kws[-1].group(1).lower()] if kws else None
             stop = nums[i + 1].start() if i + 1 < len(nums) else len(clause)
-            way = re.search(r"\b(later|earlier)\b", clause[(kws[-1].start() if kws else 0):stop], re.IGNORECASE)
+            way = re.search(r"\b(later|earlier)\b", clause[(nums[i - 1].end() if i else 0):stop], re.IGNORECASE)
             sign = 0 if not way else 1 if way.group(1).lower() == "later" else -1
             if about in ends:
                 d, t, t0 = ends[about]
+                was = re.search(r"\b(stays?|kept|keeps?|still|was|from|instead)\b", clause, re.IGNORECASE)
                 ok = (abs(n - abs(d)) <= max(0.75, 0.15 * abs(d)) and abs(d) >= 0.3 and (sign == 0 or sign * d > 0)
-                      or abs(n - t) <= 1.0 or abs(n - t0) <= 1.0)
+                      or abs(n - t) <= 1.0 or bool(was) and abs(n - t0) <= 1.0)   # the old time only as the old one
             elif about in ("after", "now"):
                 ok = abs(n - (after if about == "after" else now)) <= 1.0
             else:

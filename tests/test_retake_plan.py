@@ -709,8 +709,10 @@ def test_a_time_inside_a_word_goes_to_the_nearer_gap():
 def test_a_summary_number_must_be_true_of_what_it_names():
     """Copilot on #517: the start moved 6 s later, the end stayed, and it runs 54 s."""
     cur, win = (100.0, 160.0), (106.0, 160.0)
-    for bad in ("End 6 s earlier.", "Start 6 s earlier.", "Runs 60 s.", "Cut 6 s."):
+    for bad in ("End 6 s earlier.", "Start 6 s earlier.", "Runs 60 s.", "Cut 6 s.", "Start 6 s later, at 100 s.",
+                "6 s earlier off the start."):
         assert not retake.summary_agrees(bad, cur, win), bad
     for ok in ("Start 6 s later.", "Start 6 s later; the end stays at 160 s.", "Runs 54 s instead of 60 s.",
-               "Start later, on his question.", "Start 6.5 s later at 106.0 s."):
+               "Start later, on his question.", "Start 6.5 s later at 106.0 s.", "Start on the running joke, 6 s later.",
+               "6 s later off the start."):
         assert retake.summary_agrees(ok, cur, win), ok
