@@ -12,6 +12,10 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-05: A retake plan, or a card back for review, posted in an older stream's Discord thread also
+  gets a one-line link to it in the review channel. The phone's Discord app no longer lists old
+  threads, so the plan used to be reachable only by its direct link. The war room's retake links
+  its plan or card on Discord (`[discord] old_thread_hours`, 24; 0 = off) (#509).
 - 12-05: Undo of a Short's or a clip's retake puts the kept video back instead of cutting it again:
   no encode, unless its layout, captions, music fixes or cut settings changed since the retake. A
   Short with several scenes keeps them, with no new frame labelling (#508).

@@ -23,6 +23,10 @@ lands in Kitsu whichever surface you make it on. Four surfaces; pick what fits t
 
 ## The card (Discord)
 
+Each stream has its own thread in the review channel. Discord's app lists only recent threads,
+so a card or a retake plan posted in an older stream's thread also gets a one-line link to it in
+the review channel itself.
+
 The thread's first message counts what is in review. After the fast lane it says the clips and
 Shorts are in review and the segments are next; it is edited as more cards are posted, and says
 the stream finished processing once the segments are in.

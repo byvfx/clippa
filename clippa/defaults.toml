@@ -704,6 +704,8 @@ replan = true                  # rerun `clippa schedule` after each decision fro
 refresh_minutes = 10           # `clippa bot` updates cards for decisions made in Kitsu or the CLI; 0 = off
 refresh_days = 30              # ...on streams started within this many days (0 = all)
 weekly_channel = "weekly"      # `clippa weekly --discord` posts the pages here (made if missing)
+old_thread_hours = 24          # a post in a stream thread older than this (or archived) also gets a
+                              # one-line link in the review channel: the app hides old threads; 0 = never
 
 [notify]
 # The bot DMs you when something needs you: a stream ready for review, an upload or TikTok

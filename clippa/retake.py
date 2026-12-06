@@ -1628,20 +1628,27 @@ def record(sdir: Path, key: str, entry: dict) -> None:
 
 
 def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | None = None,
-                    files: list[Path] | None = None) -> None:
+                    files: list[Path] | None = None) -> str:
+    """Post text in the stream's review thread; its link ("" when Discord is off or the link
+    can't be made). An old stream's thread is out of sight in Discord's app, so the review
+    channel also gets a one-line link to the message (notify.point_to, #509)."""
     from . import actions, notify
 
+    cfg = for_stream(cfg, sdir)   # its show's [discord] settings, guild_id for the link
     if not cfg["discord"]["enabled"] or not cfg["discord"]["review_channel_id"]:
-        return
+        return ""
     api = notify.Rest(cfg)
     dpath = sdir / "discord.json"
     dstate = jsonstate.read(dpath, {})
-    thread = notify.ensure_thread(api, cfg, sdir, dstate, list(actions.describe(cfg, sdir).values()))
+    thread_id, thread = notify.stream_thread(api, cfg, sdir, dstate, list(actions.describe(cfg, sdir).values()))
     notify.save_state(dpath, dstate)
     payload = {"content": text[:1900], **({"components": components} if components else {})}
     if files:
         payload["attachments"] = [{"id": i, "filename": f.name} for i, f in enumerate(files)]
-    api("POST", f"/channels/{thread}/messages", payload, files=files or None)
+    msg = api("POST", f"/channels/{thread_id}/messages", payload, files=files or None)
+    link = notify.message_link(cfg, thread_id, (msg or {}).get("id", ""))
+    notify.point_to(api, cfg, thread, link, text)
+    return link
 
 
 def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
@@ -1816,7 +1823,7 @@ def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
     buttons += [("rtchange", "Change it", 1), ("rtcancel", "Cancel", 4)]
     preview = sdir / h["preview"] if h.get("preview") else None
     try:
-        discord_message(cfg, sdir, f"🔁 **Retake plan** `{short}` (${h.get('cost_usd') or 0:.2f} so far): {body}"
+        link = discord_message(cfg, sdir, f"🔁 **Retake plan** `{short}` (${h.get('cost_usd') or 0:.2f} so far): {body}"
                         + ("\n(the video: each end it moves, before and after)" if preview else "")
                         + f"\n> {(h['talk'][-1]['text'] if rounds else h['comment'])[:300]}",
                         [{"type": 1, "components": [{"type": 2, "style": style, "label": label,
@@ -1825,6 +1832,9 @@ def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
                         files=[preview] if preview and preview.is_file() else None)
     except Exception as e:  # noqa: BLE001 - the war room and Kitsu have it
         print(f"  {short}: plan not on Discord: {type(e).__name__}: {e}")
+        link = ""
+    if h.get("comment_id") and (link or h.get("discord_url")):   # the war room links it (#509),
+        _settle(sdir, key, h, discord_url=link)   # never an earlier round's message
 
 
 def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict, who: str,
