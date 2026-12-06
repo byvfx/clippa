@@ -78,6 +78,14 @@ Short with several scenes gets its scenes back, and a Short's cover comes back w
 (the cover it is drawn from). Not for a music change (the Music list sets those back) or a video
 that's on YouTube already, nor a Short's cover once its clip is.
 
+A Short's or a clip's Undo puts the kept video back rather than cutting it again: no encode, and
+its preview goes to Kitsu as it was. That holds while nothing the cut is made from has changed
+since the retake. If its layout, captions, music fixes or encode settings did change, it is cut
+again from the old in and out points, and the retake says so ("cut again from the old points"). A
+layout or `--no-tighten` you chose after the retake stays.
+A segment, a compilation or a story is always cut again; those cuts are stream copies, so that
+is quick (#508).
+
 A reject never starts a retake. When its reason reads like a fix ("say PPP, not Andy", "starts
 too late", a wrong name in the title), the war room's item window shows **Make it a retake** and
 the bot's reply to the Reject has **Make it a retake instead**: either asks what should change,

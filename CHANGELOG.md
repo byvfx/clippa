@@ -16,6 +16,9 @@ Developing#releases.
   gets a one-line link to it in the review channel. The phone's Discord app no longer lists old
   threads, so the plan used to be reachable only by its direct link. The war room's retake links
   its plan or card on Discord (`[discord] old_thread_hours`, 24; 0 = off) (#509).
+- 12-05: Undo of a Short's or a clip's retake puts the kept video back instead of cutting it again:
+  no encode, unless its layout, captions, music fixes or cut settings changed since the retake. A
+  Short with several scenes keeps them, with no new frame labelling (#508).
 - 12-05: The war room shows **Reopen** on a rejected item, beside Approve, to send it back to waiting
   for review (only approved items had it; <kbd>U</kbd> works on both now) (#510).
 - 12-05: A retake run that was killed no longer blocks every retake for an hour. Its lock is taken over
