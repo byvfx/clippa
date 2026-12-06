@@ -1778,10 +1778,12 @@ def unpublished(cfg: dict) -> list[tuple[Path, str, dict]]:
             for h in hs if h.get("publish") == "pending"]
 
 
-def finish_pending(cfg: dict) -> None:
+def finish_pending(cfg: dict, lock: Lock | None = None) -> None:
     """Publish the unpublished retakes now (no new plan). Call it holding the Lock, or two
-    runs can publish the same one."""
+    runs can publish the same one; pass it to touch it before each (#515)."""
     for d, key, h in unpublished(cfg):
+        if lock:
+            lock.touch()
         try:
             publish_retake(cfg, d, key, h)
         except Exception as e:  # noqa: BLE001  # try again next run
@@ -1859,17 +1861,25 @@ class Lock:
             return False
         try:
             os.write(fd, self.token.encode())
-        finally:
+        except OSError:
             os.close(fd)
+            self.path.unlink(missing_ok=True)   # not an empty lock nobody owns
+            raise
+        os.close(fd)
         return True
 
     def _take(self) -> None:
-        """Take the lock, or over a dead or stale one. The judging and the takeover happen under
-        `<lock>.lock` (jsonstate), so two takers can't both win; the file is deleted only while it
-        still holds what was judged."""
-        if self._create():
-            return
-        with jsonstate.locked(self.path):
+        """Take the lock, or over a dead or stale one. Taking, judging, taking over and letting
+        go all happen under `<lock>.lock` (jsonstate), so two runs can't both win and a takeover
+        never deletes a lock made since it was judged."""
+        try:
+            guard = jsonstate.locked(self.path)
+            guard.__enter__()
+        except TimeoutError as e:
+            if e.errno is not None:   # the share timed out: say so, not "busy"
+                raise
+            raise ClipperError("another clippa retake is running (taking the lock)") from None
+        try:
             for _ in range(3):
                 if self._create():
                     return
@@ -1880,23 +1890,18 @@ class Lock:
                     continue
                 except OSError:             # being deleted on the share: still held
                     held, age = "", 0.0
-                if age < LOCK_STALE_S and not self.dead(held):
+                dead = self.dead(held)
+                if age < LOCK_STALE_S and not dead:
                     raise ClipperError(f"another clippa retake is running{_holder(held)}")
-                try:
-                    if self.path.read_text(encoding="utf-8") != held:
-                        continue            # another run took it meanwhile: judge that one
-                except FileNotFoundError:
-                    continue
-                print(f"retake: taking over the lock of a run that ended without letting go{_holder(held)}")
+                why = "ended without letting go" if dead else "has not touched it in over ten minutes"
+                print(f"retake: taking over the lock of a run that {why}{_holder(held)}")
                 self.path.unlink(missing_ok=True)
-        if not self._create():
             raise ClipperError("another clippa retake is running (it took the lock just now)")
+        finally:
+            guard.__exit__(None, None, None)
 
     def __enter__(self):
-        try:
-            self._take()
-        except TimeoutError:   # the takeover lock: another run is taking it
-            raise ClipperError("another clippa retake is running (taking the lock)") from None
+        self._take()
         self.progress = time.monotonic()
         self._beat_thread = threading.Thread(target=self._beat, daemon=True, name="retake-lock")
         self._beat_thread.start()
@@ -1912,10 +1917,11 @@ class Lock:
 
     def _beat(self) -> None:
         """Touch the lock while this run makes progress, so a killed run's goes stale (#515).
-        Stops once the lock is let go or someone else's, or an hour after the last touch()."""
+        Stops once the lock is let go or someone else's; pauses from an hour after the last
+        touch() until the next one."""
         while not self._stop.wait(LOCK_BEAT_S):
             if time.monotonic() - self.progress > LOCK_HANG_S:
-                return
+                continue   # hung: let it go stale, until a touch() says it moved on
             if not self.ours():
                 self.lost = True
                 return
@@ -1941,10 +1947,11 @@ class Lock:
         if self._beat_thread:   # not mid-touch while the file is deleted (Windows refuses that)
             self._beat_thread.join(timeout=5)
         try:  # only our own lock: one taken over as stale belongs to the newer run
-            if self.path.read_text(encoding="utf-8") == self.token:
-                self.path.unlink()
-        except OSError:
-            pass
+            with jsonstate.locked(self.path, wait_s=10):
+                if self.path.read_text(encoding="utf-8") == self.token:
+                    self.path.unlink()
+        except (OSError, TimeoutError):
+            pass   # left behind: stale in ten minutes, or at once in this pid space
 
 
 def run(cfg: dict, stream: str | None = None, item: str | None = None,
@@ -2005,7 +2012,7 @@ def _one_pass(root: dict, lock: Lock, finish: bool, music_q: list, answers: list
               dry_run: bool) -> list[dict]:
     out = []
     if finish:
-        finish_pending(root)
+        finish_pending(root, lock)
     out += _run_all_queued(root, music_q, lock)
     out += _run_all_answered(root, answers, lock)   # #306: before new notes, so a reply finds its plan
     for sdir, key, r in todo[:root["retake"]["max_per_run"]]:

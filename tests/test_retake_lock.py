@@ -135,3 +135,25 @@ def test_a_hung_run_stops_touching_its_lock(cfg, monkeypatch):
         os.utime(path, (old, old))
         time.sleep(0.3)
         assert path.stat().st_mtime < old + 1
+
+
+def test_a_hung_runs_beat_comes_back_after_a_touch(cfg, monkeypatch):
+    monkeypatch.setattr(retake, "LOCK_BEAT_S", 0.05)
+    path = cfg["paths"]["streams"] / ".retake.lock"
+    with retake.Lock(cfg) as lock:
+        lock.progress -= retake.LOCK_HANG_S + 1
+        time.sleep(0.15)
+        lock.touch()   # moved on
+        old = time.time() - 300
+        os.utime(path, (old, old))
+        deadline = time.time() + 5
+        while path.stat().st_mtime < old + 1 and time.time() < deadline:
+            time.sleep(0.02)
+        assert path.stat().st_mtime > old + 1
+
+
+def test_a_stale_lock_says_the_run_went_quiet_not_that_it_ended(cfg, capsys):
+    held(cfg, f"some-other-host 1 {time.time()} boot:pid:[1] 1", age_s=retake.LOCK_STALE_S + 5)
+    with retake.Lock(cfg):
+        pass
+    assert "has not touched it in over ten minutes" in capsys.readouterr().out
