@@ -245,8 +245,8 @@ the callback's OSError), so don't chase it again.
   (deployed 12-05 from the Mac: #505, #517, #519, #520 and #522 in it). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
   `v06`; Kitsu reply, Clippa chat, "Make it a retake", a story trim and a Short's cover are still to try. Its tickets:
   #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; deployed, check it on v06 with
-  "start 3 seconds later", ~$0.01 a plan), #514 (PR #519), #510 and #515 (PR #522; both issues still open on GitHub,
-  close them), #509 (the PR from `fix/retake-old-thread-pointer`: a link in the review channel to a post in an old
+  "start 3 seconds later", ~$0.01 a plan), #514 (PR #519), #510 and #515 (PR #522, closed 12-05),
+  #509 (the PR from `fix/retake-old-thread-pointer`: a link in the review channel to a post in an old
   stream's thread, `[discord] old_thread_hours`; not deployed), #508 and #511-#513 still open. v06 is **held** with no plan waiting (cancelled 12-04): keep it
   held. #498 and #500-#502 merged in #505; `tests/test_wiki.py::test_wiki_flags_exist` fails on a wiki
   `clippa` line whose command or flag doesn't exist. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
