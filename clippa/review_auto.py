@@ -15,7 +15,8 @@ auto.json per stream, {key: {...}}:
     out, out_at  why it waits for a person now, for good
     claimed_at   an approval was sent to Kitsu and its answer never came back (a timeout): if
                  Kitsu took it, the next pass counts it as automatic (approved_at), not a person's
-    approved_at  when it approved itself; undone: what a person did to it after that
+    approved_at  when it approved itself; undone, undone_at: the first action in UNDOES a person
+                 took after that ("<action> by <who>"), which the audit and the checkup count
 """
 
 from __future__ import annotations
