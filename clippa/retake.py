@@ -1928,6 +1928,19 @@ class Lock:
         except OSError:
             return True   # the share blinked: no news
 
+    def _renew(self) -> bool:
+        """Touch the lock if it is still ours, under the takeover guard, so a takeover can't
+        come between the check and the touch (Copilot on #522). False once it is someone
+        else's; True when it can't be told (the guard is busy, the share blinked)."""
+        try:
+            with jsonstate.locked(self.path, wait_s=10):
+                if not self.ours():
+                    return False
+                os.utime(self.path)
+        except (OSError, TimeoutError):
+            pass   # the next beat or touch tries again
+        return True
+
     def _beat(self) -> None:
         """Touch the lock while this run makes progress, so a killed run's goes stale (#515).
         Stops once the lock is let go or someone else's; pauses from an hour after the last
@@ -1935,42 +1948,32 @@ class Lock:
         while not self._stop.wait(LOCK_BEAT_S):
             if time.monotonic() - self.progress > LOCK_HANG_S:
                 continue   # hung: let it go stale, until a touch() says it moved on
-            if not self.ours():
+            if not self._renew():
                 self.lost = True
                 return
-            try:
-                os.utime(self.path)
-            except OSError:
-                pass   # the share blinked: the next beat tries again
 
     def touch(self) -> None:
         """Still running, and moving on to the next piece of work: a long run's lock isn't taken
         for stale (#77 L1). Stops the run when another one took the lock over."""
         self.progress = time.monotonic()
-        if self.lost or not self.ours():
+        if self.lost or not self._renew():
             self.lost = True
             raise ClipperError("the retake lock was taken over by another run; stopping this one")
-        try:
-            os.utime(self.path)
-        except OSError:
-            pass   # the beat tries again
 
     def __exit__(self, *exc):
         self._stop.set()
-        if self._beat_thread:   # not mid-touch while the file is deleted (Windows refuses that)
-            self._beat_thread.join(timeout=5)
+        t = self._beat_thread
+        if t and t.ident is not None:   # started: not mid-touch while the file is deleted (Windows refuses that)
+            t.join(timeout=5)
         try:  # only our own lock: one taken over as stale belongs to the newer run
             with jsonstate.locked(self.path, wait_s=10):
-                self._let_go()
-        except TimeoutError:   # a guard left by a killed run: let go without it
-            self._let_go()
-
-    def _let_go(self) -> None:
-        try:
-            if self.path.read_text(encoding="utf-8") == self.token:
-                self.path.unlink()
-        except OSError:
-            pass   # left behind: stale in ten minutes, or at once in this pid space
+                if self.path.read_text(encoding="utf-8") == self.token:
+                    self.path.unlink()
+        except (OSError, TimeoutError):
+            # Left behind rather than deleted unguarded, where a takeover could put its own in
+            # between (Copilot on #522): taken over at once in this pid space once this process
+            # ends, else stale in ten minutes.
+            pass
 
 
 def run(cfg: dict, stream: str | None = None, item: str | None = None,

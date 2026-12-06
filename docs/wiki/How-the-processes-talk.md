@@ -55,7 +55,7 @@ again once the file is over 120 s old; delete it by hand only when nothing is ru
   laptop, Windows or macOS, which have no `/proc`), a lock untouched for **ten minutes** is
   taken over (an hour before #515). A run that hangs stops touching it an hour after its last
   progress, so it goes stale too, and touches it again once it moves on; a run whose lock was
-  taken over stops at its next item. Taking, taking over and letting go happen under
+  taken over stops at its next item. Taking, taking over, touching and letting go happen under
   `.retake.lock.lock` (a `jsonstate` lock, held for milliseconds), so two runs can't both take
   it; that guard left behind by a killed run holds retakes up for at most two minutes.
   `clippa retake` lets go of the lock when it is stopped with SIGTERM.

@@ -157,3 +157,13 @@ def test_a_stale_lock_says_the_run_went_quiet_not_that_it_ended(cfg, capsys):
     with retake.Lock(cfg):
         pass
     assert "has not touched it in over ten minutes" in capsys.readouterr().out
+
+
+def test_a_lock_whose_beat_never_started_is_still_let_go(cfg, monkeypatch):
+    """Copilot on #522: a SIGTERM between making the beat thread and starting it."""
+    def boom(self):
+        raise SystemExit(143)
+    monkeypatch.setattr(retake.threading.Thread, "start", boom)
+    with pytest.raises(SystemExit):
+        retake.Lock(cfg).__enter__()
+    assert not (cfg["paths"]["streams"] / ".retake.lock").exists()
