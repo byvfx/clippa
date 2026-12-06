@@ -266,7 +266,12 @@ function retakeResult(h) {
   return `<div class="r-${esc(h.result)}">${h.result === "applied" ? ic("check") + esc(h.summary || (h.applied || []).join("; "))
     : h.result === "unsupported" ? ic("warn") + esc(h.unsupported || "not applied") : h.result === "error" ? ic("close") + esc(h.error) : esc(h.result)}</div>`
     + (h.undone ? `<div class="r-cancelled">Undone since</div>` : "")
+    + discordLink(h, "Its card on Discord")
     + (h.can_undo ? `<div class="row"><button class="btn" data-rt="undo" data-ref="${esc(`${h.stream}/${h.key}`)}" title="Put back what this retake changed, as a new revision for review (no model call)">${ic("reopen")}Undo</button></div>` : "");
+}
+// #509: an old stream's Discord thread is out of sight in the app; the message's own link isn't
+function discordLink(h, label) {
+  return h.discord_url ? `<div class="w"><a class="ext" href="${esc(h.discord_url)}" target="_blank" rel="noopener">${esc(label)} ${ic("external")}</a></div>` : "";
 }
 // #306: a retake's plan waits for a yes: what it will do, the replies so far, and the answers
 function retakePlan(h) {
@@ -277,6 +282,7 @@ function retakePlan(h) {
     ${h.words?.length ? `<ul>${h.words.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
     ${h.preview_url ? `<video class="rprev" src="${esc(h.preview_url)}" controls preload="none" playsinline title="Each end the trim moves, before and after"></video>` : ""}
     ${h.error ? `<div class="r-error">${ic("close")}${esc(h.error)}</div>` : ""}
+    ${discordLink(h, "This plan on Discord")}
     <div class="row">${h.can_apply ? `<button class="btn good" data-rt="apply" data-ref="${ref}" title="Make this plan; the item goes back for review">${ic("check")}Apply</button>` : ""}
       <button class="btn" data-rt="change" data-ref="${ref}" title="Say what it should do instead; it plans again (a model call)">${ic("edit")}Change it</button>
       <button class="btn bad" data-rt="cancel" data-ref="${ref}" title="Drop the plan; nothing changes">${ic("close")}Cancel</button></div></div>`;

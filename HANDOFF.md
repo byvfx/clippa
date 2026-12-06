@@ -241,15 +241,13 @@ the callback's OSError), so don't chase it again.
   The Pi Durable spike (#495, v0.6.0, after #365 step 2) tries Pi Durable as this container's runtime instead of
   OpenCode, and its go/no-go should inform the phone bridge call.
 - **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
-  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 7a07e41
-  (deployed 12-03 from the Mac, #506 in it; #505, merged at 360852f, is not deployed yet: it only drops the tailscale
-  volume warning). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
+  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 2b4f775
+  (deployed 12-05 from the Mac: #505, #517, #519, #520 and #522 in it). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
   `v06`; Kitsu reply, Clippa chat, "Make it a retake", a story trim and a Short's cover are still to try. Its tickets:
-  #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; check it on v06 after the next hub deploy with
-  "start 3 seconds later", ~$0.01 a plan), #514 (fixed in the PR from `claude/project-thread-b96rbc`: publish skips a
-  video unchanged since it went to Kitsu, even with its preview pruned), #510 and #515 (fixed in the PR from
-  `claude/project-thread-lzlp2x`: Reopen on a rejected item; a killed retake's lock taken over at once in its own
-  container, else after ten minutes), #508, #509 and #511-#513. v06 is **held** with no plan waiting (cancelled 12-04): keep it
+  #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; deployed, check it on v06 with
+  "start 3 seconds later", ~$0.01 a plan), #514 (PR #519), #510 and #515 (PR #522, closed 12-05),
+  #509 (the PR from `fix/retake-old-thread-pointer`: a link in the review channel to a post in an old
+  stream's thread, `[discord] old_thread_hours`; not deployed), #508 and #511-#513 still open. v06 is **held** with no plan waiting (cancelled 12-04): keep it
   held. #498 and #500-#502 merged in #505; `tests/test_wiki.py::test_wiki_flags_exist` fails on a wiki
   `clippa` line whose command or flag doesn't exist. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
   is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);
