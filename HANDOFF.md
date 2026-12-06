@@ -241,14 +241,14 @@ the callback's OSError), so don't chase it again.
   The Pi Durable spike (#495, v0.6.0, after #365 step 2) tries Pi Durable as this container's runtime instead of
   OpenCode, and its go/no-go should inform the phone bridge call.
 - **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
-  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 2b4f775
-  (deployed 12-05 from the Mac: #505, #517, #519, #520 and #522 in it). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
+  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 40127bd
+  (deployed 12-05 20:43 from the Mac: everything through #525). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
   `v06`; Kitsu reply, Clippa chat, "Make it a retake", a story trim and a Short's cover are still to try. Its tickets:
   #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; deployed, check it on v06 with
   "start 3 seconds later", ~$0.01 a plan), #514 (PR #519), #510 and #515 (PR #522, closed 12-05),
   #509 (PR #523: a link in the review channel to a post in an old stream's thread, `[discord] old_thread_hours`),
   #508 (PR #524: Undo puts a pick's or a Short's kept video back, no encode; try it on v06 after a retake), both
-  merged 12-05; #511-#513 (the PR from `fix/hardening-511-513`: the toast and Retakes badge after a note, a worded Hold on the phone, a failure DM's own reason). Every hardening ticket so far is fixed; what's left for v0.5.1 is the hand test (#497). v06 is **held** with no plan waiting (cancelled 12-04): keep it
+  merged 12-05; #511-#513 (PR #525, merged and deployed 12-05: the toast and Retakes badge after a note, worded by the stream's own `[retake] confirm`; a worded Hold on the phone; a failure DM's own reason, exit 143 read as SIGTERM). Every hardening ticket so far is fixed and closed; left over from #525's review, not filed: the note prompt and the dialog's Ask-for-changes label still word it by the base `confirm`, and a bulk changes toast has no Retakes button. Check on the phone: a note from the item dialog shows its toast inside the dialog; what's left for v0.5.1 is the hand test (#497). v06 is **held** with no plan waiting (cancelled 12-04): keep it
   held. #498 and #500-#502 merged in #505; `tests/test_wiki.py::test_wiki_flags_exist` fails on a wiki
   `clippa` line whose command or flag doesn't exist. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
   is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);
