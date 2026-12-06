@@ -77,8 +77,9 @@ that's on YouTube already, nor a Short's cover once its clip is.
 
 A Short's or a clip's Undo puts the kept video back rather than cutting it again: no encode, and
 its preview goes to Kitsu as it was. That holds while nothing the cut is made from has changed
-since the retake. If its layout, captions, music fixes or the cut settings did change, it is cut
-again from the old in and out points, and the retake says so ("cut again from the old points").
+since the retake. If its layout, captions, music fixes or encode settings did change, it is cut
+again from the old in and out points, and the retake says so ("cut again from the old points"). A
+layout or `--no-tighten` you chose after the retake stays.
 A segment, a compilation or a story is always cut again; those cuts are stream copies, so that
 is quick (#508).
 

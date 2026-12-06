@@ -19,6 +19,7 @@ def sdir(defaults, tmp_path):
     for sub in ("shorts", "clips", "review"):
         (d / sub).mkdir(parents=True)
     defaults["paths"]["streams"] = d.parent
+    CFG["cfg"] = defaults
     jsonstate.write(d / "review_state.json", {"v01_t12": SHORT, "c03_t12": PICK})
     jsonstate.write(d / "shorts.json", {"v01_t12": dict(ENTRY)})
     jsonstate.write(d / "candidates.json", {"pass_a": [{"id": "t12", "in_s": 100.0123, "out_s": 160.0}]})
@@ -27,6 +28,8 @@ def sdir(defaults, tmp_path):
                       ("clips/03_t12_x.mp4", b"clip v1"), ("clips/03_t12_x.json", b'{"in_s": 100.0123}'),
                       ("review/c03_t12.mp4", b"clip preview v1")):
         (d / rel).write_bytes(body)
+    for rel in ("shorts/v01_t12_x.mp4", "clips/03_t12_x.mp4"):   # made before their previews and covers
+        os.utime(d / rel, (1_700_000_000, 1_700_000_000))
     return defaults, d
 
 
@@ -37,8 +40,11 @@ def retaken(d, rel, body):
     tmp.replace(d / rel)
 
 
+CFG = {}
+
+
 def keep(d, key, st):
-    return retake.keep_before(d, key, st, {"duration_s": 43.1, "title": "t"})
+    return retake.keep_before(d, key, st, {"duration_s": 43.1, "title": "t"}, CFG["cfg"])
 
 
 def test_a_shorts_cut_is_kept_with_what_its_stage_reads(sdir):
@@ -95,8 +101,8 @@ def test_an_undo_with_nothing_changed_puts_the_kept_short_back(sdir, monkeypatch
     assert (d / "shorts/v01_t12_x.json").read_bytes() == b'{"in_s": 100.0}'
     assert (d / "shorts/v01_t12_x.jpg").read_bytes() == b"short cover v1"
     assert (d / "review/v01_t12.mp4").read_bytes() == b"short preview v1"
-    # the entry as it was: no window_override, the model's scenes (no frames labelled again)
-    assert jsonstate.read(d / "shorts.json", {})["v01_t12"] == ENTRY
+    # the entry as it was, its points pinned: the model's scenes (no frames labelled again)
+    assert jsonstate.read(d / "shorts.json", {})["v01_t12"] == {**ENTRY, "window_override": [100.0, 143.123]}
     video, preview = (d / "shorts/v01_t12_x.mp4").stat(), (d / "review/v01_t12.mp4").stat()
     assert video.st_mtime > (d / p["cut_restore"]["side"]).stat().st_mtime - 1   # a new revision
     assert preview.st_mtime >= video.st_mtime   # the preview stands: not made again
@@ -125,7 +131,8 @@ def test_a_choice_made_since_the_retake_stands(sdir, monkeypatch):
         data["v01_t12"]["tighten"] = False   # clippa shorts --no-tighten, after the retake
     monkeypatch.setattr(shorts, "run", lambda sdir, cfg, ids, **k: [])
     retake.apply(cfg, d, "v01_t12", SHORT, p, "Brandon")
-    assert jsonstate.read(d / "shorts.json", {})["v01_t12"] == {**ENTRY, "tighten": False}
+    assert jsonstate.read(d / "shorts.json", {})["v01_t12"] == {**ENTRY, "window_override": [100.0, 143.123],
+                                                                "tighten": False}
 
 
 def test_a_layout_only_undo_puts_the_kept_short_back(sdir, monkeypatch):
@@ -143,7 +150,7 @@ def test_a_layout_only_undo_puts_the_kept_short_back(sdir, monkeypatch):
     assert runs == [["v01"], ["v01"]] and videos == ["v01_t12"]   # both runs keep the video
     assert done == ["the kept video put back (no new encode)", "layout back to cams 0:00 > watch 0:30"]
     assert (d / "shorts/v01_t12_x.mp4").read_bytes() == b"short v1"
-    assert jsonstate.read(d / "shorts.json", {})["v01_t12"] == ENTRY
+    assert jsonstate.read(d / "shorts.json", {})["v01_t12"] == {**ENTRY, "window_override": [100.0, 143.123]}
 
 
 def test_a_share_that_cant_link_keeps_no_cut(sdir, monkeypatch):
@@ -237,3 +244,39 @@ def test_the_cut_is_kept_by_a_hard_link(sdir):
     cfg, d = sdir
     b = keep(d, "v01_t12", SHORT)
     assert os.path.samefile(d / b["cut"]["video"], d / "shorts/v01_t12_x.mp4")
+
+
+def test_an_encode_setting_changed_since_the_retake_cuts_again(sdir, monkeypatch):
+    cfg, d = sdir   # crf, fades, loudness: what the stage's own check leaves out (Copilot on #524)
+    p = short_retake(d)
+    cfg["shorts"]["crf"] = cfg["shorts"].get("crf", 20) + 3
+    trims = []
+    monkeypatch.setattr(retake, "trim_short", lambda cfg, sdir, st, a, b: trims.append((a, b)))
+    done, _ = retake.apply(cfg, d, "v01_t12", SHORT, p, "Brandon")
+    assert trims and not any("kept" in x for x in done)
+    assert (d / "shorts/v01_t12_x.mp4").read_bytes() == b"short v2"
+
+
+def test_a_layout_a_person_chose_since_stands(sdir, monkeypatch):
+    cfg, d = sdir
+    p = short_retake(d)
+    with jsonstate.update(d / "shorts.json", {}) as data:   # clippa shorts --layout cams, after the retake
+        data["v01_t12"].update(layout="cams", layout_by="cli")
+        data["v01_t12"].pop("scenes")
+    monkeypatch.setattr(shorts, "run", lambda sdir, cfg, ids, **k: [{"key": "v01_t12"}])   # its sig differs
+    retake.apply(cfg, d, "v01_t12", SHORT, p, "Brandon")
+    got = jsonstate.read(d / "shorts.json", {})["v01_t12"]
+    assert (got["layout"], got["layout_by"], "scenes" in got) == ("cams", "cli", False)
+    assert got["window_override"] == [100.0, 143.123]   # the old points, cut again in that layout
+
+
+def test_a_preview_older_than_its_video_isnt_kept_with_the_cut(sdir):
+    cfg, d = sdir   # clippa shorts --force replaced the video; the preview wasn't made again
+    os.utime(d / "shorts/v01_t12_x.mp4")
+    b = keep(d, "v01_t12", SHORT)
+    assert b.get("preview") and "preview" not in b["cut"]   # Compare still has it; Undo makes it again
+
+
+def test_without_the_config_no_cut_is_kept(sdir):
+    cfg, d = sdir
+    assert "cut" not in retake.keep_before(d, "v01_t12", SHORT, {})

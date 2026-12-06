@@ -54,6 +54,7 @@ LOCK_BEAT_S = 60      # a running retake touches its lock this often
 LOCK_HANG_S = 3600    # ... until this long after its last progress: a hung run lets the lock go stale
 
 SHORT_CHOICES = ("tighten",)   # #508: a shorts.json key a person sets, kept as it is now by an Undo
+LAYOUT_KEYS = ("layout", "scenes", "layout_by")   # ...and these, when a person chose the layout
 BEFORE_DIR = "review/before"   # #327: each retaken item as it was, for the war room's Compare
 PLAN_DIR = "review/plans"      # #306: a trim plan's before/after preview
 
@@ -1025,10 +1026,11 @@ def keep_file(src: Path, dst: Path, link: bool) -> None:
     tmp.replace(dst)
 
 
-def keep_before(sdir: Path, key: str, st: dict, row: dict) -> dict:
+def keep_before(sdir: Path, key: str, st: dict, row: dict, cfg: dict | None = None) -> dict:
     """#327: what the item is before a retake changes it (its revision, cut, length, title and
     cover words), with its preview and cover kept in BEFORE_DIR, for the war room's Compare.
-    Never stops the retake: a file that can't be kept is left out."""
+    Never stops the retake: a file that can't be kept is left out. cfg: the stream's, whose
+    render settings a kept cut is put back under only (keep_cut); without it none is kept."""
     from .thumbs import video_key
 
     rev = st.get("revision")
@@ -1052,7 +1054,7 @@ def keep_before(sdir: Path, key: str, st: dict, row: dict) -> dict:
         out["layout_state"] = {k: sh.get(k) for k in ("layout", "scenes", "layout_by")}
         if (clip := clip_of(sdir, st)) and (cover := keep_clip_cover(sdir, key, rev, clip)):
             out["clip_thumb"] = cover
-    if st["kind"] in ("pick", "short") and (cut := keep_cut(sdir, key, st, rev)):
+    if cfg and st["kind"] in ("pick", "short") and (cut := keep_cut(sdir, key, st, rev, cfg)):
         out["cut"] = cut   # #508: an Undo puts this file back rather than cutting again
     if is_story(sdir) and (sdir / "story.json").is_file():   # #306: its edit, for an Undo
         dst = sdir / BEFORE_DIR / f"{key}.r{rev}.story.json"
@@ -1071,12 +1073,26 @@ def keep_before(sdir: Path, key: str, st: dict, row: dict) -> dict:
                 out[name] = dst.relative_to(sdir).as_posix()
         except OSError as e:
             print(f"  {sdir.name}/{key}: couldn't keep the {name} before the retake: {e}", flush=True)
-    if out.get("cut"):   # put back with the cut, so the preview isn't made again either
-        out["cut"].update({k: out[k] for k in ("preview", "cover") if out.get(k)})
+    if out.get("cut"):   # put back with the cut, so the preview isn't made again either; one made
+        # before the video was (a forced re-render it never caught up with) isn't of this cut
+        vid = sdir / out["cut"]["video"]
+        out["cut"].update({k: out[k] for k in ("preview", "cover") if out.get(k)
+                           and (sdir / out[k]).stat().st_mtime >= vid.stat().st_mtime})
     return out
 
 
-def keep_cut(sdir: Path, key: str, st: dict, rev) -> dict | None:
+def render_settings(cfg: dict, kind: str) -> str:
+    """#508: a fingerprint of every setting a pick's or a Short's encode reads, the ones its
+    stage's own check leaves out too (cut_picks compares only the points and the music fixes; a
+    Short's signature leaves out crf, fades and loudness limits): an Undo puts a kept cut back
+    only under the same ones, else it cuts again (Copilot on #524)."""
+    from .shorts import signature
+
+    return signature({k: cfg.get(k) for k in (("cut", "bleep", "shorts", "edit") if kind == "short"
+                                              else ("cut", "bleep"))})
+
+
+def keep_cut(sdir: Path, key: str, st: dict, rev, cfg: dict) -> dict | None:
     """#508: a pick's or a Short's video and sidecar as they are before a retake, and what its
     stage reads to tell whether that video is still current (the pick's exact in/out points in
     candidates.json, the Short's shorts.json entry with its render signature). The video is a
@@ -1107,17 +1123,19 @@ def keep_cut(sdir: Path, key: str, st: dict, rev) -> dict | None:
         print(f"  {sdir.name}/{key}: couldn't keep the cut before the retake: {e}", flush=True)
         return None
     return {"file": rel, "video": video.relative_to(sdir).as_posix(),
-            "side": side.relative_to(sdir).as_posix(), **state}
+            "side": side.relative_to(sdir).as_posix(), "settings": render_settings(cfg, st["kind"]), **state}
 
 
-def restore_cut(cfg: dict, sdir: Path, key: str, st: dict, kept: dict) -> str | None:
+def restore_cut(cfg: dict, sdir: Path, key: str, st: dict, kept: dict, layout: bool = False) -> str | None:
     """#508: an Undo of a pick's or a Short's retake: its kept video, sidecar, preview and (a
     Short's) cover put back, with the in/out points or shorts.json entry they were made from,
     then its stage run as usual. The stage keeps the video when nothing it is made from has
     changed since (cut_picks' unchanged_pick, the Short's render signature), so the Undo is a
     copy, not an encode; otherwise it cuts again from the old points, as an Undo did before.
-    The files get a new mtime: a new revision for review. None when the kept cut is gone or
-    the item names another file now: the caller cuts again."""
+    The files get a new mtime: a new revision for review. None when the kept cut is gone, the
+    item names another file now, or a render setting changed since (render_settings): the caller
+    cuts again. layout: the Undo puts the Short's layout back too; otherwise one a person chose
+    since stands (and the signature then cuts again)."""
     from . import shorts
     from .cut import cut_picks
 
@@ -1126,6 +1144,10 @@ def restore_cut(cfg: dict, sdir: Path, key: str, st: dict, kept: dict) -> str | 
     if kept.get("file") != rel or not video.is_file() or not side.is_file():
         print(f"  {sdir.name}/{key}: the cut before the retake isn't kept"
               f"{' (the item is another file now)' if kept.get('file') != rel else ''}; cutting again", flush=True)
+        return None
+    cfg = for_stream(cfg, sdir)   # as keep_before had it
+    if kept.get("settings") != render_settings(cfg, st["kind"]):
+        print(f"  {sdir.name}/{key}: its encode settings changed since the retake; cutting again", flush=True)
         return None
     dst = sdir / rel
     t = time.time()
@@ -1138,8 +1160,14 @@ def restore_cut(cfg: dict, sdir: Path, key: str, st: dict, kept: dict) -> str | 
         with jsonstate.update(sdir / "shorts.json", {}) as data:
             cur = data.get(short_key(st)) or {}
             entry = {k: v for k, v in kept["entry"].items() if k not in SHORT_CHOICES}
-            # a choice made since the retake (--no-tighten) stands: the signature then tells
-            data[short_key(st)] = {**entry, **{k: cur[k] for k in SHORT_CHOICES if k in cur}}
+            if not entry.get("window_override") and {"in_s", "out_s"} <= entry.keys():   # its exact points,
+                # whatever [shorts] pad_s says now
+                entry["window_override"] = [entry["in_s"], entry["out_s"]]
+            # a choice made since the retake (--no-tighten, a --layout) stands: the signature then tells
+            keep = [*SHORT_CHOICES, *(() if layout or cur.get("layout_by", "model") in ("model", "only")
+                                      else LAYOUT_KEYS)]
+            data[short_key(st)] = {**{k: v for k, v in entry.items() if k not in keep},
+                                   **{k: cur[k] for k in keep if k in cur}}
     else:
         with jsonstate.update(sdir / "candidates.json", {}) as data:
             rec = next(r for r in data["pass_a"] if r["id"] == st["id"])
@@ -1217,7 +1245,8 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
         except (KeyError, StopIteration, TypeError):
             old = None
         try:
-            restored = restore_cut(cfg, sdir, key, st, p["cut_restore"])
+            restored = restore_cut(cfg, sdir, key, st, p["cut_restore"],
+                                   layout=bool(p.get("layout") or p.get("layout_restore")))
         except OSError as e:   # the share refused a copy: cut again, as before
             print(f"  {sdir.name}/{key}: couldn't put the kept cut back ({e}); cutting again", flush=True)
     if p.get("trim"):
@@ -1533,7 +1562,7 @@ def run_queued(cfg: dict, sdir: Path, key: str, entry: dict) -> dict:
     short = f"{sdir.name}/{key.split('_')[0]}"
     t = time.time()
     row = actions.describe(cfg, sdir, links=False).get(key) or {}   # files only: no Kitsu for this
-    entry = _settle(sdir, key, entry, before=keep_before(sdir, key, st, row))
+    entry = _settle(sdir, key, entry, before=keep_before(sdir, key, st, row, cfg))
     try:
         done, videos = apply(cfg, sdir, key, st, entry["plan"], entry.get("who") or "war room")
     except Exception as e:
@@ -1813,7 +1842,7 @@ def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict,
             record(sdir, key, entry)
         return entry
 
-    entry["before"] = keep_before(sdir, key, st, row)
+    entry["before"] = keep_before(sdir, key, st, row, for_stream(cfg, sdir))
     if recorded:
         entry = _settle(sdir, key, entry, before=entry["before"])
     try:
