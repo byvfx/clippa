@@ -249,7 +249,8 @@ the callback's OSError), so don't chase it again.
   "start 3 seconds later", ~$0.01 a plan), #514 (fixed in the PR from `claude/project-thread-b96rbc`: publish skips a
   video unchanged since it went to Kitsu, even with its preview pruned), #510 and #515 (fixed in the PR from
   `claude/project-thread-lzlp2x`: Reopen on a rejected item; a killed retake's lock taken over at once in its own
-  container, else after ten minutes), #508, #509 and #511-#513. v06 is **held** with no plan waiting (cancelled 12-04): keep it
+  container, else after ten minutes), #508 (the PR from `fix/retake-undo-restore`: Undo puts a pick's or a Short's
+  kept video back, no encode; not deployed; try it on v06 after a retake), #509 (PR #523) and #511-#513. v06 is **held** with no plan waiting (cancelled 12-04): keep it
   held. #498 and #500-#502 merged in #505; `tests/test_wiki.py::test_wiki_flags_exist` fails on a wiki
   `clippa` line whose command or flag doesn't exist. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
   is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);

@@ -53,6 +53,7 @@ LOCK_STALE_S = 600    # a lock untouched this long was left by a run that died (
 LOCK_BEAT_S = 60      # a running retake touches its lock this often
 LOCK_HANG_S = 3600    # ... until this long after its last progress: a hung run lets the lock go stale
 
+SHORT_CHOICES = ("tighten",)   # #508: a shorts.json key a person sets, kept as it is now by an Undo
 BEFORE_DIR = "review/before"   # #327: each retaken item as it was, for the war room's Compare
 PLAN_DIR = "review/plans"      # #306: a trim plan's before/after preview
 
@@ -1079,8 +1080,8 @@ def keep_cut(sdir: Path, key: str, st: dict, rev) -> dict | None:
     """#508: a pick's or a Short's video and sidecar as they are before a retake, and what its
     stage reads to tell whether that video is still current (the pick's exact in/out points in
     candidates.json, the Short's shorts.json entry with its render signature). The video is a
-    hard link where the share allows (a cut is replaced, never written into). None when it
-    can't be kept: an Undo then cuts again, as before."""
+    hard link (a cut is replaced, never written into); a share that can't link keeps none. None
+    when it can't be kept: an Undo then cuts again, as before."""
     rel = st["file"].replace("\\", "/")
     src = sdir / rel
     if not src.is_file() or not src.with_suffix(".json").is_file():
@@ -1096,7 +1097,11 @@ def keep_cut(sdir: Path, key: str, st: dict, rev) -> dict | None:
             state = {"inout": [rec["in_s"], rec["out_s"]]}
         video = sdir / BEFORE_DIR / f"{key}.r{rev}.cut{src.suffix}"
         side = video.with_suffix(".json")
-        keep_file(src, video, link=True)
+        video.parent.mkdir(parents=True, exist_ok=True)
+        tmp = video.with_name(video.name + ".tmp")
+        tmp.unlink(missing_ok=True)
+        os.link(src, tmp)   # a link only: a copy of every retaken video isn't worth an encode saved
+        tmp.replace(video)
         keep_file(src.with_suffix(".json"), side, link=False)
     except (OSError, KeyError, StopIteration, TypeError) as e:
         print(f"  {sdir.name}/{key}: couldn't keep the cut before the retake: {e}", flush=True)
@@ -1131,13 +1136,26 @@ def restore_cut(cfg: dict, sdir: Path, key: str, st: dict, kept: dict) -> str | 
     keep_file(side, dst.with_suffix(".json"), link=False)
     if st["kind"] == "short":
         with jsonstate.update(sdir / "shorts.json", {}) as data:
-            data[short_key(st)] = kept["entry"]
+            cur = data.get(short_key(st)) or {}
+            entry = {k: v for k, v in kept["entry"].items() if k not in SHORT_CHOICES}
+            # a choice made since the retake (--no-tighten) stands: the signature then tells
+            data[short_key(st)] = {**entry, **{k: cur[k] for k in SHORT_CHOICES if k in cur}}
     else:
         with jsonstate.update(sdir / "candidates.json", {}) as data:
             rec = next(r for r in data["pass_a"] if r["id"] == st["id"])
             rec.setdefault("orig_in_s", rec["in_s"])
             rec.setdefault("orig_out_s", rec["out_s"])
             rec["in_s"], rec["out_s"] = kept["inout"]
+    mark = (dst.stat().st_ino, dst.stat().st_mtime_ns)
+    if st["kind"] == "short":
+        recut = bool(shorts.run(sdir, cfg, ids=[short_key(st).split("_")[0]]))
+    else:
+        cut_picks(sdir, cfg, ids=[st["id"]])
+        recut = not dst.is_file() or (dst.stat().st_ino, dst.stat().st_mtime_ns) != mark
+    if recut:   # its preview is made again from the new cut, and a re-rendered Short's cover drawn
+        print(f"  {sdir.name}/{key}: cut again: something it is made from changed since the retake "
+              f"(its layout, captions, music fixes or the cut settings)", flush=True)
+        return "cut again from the old points (its settings changed since the retake)"
     extra = [("preview", sdir / "review" / f"{key}.mp4")]
     if st["kind"] == "short":   # a pick's cover is put back by cover_restore, with its thumbnails entry
         extra.append(("cover", dst.with_suffix(".jpg")))
@@ -1145,16 +1163,6 @@ def restore_cut(cfg: dict, sdir: Path, key: str, st: dict, kept: dict) -> str | 
         if kept.get(name) and (sdir / kept[name]).is_file():
             keep_file(sdir / kept[name], to, link=name == "preview")
             os.utime(to, (t, t))   # no older than the video: the preview stands (review.current_preview)
-    mark = (dst.stat().st_ino, dst.stat().st_mtime_ns)
-    if st["kind"] == "short":
-        recut = bool(shorts.run(sdir, cfg, ids=[short_key(st).split("_")[0]]))
-    else:
-        cut_picks(sdir, cfg, ids=[st["id"]])
-        recut = not dst.is_file() or (dst.stat().st_ino, dst.stat().st_mtime_ns) != mark
-    if recut:
-        print(f"  {sdir.name}/{key}: cut again: something it is made from changed since the retake "
-              f"(its layout, captions, music fixes or the cut settings)", flush=True)
-        return "cut again from the old points (its settings changed since the retake)"
     return "the kept video put back (no new encode)"
 
 
@@ -1204,7 +1212,10 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
     old = None
     restored = None
     if p.get("cut_restore") and st["kind"] in ("pick", "short"):   # an Undo (#508)
-        old = window(sdir, st)
+        try:   # the cut as the retake left it, for the "cut a -> b" line
+            old = window(sdir, st)
+        except (KeyError, StopIteration, TypeError):
+            old = None
         try:
             restored = restore_cut(cfg, sdir, key, st, p["cut_restore"])
         except OSError as e:   # the share refused a copy: cut again, as before
@@ -1233,8 +1244,7 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
                         f"({b - a:.0f} s)")
     if restored:
         done.append(restored)
-        if key not in videos:
-            videos.append(key)
+        videos.append(key)
     if p.get("music"):
         done_m, videos_m = recut_music(cfg, sdir, p["music"])
         done += done_m
@@ -1289,7 +1299,7 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
         done.append(f"thumbnail words {th['text']!r}")
     if st["kind"] == "short" and th.get("clip") and (th.get("redo") or th.get("text")):
         done += short_cover(cfg, sdir, st, th, who)
-    return done, videos
+    return done, list(dict.fromkeys(videos))   # a trim and a layout (or a restore) both name the item
 
 
 def restore_cover(sdir: Path, st: dict, kept: dict) -> None:

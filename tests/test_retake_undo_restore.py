@@ -114,6 +114,46 @@ def test_an_undo_after_the_settings_changed_cuts_again(sdir, monkeypatch, capsys
     assert "cut again from the old points (its settings changed since the retake)" in done
     assert (d / "shorts/v01_t12_x.mp4").read_bytes() == b"short v3"
     assert "changed since the retake" in capsys.readouterr().out
+    # the old preview and cover aren't put back over a new cut: the preview is made again from it
+    assert (d / "review/v01_t12.mp4").read_bytes() == b"short preview v2"
+
+
+def test_a_choice_made_since_the_retake_stands(sdir, monkeypatch):
+    cfg, d = sdir
+    p = short_retake(d)
+    with jsonstate.update(d / "shorts.json", {}) as data:
+        data["v01_t12"]["tighten"] = False   # clippa shorts --no-tighten, after the retake
+    monkeypatch.setattr(shorts, "run", lambda sdir, cfg, ids, **k: [])
+    retake.apply(cfg, d, "v01_t12", SHORT, p, "Brandon")
+    assert jsonstate.read(d / "shorts.json", {})["v01_t12"] == {**ENTRY, "tighten": False}
+
+
+def test_a_layout_only_undo_puts_the_kept_short_back(sdir, monkeypatch):
+    cfg, d = sdir
+    b = keep(d, "v01_t12", SHORT)
+    retaken(d, "shorts/v01_t12_x.mp4", b"short v2 cams")
+    with jsonstate.update(d / "shorts.json", {}) as data:
+        data["v01_t12"].update(layout="cams", layout_by="retake", sig="cccc")
+        data["v01_t12"].pop("scenes")
+    p = undo_of(d, "v01_t12", SHORT, b, {"layout": "cams"})
+    assert p["layout_restore"] and p["cut_restore"] and not p["trim"]
+    runs = []
+    monkeypatch.setattr(shorts, "run", lambda sdir, cfg, ids, **k: runs.append(ids) or [])
+    done, videos = retake.apply(cfg, d, "v01_t12", SHORT, p, "Brandon")
+    assert runs == [["v01"], ["v01"]] and videos == ["v01_t12"]   # both runs keep the video
+    assert done == ["the kept video put back (no new encode)", "layout back to cams 0:00 > watch 0:30"]
+    assert (d / "shorts/v01_t12_x.mp4").read_bytes() == b"short v1"
+    assert jsonstate.read(d / "shorts.json", {})["v01_t12"] == ENTRY
+
+
+def test_a_share_that_cant_link_keeps_no_cut(sdir, monkeypatch):
+    cfg, d = sdir
+
+    def no_link(*a):
+        raise OSError("not supported")
+    monkeypatch.setattr(os, "link", no_link)
+    b = keep(d, "v01_t12", SHORT)
+    assert "cut" not in b and b.get("cover")   # no copy of the whole video; the rest is kept as before
 
 
 def test_an_undo_whose_kept_cut_is_gone_cuts_again(sdir, monkeypatch):
@@ -193,8 +233,7 @@ def test_an_undo_kept_before_508_cuts_again(sdir):
     assert "cut_restore" not in undo_of(d, "v01_t12", SHORT, b, {"trim": {"start_s": 106.0, "end_s": 143.1}})
 
 
-def test_hard_links_are_used_where_the_share_allows(sdir):
+def test_the_cut_is_kept_by_a_hard_link(sdir):
     cfg, d = sdir
     b = keep(d, "v01_t12", SHORT)
-    same = os.stat(d / b["cut"]["video"]).st_ino == os.stat(d / "shorts/v01_t12_x.mp4").st_ino
-    assert same or os.name == "nt"   # a Windows share may copy
+    assert os.path.samefile(d / b["cut"]["video"], d / "shorts/v01_t12_x.mp4")
