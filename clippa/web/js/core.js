@@ -35,7 +35,10 @@ function toast(msg, err, undoId, go) { const t = document.createElement("div"); 
   if (undoId) { const b = document.createElement("button"); b.className = "btn"; b.textContent = "Undo"; b.onclick = () => { t.remove(); undo(undoId); }; t.appendChild(b); }
   else if (err && /serve log/.test(msg)) { const b = document.createElement("button"); b.className = "btn"; b.textContent = "Log"; b.onclick = () => { t.remove(); showLog({ which: "serve", q: "", bad: true }); }; t.appendChild(b); }
   document.querySelectorAll(".toast").forEach(o => o.remove());
-  document.body.appendChild(t); setTimeout(() => t.remove(), undoId || go ? 10000 : err ? 7000 : 3500); }
+  // inside the open dialog if there is one: the page behind a modal one is inert, so a toast there
+  // can't be clicked (#511); a dialog that closes hands it back to the page (toastsOut)
+  ([...document.querySelectorAll("dialog[open]")].pop() || document.body).appendChild(t); setTimeout(() => t.remove(), undoId || go ? 10000 : err ? 7000 : 3500); }
+document.addEventListener("close", e => { if (e.target.matches?.("dialog")) e.target.querySelectorAll(".toast").forEach(t => document.body.appendChild(t)); }, true);  // toastsOut: close doesn't bubble, so capture
 async function api(path, body) {
   // A read gives up after 2 min, so a hung one can't hold the timer's refresh (pollRefresh) for good.
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }

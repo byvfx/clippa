@@ -13,12 +13,12 @@ async function act(ref, action, extra = {}) {  // true when done, false when it 
     if (i >= 0) { STATE.items[i] = { ...STATE.items[i], ...r.row }; MUTATED++; }
     if (OPEN === ref) rebase(action, extra);
     // r.word: the server's word for it, the same the bot and Clippa chat say (#499)
-    // #511: a retake note's item leaves this list, and its plan comes to the Retakes tab a minute later
-    const planning = action === "changes" && STATE.retake_cost?.auto;
-    toast(`${r.word || "Done"}: ${ref.split("/")[1].split("_")[0]}${r.note ? " — " + r.note : ""}`
-      + (planning ? (STATE.retake_cost?.confirm ? ". Clippa is planning it: the plan shows under Retakes in a minute or so, for your answer"
-        : ". Clippa is making the retake: it shows under Retakes") : ""), false, r.undo,
-      planning ? ["Retakes", () => { goPage("queue"); TAB = "retakes"; SEL = null; renderQueue(); }] : null);
+    // #511: a retake note's item leaves this list, and its plan comes to the Retakes tab (r.goto);
+    // the server words it by the stream's own [retake] confirm
+    toast(`${r.word || "Done"}: ${ref.split("/")[1].split("_")[0]}${r.note ? " — " + r.note : ""}`, false, r.undo,
+      r.goto === "retakes" ? ["Retakes", () => {
+        if ($("#modal").open) { closeModal(); if ($("#modal").open) return; }  // kept open for unsaved edits
+        goPage("queue"); TAB = "retakes"; SEL = null; renderQueue(); }] : null);
     if (OPEN === ref) fillModalState(STATE.items.find(x => x.ref === ref));
     refresh();
     return true;

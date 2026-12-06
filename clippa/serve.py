@@ -114,26 +114,46 @@ def last_reason(lines: list[str]) -> str:
     return real[-1] if real else ""
 
 
-def exit_words(code: int) -> str:
-    """'failed (exit 2)', or for a job a signal ended: 'was stopped (SIGTERM)', 'was killed (SIGKILL)'."""
+# A job ended by SIGTERM through cli.stop_on_sigterm (#515) exits 128 + 15 rather than -15
+HANDLED_SIGTERM = 128 + 15
+# what most likely sent each signal; any other one (SIGSEGV, SIGABRT) is the job crashing
+SIGNAL_CAUSES = {"SIGTERM": "a stop by hand or a restart",
+                 "SIGKILL": "a stop by hand, a restart, or the system running out of memory"}
+
+
+def signal_name(code: int) -> str | None:
+    """The signal that ended a job, from its exit code, or None for an ordinary exit."""
+    if code == HANDLED_SIGTERM:
+        return "SIGTERM"
     if code >= 0:
-        return f"failed (exit {code})"
+        return None
     try:
-        sig = signal.Signals(-code).name
+        return signal.Signals(-code).name
     except ValueError:   # Windows has no SIGKILL; the services run on Linux, the tests on both
-        sig = {9: "SIGKILL"}.get(-code, f"signal {-code}")
-    return f"was {'killed' if sig == 'SIGKILL' else 'stopped'} ({sig})"
+        return {9: "SIGKILL"}.get(-code, f"signal {-code}")
+
+
+def exit_words(code: int) -> str:
+    """'failed (exit 2)', or for a job a signal ended: 'was stopped (SIGTERM)', 'was killed
+    (SIGKILL)', 'was ended (SIGSEGV)'."""
+    sig = signal_name(code)
+    if sig is None:
+        return f"failed (exit {code})"
+    verb = {"SIGTERM": "stopped", "SIGKILL": "killed"}.get(sig, "ended")
+    return f"was {verb} ({sig})"
 
 
 def failure_text(args: list[str], code: int, last: str) -> str:
-    """The failure DM: what failed and why; a stopped job says so, and where it had got to."""
+    """The failure DM: what failed and why; a job a signal ended says so, what most likely sent
+    it, and where it had got to."""
     cmd = f"`clippa {' '.join(args)}`"
-    if code < 0:
-        who = "a stop by hand, a restart, or the system running out of memory" if "SIGKILL" in exit_words(code) \
-            else "a stop by hand or a restart"
-        return (f"{cmd} {exit_words(code)} before it finished: something outside it ended it ({who}), not an "
-                "error of its own." + (f" It had got to: {last[:300]}" if last else ""))
-    return f"{cmd} {exit_words(code)}: {last[:400]}" if last else f"{cmd} {exit_words(code)}, with no output"
+    sig = signal_name(code)
+    if sig is None:
+        return f"{cmd} {exit_words(code)}: {last[:400]}" if last else f"{cmd} {exit_words(code)}, with no output"
+    cause = SIGNAL_CAUSES.get(sig)
+    why = (f"a signal ended it, not an error of its own; most likely {cause}." if cause
+           else "a signal ended it, which usually means it crashed.")
+    return f"{cmd} {exit_words(code)} before it finished: {why}" + (f" It had got to: {last[:300]}" if last else "")
 
 
 class Job(NamedTuple):
@@ -275,7 +295,7 @@ class Serve:
                 # Keyed on the last line too, verbatim (item keys carry their digits), so a
                 # different item failing the next hour isn't swallowed by this one's cooldown;
                 # a stopped job on how it was stopped (its last line is wherever it got to).
-                why = exit_words(proc.returncode) if proc.returncode < 0 else last[:160]
+                why = exit_words(proc.returncode) if signal_name(proc.returncode) else last[:160]
                 alerts.send(self.cfg, "upload" if name in ("upload", "tiktok", "x") else "failure",
                             failure_text(args, proc.returncode, last), key=f"bg:{' '.join(args)}:{why}")
             return proc.returncode
