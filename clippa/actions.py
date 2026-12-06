@@ -45,6 +45,7 @@ from . import jsonstate, review, review_check
 from .config import base, for_stream, stream_dir
 from .errors import ClipperError
 from .schedule import truthy
+from .states import Decision
 from .timefmt import length
 
 OPEN = ("pending", "changes_requested")  # decisions still waiting on you
@@ -167,15 +168,24 @@ def restore(cfg: dict, item: Item, status_short: str, who: str = "") -> dict:
     """Put the task back to an earlier status (the war room's undo). The comment is a
     Clippa note, so the decision's reason stays the earlier comment (a retake isn't
     planned again, a reject keeps its scoring example)."""
-    _touched(item, "undo", who)
+    # back to approved (or done): a reject, send-back or reopen taken back, which review_auto
+    # stops counting against an automatic approval; noted once Kitsu has it, since it clears
+    back = review.DECISIONS.get(status_short) == Decision.APPROVED
+    _touched(item, "undo back" if back else "undo", who)   # a person's from now on, before Kitsu
     _status(cfg, item, status_short, f"{review.NOTE_PREFIX} Undo: back to {status_short}{_by(who)}")
+    if back:
+        _touched(item, "undo to approved", who)
     return refresh(cfg, item)
 
 
 def hold(cfg: dict, item: Item, on: bool = True, who: str = "") -> dict:
-    _touched(item, "hold", who)
+    # a person's from now on before Kitsu sees the release (Copilot on #520: else approve_due could
+    # approve it in between); the hold taken back only once Kitsu has it, since that clears
+    _touched(item, "hold" if on else "release", who)
     _columns(cfg, item, {"Hold": "true" if on else "false"},
              f"Hold {'on' if on else 'off'}{_by(who)}")
+    if not on:
+        _touched(item, "unhold", who)
     return refresh(cfg, item)
 
 

@@ -15,7 +15,9 @@ auto.json per stream, {key: {...}}:
     out, out_at  why it waits for a person now, for good
     claimed_at   an approval was sent to Kitsu and its answer never came back (a timeout): if
                  Kitsu took it, the next pass counts it as automatic (approved_at), not a person's
-    approved_at  when it approved itself; undone: what a person did to it after that
+    approved_at  when it approved itself; undoes: the actions in UNDOES a person took after that
+                 ("<action> by <who>") that nothing in CLEARS took back (an undo to approved, a
+                 release); undone, undone_at: the first of them, which the audit and the checkup count
 """
 
 from __future__ import annotations
@@ -55,18 +57,54 @@ def now_iso(now: datetime | None = None) -> str:
     return (now or datetime.now(UTC)).isoformat(timespec="seconds")
 
 
+# The actions that take an automatic approval back (the audit and the checkup count them); a
+# pin, an edit or new music leaves the approval standing.
+UNDOES = ("reject", "changes", "reopen", "undo", "hold")
+# What takes those back: the war room's undo to approved (or done) a reject, send-back, reopen
+# or undo, which leaves a hold as it was; a release (hold off) a hold.
+CLEARS = {"undo to approved": ("reject", "changes", "reopen", "undo"), "unhold": ("hold",)}
+
+
+# A retake plan that cut nothing (waiting, being replanned, cancelled, declined): no re-cut.
+UNCUT = ("proposed", "replan", "cancelled", "unsupported")
+
+
+def _undoes(why: str) -> bool:
+    """An auto.json "undone" ("<action> by <who>") names an action that takes it back."""
+    return why.split(" by ", 1)[0] in UNDOES
+
+
+def _standing(e: dict, what: str, why: str) -> None:
+    """Keep e["undoes"], every action in UNDOES since it approved itself that nothing has taken
+    back, and e["undone"] (what the audit and the checkup read) as the first of them. An older
+    touch() kept only `undone`, a pin or an edit among them: that one counts only if it undoes."""
+    old = e.get("undone") or ""
+    undoes = e.get("undoes", [old] if _undoes(old) else [])
+    if what in UNDOES:
+        undoes = [*undoes, why]
+    elif what in CLEARS:
+        undoes = [u for u in undoes if u.split(" by ", 1)[0] not in CLEARS[what]]
+    else:
+        return
+    e["undoes"] = undoes
+    if not undoes:
+        e.pop("undone", None)   # each one taken back: the approval stands again
+        e.pop("undone_at", None)
+    elif undoes[0] != old:
+        e["undone"], e["undone_at"] = undoes[0], now_iso()
+
+
 def touch(sdir: Path, key: str, what: str, who: str = "") -> None:
     """A person acted on the item (actions.py calls this for every action but an automatic
-    approval): it waits for a person from now on, or, approved automatically already, the
-    approval was undone by hand (the audit counts those)."""
+    approval): it waits for a person from now on, or, approved automatically already and the
+    action one of UNDOES, the approval was undone by hand (the audit counts those)."""
     if who == WHO:
         return
     why = f"{what} by {who}" if who else what
     with jsonstate.update(path(sdir), {}) as state:
         e = state.setdefault(key, {})
-        if e.get("approved_at") and what != "approve":
-            e.setdefault("undone", why)
-            e.setdefault("undone_at", now_iso())
+        if e.get("approved_at"):
+            _standing(e, what, why)
         if not e.get("out") and not (e.get("approved_at") and what == "approve"):
             e["out"], e["out_at"] = why, now_iso()   # for good, a later re-render included
 
@@ -478,13 +516,16 @@ def history(cfg: dict) -> list[dict]:
             r = decisions.get(key) or {}
             dec = r.get("decision") or "approved"
             undone = e.get("undone") or ""
+            if not _undoes(undone):   # a pin or an edit an older touch() recorded
+                undone = ""
             if not undone and e.get("approved_at"):   # its decision now (a re-render resets it)
                 undone = {"approved": "", "pending": "reopened",
                           "changes_requested": "sent back for changes"}.get(dec, dec)
                 if not undone and is_held(r.get("fields") or {}):
                     undone = "held"   # a hold set in Kitsu, which leaves the decision approved
             since = _when(at) or datetime.min.replace(tzinfo=UTC)
-            if not undone and any((_when(h.get("at")) or since) > since for h in retakes.get(key) or []):
+            if not undone and any((_when(h.get("at")) or since) > since for h in retakes.get(key) or []
+                                  if h.get("result") not in UNCUT):
                 undone = "re-cut after a note"
             out.append({"stream": sdir.name, "key": key, "at": at, "undone": undone})
     return out

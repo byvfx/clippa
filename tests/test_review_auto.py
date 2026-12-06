@@ -228,6 +228,84 @@ def test_history_and_the_checkup_finding(cfg, tmp_path):
     assert "was then rejected" in found[2]["text"]
 
 
+def test_a_pin_or_an_edit_doesnt_undo_an_automatic_approval(cfg, tmp_path):
+    from clippa import checkup
+
+    sd = fake(cfg, tmp_path)
+    at = datetime.now(UTC) - timedelta(days=1)
+    jsonstate.write(review_auto.path(sd), {"v01_t1": {"approved_at": at.isoformat()},     # an older touch():
+                                           "v02_t2": {"approved_at": at.isoformat(), "undone": "pin by Someone"}})
+    with jsonstate.update(sd / "review.json", {}) as rv:
+        rv["v01_t1"]["decision"] = rv["v02_t2"]["decision"] = "approved"
+    review_auto.touch(sd, "v01_t1", "pin", "Someone")
+    review_auto.touch(sd, "v01_t1", "edit", "Someone")
+    e = review_auto.load(sd)["v01_t1"]
+    assert "undone" not in e and e["out"] == "pin by Someone"                  # still a person's from now on
+    assert {h["key"]: h["undone"] for h in review_auto.history(cfg)} == {"v01_t1": "", "v02_t2": ""}
+    assert checkup.check_auto(cfg, datetime.now(UTC)) == []
+    review_auto.touch(sd, "v01_t1", "hold", "Someone")
+    assert [f["key"] for f in checkup.check_auto(cfg, datetime.now(UTC))] == ["auto:kick-9/v01_t1"]
+    # Copilot on #520: an older touch()'s "pin by" gives way to a real undo, which then stays
+    review_auto.touch(sd, "v02_t2", "reject", "Other")
+    review_auto.touch(sd, "v02_t2", "hold", "Someone")
+    assert review_auto.load(sd)["v02_t2"]["undone"] == "reject by Other"
+    assert {f["key"] for f in checkup.check_auto(cfg, datetime.now(UTC))} == {"auto:kick-9/v01_t1", "auto:kick-9/v02_t2"}
+
+
+def test_a_mistake_taken_back_isnt_an_undone_approval(cfg, tmp_path):
+    # #520 review: releasing a hold, or the war room's undo of a reject back to approved, leaves
+    # the automatic approval standing; the checkup said "was then reject by" for 14 days
+    from clippa import checkup
+
+    sd = fake(cfg, tmp_path)
+    at = datetime.now(UTC) - timedelta(days=1)
+    jsonstate.write(review_auto.path(sd), {"v01_t1": {"approved_at": at.isoformat()},
+                                           "v02_t2": {"approved_at": at.isoformat()}})
+    with jsonstate.update(sd / "review.json", {}) as rv:
+        rv["v01_t1"]["decision"] = rv["v02_t2"]["decision"] = "approved"
+    review_auto.touch(sd, "v01_t1", "unhold", "A")                  # a release alone undoes nothing
+    review_auto.touch(sd, "v02_t2", "reject", "A")
+    review_auto.touch(sd, "v02_t2", "undo to approved", "A")        # the war room's undo of it
+    state = review_auto.load(sd)
+    assert "undone" not in state["v01_t1"] and "undone" not in state["v02_t2"]
+    assert checkup.check_auto(cfg, datetime.now(UTC)) == []
+    review_auto.touch(sd, "v01_t1", "hold", "A")
+    review_auto.touch(sd, "v02_t2", "reject", "A")
+    review_auto.touch(sd, "v01_t1", "unhold", "A")                  # the hold released: it stands again
+    review_auto.touch(sd, "v02_t2", "unhold", "A")                  # a release doesn't clear a reject
+    state = review_auto.load(sd)
+    assert "undone" not in state["v01_t1"] and state["v02_t2"]["undone"] == "reject by A"
+    review_auto.touch(sd, "v02_t2", "undo", "A")                    # an undo to anything else keeps it
+    assert review_auto.load(sd)["v02_t2"]["undone"] == "reject by A"
+    # each one is kept: a release takes back the hold, not a reopen after it; an undo to approved
+    # leaves a hold that is still on
+    review_auto.touch(sd, "v01_t1", "hold", "A")
+    review_auto.touch(sd, "v01_t1", "reopen", "B")
+    review_auto.touch(sd, "v01_t1", "unhold", "A")
+    assert review_auto.load(sd)["v01_t1"]["undone"] == "reopen by B"
+    review_auto.touch(sd, "v01_t1", "hold", "A")
+    review_auto.touch(sd, "v01_t1", "undo to approved", "A")
+    assert review_auto.load(sd)["v01_t1"]["undoes"] == ["hold by A"]
+
+
+def test_a_retake_plan_that_cut_nothing_isnt_a_recut(cfg, tmp_path):
+    # Copilot on #520: a cancelled plan, then the send-back undone to approved, left a finding
+    from clippa import checkup
+
+    sd = fake(cfg, tmp_path)
+    at = datetime.now(UTC) - timedelta(days=1)
+    later = (at + timedelta(hours=1)).isoformat()
+    jsonstate.write(review_auto.path(sd), {"v01_t1": {"approved_at": at.isoformat()}})
+    with jsonstate.update(sd / "review.json", {}) as rv:
+        rv["v01_t1"]["decision"] = "approved"
+    jsonstate.write(sd / "retakes.json", {"v01_t1": [{"at": later, "result": "cancelled"}]})
+    review_auto.touch(sd, "v01_t1", "changes", "A")
+    review_auto.touch(sd, "v01_t1", "undo to approved", "A")
+    assert checkup.check_auto(cfg, datetime.now(UTC)) == []
+    jsonstate.write(sd / "retakes.json", {"v01_t1": [{"at": later, "result": "applied"}]})
+    assert [h["undone"] for h in review_auto.history(cfg)] == ["re-cut after a note"]
+
+
 def test_the_card_says_when_it_approves_itself():
     from clippa import notify
 
