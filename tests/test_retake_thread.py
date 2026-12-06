@@ -177,15 +177,28 @@ def test_a_waiting_plan_keeps_its_discord_link(stream, monkeypatch):
 
 def test_the_war_room_links_a_plan_or_the_newest_applied_retakes_card(stream):
     cfg, _ = stream
-    dstate = {"thread_id": "T1", "messages": {"v06_w11": {"id": "m5"}}}
+    dstate = {"thread_id": "T1", "messages": {"v06_w11": {"id": "m5", "revision": 5}}}
     plan = {"result": "proposed", "discord_url": "https://discord.com/channels/G1/T1/m2"}
     assert data.retake_link(cfg, dstate, "v06_w11", plan, newest=True) == plan["discord_url"]
-    applied = {"result": "applied"}
+    applied = {"result": "applied", "revision": 5}
+    # Discord was off when it went to Kitsu: the card there is the one before (Copilot on #523)
+    assert data.retake_link(cfg, dstate, "v06_w11", {**applied, "revision": 6}, newest=True) == ""
     assert data.retake_link(cfg, dstate, "v06_w11", applied, newest=True) == "https://discord.com/channels/G1/T1/m5"
     assert data.retake_link(cfg, dstate, "v06_w11", applied, newest=False) == ""   # its card was replaced since
-    pending = {"result": "applied", "publish": "pending"}   # its card isn't posted yet: m5 is the old one
+    pending = {"result": "applied", "publish": "pending"}   # not published yet (no revision): m5 is an old one
     assert data.retake_link(cfg, dstate, "v06_w11", pending, newest=True) == ""
     assert data.retake_link(cfg, {}, "v06_w11", applied, newest=True) == ""
     assert data.retake_link(cfg, dstate, "v06_w11", {"result": "cancelled"}, newest=True) == ""
     cfg["discord"]["guild_id"] = ""
     assert data.retake_link(cfg, dstate, "v06_w11", applied, newest=True) == ""
+
+
+def test_the_war_room_links_with_the_streams_own_guild(stream):
+    cfg, sdir = stream   # a show or stream override of [discord] guild_id (Copilot on #523)
+    cfg["discord"]["guild_id"] = ""
+    (sdir / "config.toml").write_text('[discord]\nguild_id = "G2"\n', encoding="utf-8")
+    jsonstate.write(sdir / "discord.json", {"thread_id": "T1", "messages": {"v06_w11": {"id": "m5", "revision": 5}}})
+    jsonstate.write(sdir / "retakes.json", {"v06_w11": [{"comment_id": "n1", "comment": "c", "at": "2026-12-05",
+                                                         "result": "applied", "revision": 5, "plan": {}}]})
+    (got,) = data.all_retakes(cfg)
+    assert got["discord_url"] == "https://discord.com/channels/G2/T1/m5"

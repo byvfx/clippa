@@ -1488,6 +1488,7 @@ def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | N
     channel also gets a one-line link to the message (notify.point_to, #509)."""
     from . import actions, notify
 
+    cfg = for_stream(cfg, sdir)   # its show's [discord] settings, guild_id for the link
     if not cfg["discord"]["enabled"] or not cfg["discord"]["review_channel_id"]:
         return ""
     api = notify.Rest(cfg)

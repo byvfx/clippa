@@ -221,6 +221,7 @@ def all_retakes(cfg: dict) -> list[dict]:
     out = []
     for p in cfg["paths"]["streams"].glob("*/retakes.json"):
         dstate = jsonstate.read_or(p.parent / "discord.json", {}) or {}
+        scfg = _stream_cfg(cfg, p.parent)   # its show's or its own [discord] guild_id (Copilot on #523)
         for key, hs in jsonstate.read_or(p, {}).items():
             last = retake_mod.last_undoable(hs)
             for h in hs:
@@ -242,17 +243,25 @@ def all_retakes(cfg: dict) -> list[dict]:
                             if h.get("preview") and h.get("result") in retake_mod.OPEN else "",
                             "can_undo": last is h, "undone": bool(h.get("undone_by")),
                             "undo_of": bool(h.get("undo_of")),
-                            "discord_url": retake_link(cfg, dstate, key, h, h is hs[-1])})
+                            "discord_url": retake_link(scfg, dstate, key, h, h is hs[-1])})
     return sorted(out, key=lambda h: h["at"], reverse=True)
+
+def _stream_cfg(cfg: dict, sdir: Path) -> dict:
+    try:
+        return for_stream(cfg, sdir)
+    except Exception:  # noqa: BLE001 - a bad config.toml: the base config, as _show_name
+        return cfg
 
 def retake_link(cfg: dict, dstate: dict, key: str, h: dict, newest: bool) -> str:
     """Where a retake is on Discord (#509): a waiting plan's message, or the newest applied
-    retake's card (the item's card in discord.json) once it is posted; "" for anything else."""
+    retake's card: the item's card in discord.json once it is of the revision the retake made
+    (publish_retake records it; before that, or with Discord off then, the card there is an
+    older one); "" for anything else. cfg: the stream's (for_stream), for its [discord] guild_id."""
     if h.get("result") in retake_mod.OPEN:
         return h.get("discord_url") or ""
     card = (dstate.get("messages") or {}).get(key) or {}
-    if (newest and h.get("result") == "applied" and h.get("publish") != "pending"   # else the old card
-            and dstate.get("thread_id") and card.get("id")):
+    if (newest and h.get("result") == "applied" and dstate.get("thread_id") and card.get("id")
+            and h.get("revision") is not None and card.get("revision") == h["revision"]):
         return notify.message_link(cfg, str(dstate["thread_id"]), str(card["id"]))
     return ""
 
