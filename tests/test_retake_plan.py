@@ -490,7 +490,7 @@ def test_an_answer_given_while_a_run_goes_is_made_by_it(stream, monkeypatch):
     cfg, sdir, seen = stream
     retake.process(cfg, sdir, KEY, "start later", "n1")
     monkeypatch.setattr(retake, "unpublished", lambda cfg: [1])   # something to do: finishing a publish
-    monkeypatch.setattr(retake, "finish_pending", lambda cfg: retake.answer(cfg, sdir, KEY, "apply", "Brandon"))
+    monkeypatch.setattr(retake, "finish_pending", lambda cfg, lock=None: retake.answer(cfg, sdir, KEY, "apply", "Brandon"))
     retake.run(cfg, sync=False)   # the answer came after the run read what waits
     assert entries(sdir)[0]["result"] == "applied" and seen["published"] == [KEY]
 

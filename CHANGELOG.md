@@ -12,6 +12,13 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-05: The war room shows **Reopen** on a rejected item, beside Approve, to send it back to waiting
+  for review (only approved items had it; <kbd>U</kbd> works on both now) (#510).
+- 12-05: A retake run that was killed no longer blocks every retake for an hour. Its lock is taken over
+  at once when the run was in the same container and its process is gone, and otherwise after ten
+  minutes, since a running retake now touches it every minute. "Another clippa retake is running" says
+  which machine and process holds it and since when, and `clippa retake` lets go of the lock when it
+  is stopped (#515).
 - 12-05: Pinning a publish time (or editing the title, cover text or music) of an item that approved
   itself no longer counts as undoing its approval: the checkup and the weekly audit name only a
   reject, a reopen, a hold, an undo or a send-back, as the Review page says. A hold released, or a

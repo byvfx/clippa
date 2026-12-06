@@ -6,6 +6,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const ic = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const KIND = { pick: "Clip", short: "Short", segment: "Segment", compilation: "Comp" };
 const DEC = { pending: "waiting", changes_requested: "changes", approved: "approved", rejected: "rejected" };
+const REOPENS = d => d === "approved" || d === "rejected";   // back to waiting (#510); a retake note has its own Cancel
 let STATE = null, TAB = "waiting", SHOW = "", KINDF = "", Q = "", BUSY = new Set(), OPEN = null;
 let ST = "", FROM = "", TO = "", SORT = "", THITS = {}, THQ = "", PICK = new Set(), LASTPICK = null;
 let GROUP = "", FOLDED = new Set();  // #325: the queue one stream at a time; streams folded (open, on a phone)
@@ -484,7 +485,7 @@ function card(i) {
     </div>
     <div class="acts">
       <label class="pickl" title="Select (shift-click: a range)"><input type="checkbox" aria-label="Select" data-pick="${esc(i.ref)}" ${PICK.has(i.ref) ? "checked" : ""}></label>
-      ${i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${esc(i.ref)}" title="Approve (A)">${ic("check")}Approve</button>` : `<button class="btn" data-act="reopen" data-ref="${esc(i.ref)}" title="Reopen (U)">${ic("reopen")}Reopen</button>`}
+      ${i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${esc(i.ref)}" title="Approve (A)">${ic("check")}Approve</button>` : ""}${REOPENS(i.decision) ? `<button class="btn" data-act="reopen" data-ref="${esc(i.ref)}" title="Reopen: back to waiting for review (U)">${ic("reopen")}Reopen</button>` : ""}
       <button class="btn warn" data-act="changes" data-ref="${esc(i.ref)}" title="A retake note (C)">${ic("edit")}Changes</button>
       <button class="btn bad" data-act="reject" data-ref="${esc(i.ref)}" title="Reject (R)" aria-label="Reject">${ic("close")}</button>
     </div></div>`;
