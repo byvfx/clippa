@@ -674,3 +674,18 @@ def test_the_toast_word_is_the_bots_and_chats(defaults, tmp_path, monkeypatch):
     assert wr.do_action(defaults, {"ref": "kick-1/s02", "action": "changes"})["word"] == "Sent back for a retake"
     out = wr.do_bulk(defaults, {"refs": ["kick-1/s02"], "action": "hold", "on": False})
     assert out["done"] == 1 and out["word"] == "Released"
+
+
+def test_a_retake_note_says_where_it_goes_by_the_streams_confirm(defaults, tmp_path, monkeypatch):
+    """#511 (#525 review): the toast's words follow the stream's own [retake] confirm, not the base's."""
+    from clippa.warroom import review as wr
+
+    sdir = tmp_path / "kick-1"
+    sdir.mkdir()
+    defaults["retake"]["confirm"] = True
+    assert "for your answer" in wr.retake_note(defaults, sdir, True)
+    (sdir / "config.toml").write_text("[retake]\nconfirm = false\n", encoding="utf-8")
+    off = wr.retake_note(defaults, sdir, False)
+    assert off.startswith("Clippa is making the retake") and off.endswith("(a retake run is going; this one is next)")
+    (sdir / "config.toml").write_text("[retake\n", encoding="utf-8")   # broken: the base's, not an error
+    assert "for your answer" in wr.retake_note(defaults, sdir, True)

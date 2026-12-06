@@ -17,7 +17,7 @@ from .. import actions, jsonstate, review, schedule
 from ..config import for_stream
 from ..errors import ClipperError
 from ..states import RELEASE_KIND
-from .data import all_rows, row_json
+from .data import _stream_cfg, all_rows, row_json
 from .state import HOOKS, LOCK, SYNC, SYNC_LOCK, WHO
 
 
@@ -151,12 +151,21 @@ def do_action(cfg: dict, body: dict) -> dict:
         row, note = actions.replan(cfg, item, action, _apply(cfg, item, action, body, WHO))
     uid = remember(cfg, action, f"{action} {item.short}",
                    [{"ref": item.ref, "before": before, "values": body.get("values") or {}}])
+    goto = ""
     if action == "changes" and cfg["retake"]["auto"]:
-        note = "Clippa is working on the retake" if start_retake(cfg) else \
-            "a retake run is going; this one is next"
-    # word: what the toast says, the bot's and chat's words (#499, actions.DONE_WORDS)
+        note, goto = retake_note(cfg, item.stream_dir, start_retake(cfg)), "retakes"
+    # word: what the toast says, the bot's and chat's words (#499, actions.DONE_WORDS);
+    # goto: the page the toast's button opens (#511: a retake note's plan comes to Retakes)
     return {"row": row_json(item.stream_dir, row), "note": note, "undo": uid,
-            "word": actions.done_word(action, row)}
+            "word": actions.done_word(action, row), "goto": goto}
+
+
+def retake_note(cfg: dict, sdir, started: bool) -> str:
+    """#511: where a retake note goes next, by the stream's own [retake] confirm (a show or the
+    stream may turn it off), which is the one `clippa retake` goes by."""
+    note = ("Clippa is planning it: the plan shows under Retakes in a minute or so, for your answer"
+            if _stream_cfg(cfg, sdir)["retake"]["confirm"] else "Clippa is making the retake: it shows under Retakes")
+    return note + ("" if started else " (a retake run is going; this one is next)")
 
 def retake_answer(cfg: dict, body: dict) -> dict:
     """#306: Apply / Change it / Cancel on an item's waiting retake plan."""

@@ -12,6 +12,13 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-05: After a retake note, the war room's toast says the plan shows under Retakes (with a
+  **Retakes** button), and the Retakes tab counts the plans waiting for an answer (#511).
+- 12-05: The war room's Hold button says **Hold** or **Release** on a phone too, in the hold's color while
+  held, and a release on a phone asks first (#512).
+- 12-05: A background job's failure DM gives its own last line, not the video driver's `libva info`
+  chatter, and a job that was stopped says "was stopped (SIGTERM)" rather than "failed (exit -15)" or
+  "failed (exit 143)", with what most likely stopped it (#513).
 - 12-05: A retake plan, or a card back for review, posted in an older stream's Discord thread also
   gets a one-line link to it in the review channel. The phone's Discord app no longer lists old
   threads, so the plan used to be reachable only by its direct link. The war room's retake links
