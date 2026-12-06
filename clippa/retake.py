@@ -33,6 +33,7 @@ isn't up yet is cut again, and it goes back for review the same way.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -1832,7 +1833,7 @@ class Lock:
     its lock was taken in the same pid space (the same container, or machine) and its pid is gone
     or now names a newer process (#515). Otherwise (another machine or container, a container
     restarted by a deploy, a lock from before #515) the lock is stale ten minutes after its last
-    touch. A run that hangs stops touching it an hour after its last progress, as before."""
+    touch. A run that hangs stops touching it an hour after its last progress, as before, until it moves on."""
 
     def __init__(self, cfg: dict):
         self.path = cfg["paths"]["streams"] / ".retake.lock"
@@ -1862,8 +1863,9 @@ class Lock:
         try:
             os.write(fd, self.token.encode())
         except OSError:
-            os.close(fd)
-            self.path.unlink(missing_ok=True)   # not an empty lock nobody owns
+            with contextlib.suppress(OSError):   # not an empty lock nobody owns; the write's error stands
+                os.close(fd)
+                self.path.unlink(missing_ok=True)
             raise
         os.close(fd)
         return True
@@ -1871,40 +1873,51 @@ class Lock:
     def _take(self) -> None:
         """Take the lock, or over a dead or stale one. Taking, judging, taking over and letting
         go all happen under `<lock>.lock` (jsonstate), so two runs can't both win and a takeover
-        never deletes a lock made since it was judged."""
+        never deletes a lock made since it was judged. That guard is held for milliseconds; one
+        left by a killed run is stale after jsonstate's two minutes."""
         try:
-            guard = jsonstate.locked(self.path)
-            guard.__enter__()
+            with jsonstate.locked(self.path):
+                self._take_guarded()
         except TimeoutError as e:
-            if e.errno is not None:   # the share timed out: say so, not "busy"
-                raise
+            if e.errno is not None:
+                raise ClipperError(f"retake lock: the streams share timed out ({e})") from None
             raise ClipperError("another clippa retake is running (taking the lock)") from None
-        try:
-            for _ in range(3):
-                if self._create():
-                    return
-                try:
-                    held = self.path.read_text(encoding="utf-8")
-                    age = time.time() - self.path.stat().st_mtime
-                except FileNotFoundError:   # let go just now: create it again
+        except PermissionError as e:   # Windows or the share: a file still being deleted
+            raise ClipperError(f"another clippa retake is running (its lock is busy: {e})") from None
+
+    def _take_guarded(self) -> None:
+        for _ in range(3):
+            if self._create():
+                return
+            try:
+                held = self.path.read_text(encoding="utf-8")
+                age = time.time() - self.path.stat().st_mtime
+            except FileNotFoundError:   # let go just now: create it again
+                continue
+            except OSError:             # being deleted on the share: still held
+                held, age = "", 0.0
+            dead = self.dead(held)
+            if age < LOCK_STALE_S and not dead:
+                raise ClipperError(f"another clippa retake is running{_holder(held)}")
+            try:   # a run before #515 takes and lets go without the guard
+                if self.path.read_text(encoding="utf-8") != held:
                     continue
-                except OSError:             # being deleted on the share: still held
-                    held, age = "", 0.0
-                dead = self.dead(held)
-                if age < LOCK_STALE_S and not dead:
-                    raise ClipperError(f"another clippa retake is running{_holder(held)}")
-                why = "ended without letting go" if dead else "has not touched it in over ten minutes"
-                print(f"retake: taking over the lock of a run that {why}{_holder(held)}")
-                self.path.unlink(missing_ok=True)
-            raise ClipperError("another clippa retake is running (it took the lock just now)")
-        finally:
-            guard.__exit__(None, None, None)
+            except FileNotFoundError:
+                continue
+            why = "ended without letting go" if dead else "has not touched it in over ten minutes"
+            print(f"retake: taking over the lock of a run that {why}{_holder(held)}")
+            self.path.unlink(missing_ok=True)
+        raise ClipperError("retake: could not take over the stale lock (it is still being deleted); try again")
 
     def __enter__(self):
         self._take()
-        self.progress = time.monotonic()
-        self._beat_thread = threading.Thread(target=self._beat, daemon=True, name="retake-lock")
-        self._beat_thread.start()
+        try:
+            self.progress = time.monotonic()
+            self._beat_thread = threading.Thread(target=self._beat, daemon=True, name="retake-lock")
+            self._beat_thread.start()
+        except BaseException:   # a SIGTERM just after the take: not a lock nobody owns
+            self.__exit__(None, None, None)
+            raise
         return self
 
     def ours(self) -> bool:
@@ -1948,9 +1961,15 @@ class Lock:
             self._beat_thread.join(timeout=5)
         try:  # only our own lock: one taken over as stale belongs to the newer run
             with jsonstate.locked(self.path, wait_s=10):
-                if self.path.read_text(encoding="utf-8") == self.token:
-                    self.path.unlink()
-        except (OSError, TimeoutError):
+                self._let_go()
+        except TimeoutError:   # a guard left by a killed run: let go without it
+            self._let_go()
+
+    def _let_go(self) -> None:
+        try:
+            if self.path.read_text(encoding="utf-8") == self.token:
+                self.path.unlink()
+        except OSError:
             pass   # left behind: stale in ten minutes, or at once in this pid space
 
 
