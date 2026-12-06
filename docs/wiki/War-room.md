@@ -101,12 +101,16 @@ low-res copies; until it's there, a desktop shows the video's frame and a phone 
 
 The tabs along the top are Waiting, Changes, Approved, Uploaded, Rejected, All and **Retakes**:
 the items with a retake, newest first, each card with its last note, when it ran, what it cost and
-what it did (the Retakes panel before 2026-11-18). A retake plan waiting for an answer shows on
+what it did (the Retakes panel before 2026-11-18). A retake note's item leaves the list it was in,
+and its plan arrives here a minute or so later: the toast says so, with a **Retakes** button, and the
+tab carries a count of the plans waiting for your answer. A retake plan waiting for an answer shows on
 its card and in the open item, with the replies so far: **Apply**, **Change it** (asks what it
 should do instead) and **Cancel** ([Review](Review#retake-plans)), and a trim's before/after video
 under it. An item's last retake has **Undo** (it puts back what the retake changed, as a new
 revision), and a rejected item whose reason reads like a fix has **Make it a retake** in its window.
 A rejected item has **Reopen** beside Approve, to send it back to waiting.
+**Hold** keeps an item out of the schedule; on a held item the same button reads **Release**, in the
+hold's color, and on a phone a release asks first.
 When Waiting is empty it says "Nothing
 waiting" and when the next upload goes out.
 

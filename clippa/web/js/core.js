@@ -29,12 +29,13 @@ function retakeOk(n) {
   if (!rc?.auto) return true;  // [retake] auto off: nothing runs from here
   return confirm(`This starts ${n} retake${n > 1 ? "s" : ""} (a model call each)${a != null ? `, about ${usd(a * n)}` : ""}. Go?`);
 }
-function toast(msg, err, undoId) { const t = document.createElement("div"); t.className = "toast" + (err ? " err" : ""); t.textContent = msg;
+function toast(msg, err, undoId, go) { const t = document.createElement("div"); t.className = "toast" + (err ? " err" : ""); t.textContent = msg;
   $("#announce").textContent = msg;  // a live region that is always there, so screen readers say it
+  if (go) { const b = document.createElement("button"); b.className = "btn"; b.textContent = go[0]; b.onclick = () => { t.remove(); go[1](); }; t.appendChild(b); }  // #511: where it went
   if (undoId) { const b = document.createElement("button"); b.className = "btn"; b.textContent = "Undo"; b.onclick = () => { t.remove(); undo(undoId); }; t.appendChild(b); }
   else if (err && /serve log/.test(msg)) { const b = document.createElement("button"); b.className = "btn"; b.textContent = "Log"; b.onclick = () => { t.remove(); showLog({ which: "serve", q: "", bad: true }); }; t.appendChild(b); }
   document.querySelectorAll(".toast").forEach(o => o.remove());
-  document.body.appendChild(t); setTimeout(() => t.remove(), undoId ? 10000 : err ? 7000 : 3500); }
+  document.body.appendChild(t); setTimeout(() => t.remove(), undoId || go ? 10000 : err ? 7000 : 3500); }
 async function api(path, body) {
   // A read gives up after 2 min, so a hung one can't hold the timer's refresh (pollRefresh) for good.
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
@@ -404,6 +405,9 @@ function grouped(items) {  // [stream, its items] in the queue's order: a stream
   for (const i of items) { if (!g.has(i.stream)) g.set(i.stream, []); g.get(i.stream).push(i); }
   return [...g];
 }
+// #511: plans waiting for an answer, a badge on the Retakes tab (the note's item leaves the list it was in)
+const plansWaiting = items => items.filter(i => RETAKEN.get(i.ref)?.result === "proposed").length;
+const askBadge = n => `<span class="ask"${n ? "" : " hidden"} title="Retake plans waiting for your answer">${n}</span>`;
 const TAB_LABEL = { waiting: "Waiting", changes: "Changes", approved: "Approved", live: "Uploaded", rejected: "Rejected", all: "All", retakes: "Retakes" };
 // Show, kind, status, order and dates sit behind one Filters button; what is on shows as chips.
 let FOPEN = false;
@@ -424,10 +428,12 @@ function renderQueue() {
     bar.querySelectorAll("[data-tab]").forEach(t => {
       t.classList.toggle("on", TAB === t.dataset.tab);
       t.querySelector(".n").textContent = base.filter(TABS[t.dataset.tab]).length;
+      const a = t.querySelector(".ask"), w = a ? plansWaiting(base) : 0;
+      if (a) { a.textContent = w; a.hidden = !w; }
     });
   } else {
     const chips = filterChips();
-    bar.innerHTML = `<span class="tabs">${Object.keys(TABS).map(t => `<button class="tab ${TAB === t ? "on" : ""}" data-tab="${t}">${TAB_LABEL[t]}<span class="n">${base.filter(TABS[t]).length}</span></button>`).join("")}</span>`
+    bar.innerHTML = `<span class="tabs">${Object.keys(TABS).map(t => `<button class="tab ${TAB === t ? "on" : ""}" data-tab="${t}">${TAB_LABEL[t]}<span class="n">${base.filter(TABS[t]).length}</span>${t === "retakes" ? askBadge(plansWaiting(base)) : ""}</button>`).join("")}</span>`
     + `<span class="sep"></span><button class="btn ${chips.length ? "on" : ""}" id="filterBtn" aria-expanded="${FOPEN}" aria-controls="filters">Filters${chips.length ? ` <b>${chips.length}</b>` : ""}</button>
        ${chips.map(([, k, label]) => `<button class="fchip" data-unfilter="${k}" title="Clear this filter">${esc(label)}${ic("close")}</button>`).join("")}
        <input class="search" id="q" aria-label="Search the queue" placeholder="Search titles, descriptions, transcripts… ( / )" value="${esc(Q)}">

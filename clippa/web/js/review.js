@@ -13,7 +13,11 @@ async function act(ref, action, extra = {}) {  // true when done, false when it 
     if (i >= 0) { STATE.items[i] = { ...STATE.items[i], ...r.row }; MUTATED++; }
     if (OPEN === ref) rebase(action, extra);
     // r.word: the server's word for it, the same the bot and Clippa chat say (#499)
-    toast(`${r.word || "Done"}: ${ref.split("/")[1].split("_")[0]}${r.note ? " — " + r.note : ""}`, false, r.undo);
+    // #511: a retake note's item leaves this list, and its plan comes to the Retakes tab a minute later
+    const planning = action === "changes" && STATE.retake_cost?.auto;
+    toast(`${r.word || "Done"}: ${ref.split("/")[1].split("_")[0]}${r.note ? " — " + r.note : ""}`
+      + (planning ? ". Clippa is planning it: the plan shows under Retakes in a minute or so" : ""), false, r.undo,
+      planning ? ["Retakes", () => { goPage("queue"); TAB = "retakes"; SEL = null; renderQueue(); }] : null);
     if (OPEN === ref) fillModalState(STATE.items.find(x => x.ref === ref));
     refresh();
     return true;
@@ -432,9 +436,13 @@ function fillModalState(i, fields) {
     + `<button class="btn warn" data-act="changes" data-ref="${r}" title="Retake note (C)" aria-label="Retake note">${ic("edit")}</button>`
     + (i.retake_offer ? `<button class="btn warn" data-act="rtfix" data-ref="${r}" title="Its reject reason reads like a fix: send it back as a retake note instead">${ic("edit")}Make it a retake</button>` : "")
     + `<button class="btn bad" data-act="reject" data-ref="${r}" title="Reject (R)" aria-label="Reject">${ic("close")}</button>`
-    + `<button class="btn" id="bHold" title="${i.hold ? "Release hold" : "Hold"} (H)">${ic(i.hold ? "play" : "pause")}${PHONE.matches ? "" : i.hold ? "Release" : "Hold"}</button>`
+    // #512: its word on the phone too, and the hold's color while held: an icon alone didn't say which way a press goes
+    + `<button class="btn${i.hold ? " warn" : ""}" id="bHold" title="${i.hold ? "Held: release it (H)" : "Hold: keep it out of the schedule (H)"}">${ic(i.hold ? "play" : "pause")}${i.hold ? "Release" : "Hold"}</button>`
     + (queued ? `<button class="btn nav" data-move="1" title="Next (J, or swipe left)" aria-label="Next">${ic("right")}</button>` : "");
-  $("#bHold").onclick = () => act(i.ref, "hold", { on: !i.hold });
+  $("#bHold").onclick = () => {   // #512: a release on the phone asks first: it was easy to press by mistake
+    if (i.hold && PHONE.matches && !confirm(`Release the hold on ${i.short}? Once approved, it can be scheduled again.`)) return;
+    act(i.ref, "hold", { on: !i.hold });
+  };
   $("#pinHint").textContent = i.scheduled ? `Scheduled ${new Date(i.scheduled).toLocaleString()}${i.publish_at ? " (pinned)" : ""}` : i.decision === "approved" ? "Approved, waiting for a free slot" : "Gets a slot once approved";
   if (fields) {
     $("#fTitle").value = i.title || ""; $("#fDesc").value = i.description || ""; $("#fTags").value = i.hashtags || "";

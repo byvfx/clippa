@@ -48,6 +48,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import threading
 import time
 from collections.abc import Callable
@@ -99,6 +100,38 @@ def has_opencv() -> bool:
     import importlib.util
 
     return importlib.util.find_spec("cv2") is not None
+
+
+# #513: a line that isn't the job's own: the Intel video driver (QSV encodes) says hello on every
+# start, and a run stopped mid-encode has that as its last line
+DRIVER_NOISE = ("libva info:", "libva error:", "libva warning:")
+
+
+def last_reason(lines: list[str]) -> str:
+    """A failed job's reason: its last line that isn't driver chatter (a ClipperError prints its
+    message last). The serve log keeps every line."""
+    real = [x.strip() for x in lines if not x.strip().lower().startswith(DRIVER_NOISE)]
+    return real[-1] if real else ""
+
+
+def exit_words(code: int) -> str:
+    """'failed (exit 2)', or for a job a signal ended: 'was stopped (SIGTERM)', 'was killed (SIGKILL)'."""
+    if code >= 0:
+        return f"failed (exit {code})"
+    try:
+        sig = signal.Signals(-code).name
+    except ValueError:
+        sig = f"signal {-code}"
+    return f"was {'killed' if sig == 'SIGKILL' else 'stopped'} ({sig})"
+
+
+def failure_text(args: list[str], code: int, last: str) -> str:
+    """The failure DM: what failed and why; a stopped job says so, and where it had got to."""
+    cmd = f"`clippa {' '.join(args)}`"
+    if code < 0:
+        return (f"{cmd} {exit_words(code)} before it finished: something outside it ended it (a stop by "
+                "hand or a restart), not an error of its own." + (f" It had got to: {last[:300]}" if last else ""))
+    return f"{cmd} {exit_words(code)}: {last[:400]}" if last else f"{cmd} {exit_words(code)}, with no output"
 
 
 class Job(NamedTuple):
@@ -222,27 +255,27 @@ class Serve:
             for line in lines:
                 log.info(f"{name}: {line}")
             log.info(f"{name}: done (exit {proc.returncode})")
+            last = last_reason(lines)   # #513: not the video driver's start-up chatter
             st.update(running=False, last_at=datetime.now(UTC).isoformat(timespec="seconds"),
-                      last_exit=proc.returncode, last_line=(lines[-1] if lines else "")[:200])
+                      last_exit=proc.returncode, last_line=last[:200])
             if streak:
                 self.count_run(name, ok=not proc.returncode)
             if proc.returncode == OUT_OF_CREDITS:
                 # #454: Anthropic refused for billing. Every job that calls Claude fails the same
                 # way until the balance is topped up, so it is one warning and one shared DM
                 # (per [notify] cooldown_hours), not a failure line per job and run.
-                last = lines[-1].strip() if lines else ""
                 log.warning(f"{name}: Anthropic is out of credits: {last[:300]}")
                 alerts.send(self.cfg, "failure",
                             f"Anthropic is out of credits: `clippa {' '.join(args)}` and every other Claude "
                             "call stop until the balance is topped up, or [llm] fallback = \"openrouter\" "
                             f"is set. {last[:300]}", key="out_of_credits")
             elif proc.returncode:  # #22: a background job failing is worth a DM (once per cooldown)
-                last = lines[-1].strip() if lines else ""
                 # Keyed on the last line too, verbatim (item keys carry their digits), so a
-                # different item failing the next hour isn't swallowed by this one's cooldown.
+                # different item failing the next hour isn't swallowed by this one's cooldown;
+                # a stopped job on how it was stopped (its last line is wherever it got to).
+                why = exit_words(proc.returncode) if proc.returncode < 0 else last[:160]
                 alerts.send(self.cfg, "upload" if name in ("upload", "tiktok", "x") else "failure",
-                            f"`clippa {' '.join(args)}` failed (exit {proc.returncode}): {last[:400]}",
-                            key=f"bg:{' '.join(args)}:{last[:160]}")
+                            failure_text(args, proc.returncode, last), key=f"bg:{' '.join(args)}:{why}")
             return proc.returncode
         except Exception as e:
             log.exception(f"{name} run failed")

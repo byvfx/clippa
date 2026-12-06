@@ -257,6 +257,8 @@ section.panel { background: var(--win); border: var(--win-border); border-radius
 .tab.on { background: var(--sel); color: var(--sel-ink); border-color: var(--sel); font-weight: 500; }
 .tab .n { font: 500 10.5px var(--mono); color: var(--faint); margin-left: 5px; }
 .tab.on .n { color: var(--accent); }
+.tab .ask { font: 600 10.5px var(--mono); color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-line); padding: 0 5px; border-radius: 8px; margin-left: 4px; }   /* #511 */
+.tab .ask[hidden] { display: none; }
 .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
 input.search, input.date, select { background: var(--field); border: var(--field-border); color: var(--text); border-radius: var(--btn-radius); padding: 5px 9px; font: inherit; font-size: 12px; }
 input.search { margin-left: auto; width: 180px; }
