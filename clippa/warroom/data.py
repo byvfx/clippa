@@ -247,11 +247,12 @@ def all_retakes(cfg: dict) -> list[dict]:
 
 def retake_link(cfg: dict, dstate: dict, key: str, h: dict, newest: bool) -> str:
     """Where a retake is on Discord (#509): a waiting plan's message, or the newest applied
-    retake's card (the item's card in discord.json); "" for anything else."""
+    retake's card (the item's card in discord.json) once it is posted; "" for anything else."""
     if h.get("result") in retake_mod.OPEN:
         return h.get("discord_url") or ""
     card = (dstate.get("messages") or {}).get(key) or {}
-    if newest and h.get("result") == "applied" and dstate.get("thread_id") and card.get("id"):
+    if (newest and h.get("result") == "applied" and h.get("publish") != "pending"   # else the old card
+            and dstate.get("thread_id") and card.get("id")):
         return notify.message_link(cfg, str(dstate["thread_id"]), str(card["id"]))
     return ""
 

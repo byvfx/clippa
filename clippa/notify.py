@@ -555,11 +555,6 @@ def save_state(dpath: Path, dstate: dict, key: str | None = None) -> None:
             fresh["starter"] = dstate["starter"]
 
 
-def ensure_thread(api: Rest, cfg: dict, sdir: Path, dstate: dict, rows: list[dict]) -> str:
-    """The stream's review thread, made on the first post (stream_thread)."""
-    return stream_thread(api, cfg, sdir, dstate, rows)[0]
-
-
 def stream_thread(api: Rest, cfg: dict, sdir: Path, dstate: dict, rows: list[dict]) -> tuple[str, dict | None]:
     """The stream's review thread, made on the first post, and Discord's channel object for it
     when it was there already (None for a new one: old_thread reads it). Its starter says how
@@ -624,22 +619,35 @@ def point_to(api: Rest, cfg: dict, thread: dict | None, link: str, headline: str
     """When thread is old (old_thread, [discord] old_thread_hours), a one-line link to the
     message just posted there, in the review channel itself (#509). A forum's post moves to the
     top when it gets a message, so a forum gets none. False when nothing was posted; a failure
-    only prints, since the message itself went."""
+    only prints, since the message itself went (a post that raised here would be retried, and
+    post its cards twice)."""
     dc = cfg["discord"]
-    if not link or not old_thread(thread, float(dc["old_thread_hours"] or 0)):
-        return False
-    channel_id = str(dc["review_channel_id"])
-    name = (thread or {}).get("name") or "the stream's thread"
     try:
+        if not link or not old_thread(thread, float(dc["old_thread_hours"] or 0)):
+            return False
+        channel_id = str(dc["review_channel_id"])
+        name = (thread or {}).get("name") or "the stream's thread"
         if api("GET", f"/channels/{channel_id}").get("type") == 15:
             return False
         api("POST", f"/channels/{channel_id}/messages",
-            {"content": f"{headline[:300]}\n↳ in **{name}**: {link}"[:MAX_CONTENT],
+            {"content": f"{short_line(headline)}\n↳ in {name}: {link}"[:MAX_CONTENT],
              "allowed_mentions": {"parse": []}})
-    except ClipperError as e:
-        print(f"  discord: no pointer in the review channel: {e}")
+    except Exception as e:  # noqa: BLE001 - best effort: the message itself is posted
+        print(f"  discord: no pointer in the review channel: {type(e).__name__}: {e}")
         return False
     return True
+
+
+def short_line(text: str, limit: int = 300) -> str:
+    """text's first line, at most limit characters cut at a word, with a code span or bold the
+    cut left open closed again."""
+    line = text.split("\n", 1)[0]
+    if len(line) <= limit:
+        return line
+    line = line[:limit].rsplit(" ", 1)[0].rstrip() + "…"
+    if line.count("**") % 2:
+        line += "**"
+    return line + ("`" if line.replace("**", "").count("`") % 2 else "")
 
 
 def segments_in(sdir: Path) -> bool:
@@ -736,8 +744,7 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
               f"{' excerpt' if excerpt else ''} ({time.time() - t:.0f}s)", flush=True)
     if shorts:   # an old stream's thread is out of sight on the phone (#509)
         point_to(api, cfg, thread, message_link(cfg, thread_id, first),
-                 (note.split("\n", 1)[0] if note else "")
-                 or f"🆕 Back for review: {', '.join(f'`{x}`' for x in shorts[:5])}"
+                 short_line(note) if note.strip() else f"🆕 Back for review: {', '.join(f'`{x}`' for x in shorts[:5])}"
                     + (f" and {len(shorts) - 5} more" if len(shorts) > 5 else ""))
     posted += post_resplit_notices(api, thread_id, sdir.name, notices, dstate, dpath)
     print(f"discord: {posted} cards posted to thread {thread_id}")

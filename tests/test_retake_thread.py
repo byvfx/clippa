@@ -113,6 +113,24 @@ def test_a_failed_pointer_leaves_the_message_posted(stream, monkeypatch):
     api = Refuses(age=60 * DAY)
     assert post_in(stream, monkeypatch, api).endswith("/m1")
 
+    class Offline(FakeDiscord):   # requests' own errors aren't ClipperError
+        def __call__(self, method, path, payload=None, files=None):
+            if method == "GET" and path == "/channels/R1":
+                import requests
+                raise requests.ConnectionError("reset")
+            return super().__call__(method, path, payload, files)
+
+    assert post_in(stream, monkeypatch, Offline(age=60 * DAY)).endswith("/m1")
+    stream[0]["discord"]["old_thread_hours"] = "a day"   # a bad value: no pointer, no error
+    assert post_in(stream, monkeypatch, FakeDiscord(age=60 * DAY)).endswith("/m1")
+
+
+def test_short_line_cuts_at_a_word_and_closes_what_it_left_open():
+    assert notify.short_line("one\ntwo") == "one"
+    got = notify.short_line("🔁 **Retake** `kick-1/v06 " + "word " * 100 + "`", limit=60)
+    assert len(got) <= 64 and got.endswith("…`") and got.count("**") == 2
+    assert notify.short_line("**bold " + "x " * 50 + "**", limit=20).endswith("…**")
+
 
 def test_new_cards_in_an_old_thread_are_pointed_to_once(stream, monkeypatch, tmp_path):
     cfg, sdir = stream
@@ -149,6 +167,13 @@ def test_a_waiting_plan_keeps_its_discord_link(stream, monkeypatch):
     (got,) = jsonstate.read(sdir / "retakes.json", {})["v06_w11"]
     assert got["discord_url"] == "https://discord.com/channels/G1/T/m9"
 
+    def down(*a, **k):
+        raise RuntimeError("Discord is down")
+    monkeypatch.setattr(retake, "discord_message", down)   # the next round didn't reach Discord:
+    retake.propose(cfg, sdir, "v06_w11", got)               # no link to the last round's message
+    (got,) = jsonstate.read(sdir / "retakes.json", {})["v06_w11"]
+    assert got["discord_url"] == ""
+
 
 def test_the_war_room_links_a_plan_or_the_newest_applied_retakes_card(stream):
     cfg, _ = stream
@@ -158,6 +183,8 @@ def test_the_war_room_links_a_plan_or_the_newest_applied_retakes_card(stream):
     applied = {"result": "applied"}
     assert data.retake_link(cfg, dstate, "v06_w11", applied, newest=True) == "https://discord.com/channels/G1/T1/m5"
     assert data.retake_link(cfg, dstate, "v06_w11", applied, newest=False) == ""   # its card was replaced since
+    pending = {"result": "applied", "publish": "pending"}   # its card isn't posted yet: m5 is the old one
+    assert data.retake_link(cfg, dstate, "v06_w11", pending, newest=True) == ""
     assert data.retake_link(cfg, {}, "v06_w11", applied, newest=True) == ""
     assert data.retake_link(cfg, dstate, "v06_w11", {"result": "cancelled"}, newest=True) == ""
     cfg["discord"]["guild_id"] = ""

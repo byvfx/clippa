@@ -1500,7 +1500,7 @@ def discord_message(cfg: dict, sdir: Path, text: str, components: list[dict] | N
         payload["attachments"] = [{"id": i, "filename": f.name} for i, f in enumerate(files)]
     msg = api("POST", f"/channels/{thread_id}/messages", payload, files=files or None)
     link = notify.message_link(cfg, thread_id, (msg or {}).get("id", ""))
-    notify.point_to(api, cfg, thread, link, text.split("\n", 1)[0])
+    notify.point_to(api, cfg, thread, link, text)
     return link
 
 
@@ -1685,9 +1685,9 @@ def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
                         files=[preview] if preview and preview.is_file() else None)
     except Exception as e:  # noqa: BLE001 - the war room and Kitsu have it
         print(f"  {short}: plan not on Discord: {type(e).__name__}: {e}")
-        return
-    if link and h.get("comment_id"):   # the war room's Retakes card links it (#509)
-        _settle(sdir, key, h, discord_url=link)
+        link = ""
+    if h.get("comment_id") and (link or h.get("discord_url")):   # the war room links it (#509),
+        _settle(sdir, key, h, discord_url=link)   # never an earlier round's message
 
 
 def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict, who: str,
