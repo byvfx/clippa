@@ -58,7 +58,7 @@ def test_a_live_runs_lock_is_refused_and_says_whose(cfg):
 
 @linux
 def test_a_reused_pid_is_a_dead_run(cfg):
-    """Same pid, but the process now holding it started at another time: a container restart."""
+    """Same pid, but the process now holding it started at another time (the pid was reused)."""
     held(cfg, here(os.getpid(), "1"))
     with retake.Lock(cfg):
         pass
@@ -111,3 +111,27 @@ def test_the_beat_leaves_a_lock_taken_over_by_another_run_alone(cfg, monkeypatch
     assert path.stat().st_mtime < old + 1
     lock.__exit__(None, None, None)
     assert path.read_text(encoding="utf-8") == "another-run"
+
+
+def test_a_run_whose_lock_was_taken_over_stops_at_its_next_item(cfg, monkeypatch):
+    monkeypatch.setattr(retake, "LOCK_BEAT_S", 0.05)
+    path = cfg["paths"]["streams"] / ".retake.lock"
+    lock = retake.Lock(cfg).__enter__()
+    lock.touch()   # its own lock: fine
+    path.write_text("another-run", encoding="utf-8")
+    with pytest.raises(ClipperError, match="taken over by another run"):
+        lock.touch()
+    lock.__exit__(None, None, None)
+    assert path.read_text(encoding="utf-8") == "another-run"
+
+
+def test_a_hung_run_stops_touching_its_lock(cfg, monkeypatch):
+    """No progress for LOCK_HANG_S: the beat lets the lock go stale, as the hour did before."""
+    monkeypatch.setattr(retake, "LOCK_BEAT_S", 0.05)
+    path = cfg["paths"]["streams"] / ".retake.lock"
+    with retake.Lock(cfg) as lock:
+        lock.progress -= retake.LOCK_HANG_S + 1
+        old = time.time() - 300
+        os.utime(path, (old, old))
+        time.sleep(0.3)
+        assert path.stat().st_mtime < old + 1
