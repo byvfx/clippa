@@ -14,7 +14,8 @@ Developing#releases.
 
 - 12-05: Pinning a publish time (or editing the title, cover text or music) of an item that approved
   itself no longer counts as undoing its approval: the checkup and the weekly audit name only a
-  reject, a reopen, a hold, an undo or a send-back, as the Review page says.
+  reject, a reopen, a hold, an undo or a send-back, as the Review page says. A hold released, or a
+  reject or send-back undone in the war room back to approved, takes that back: the approval stands again.
 - 12-05: On a Mac, fetching a local import's own `source.*` again with its folder typed in another case
   (`LOCAL-…/SOURCE.MKV`) finishes that import, as on Windows, instead of refusing it as "already in the
   streams folder".

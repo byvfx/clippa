@@ -16,7 +16,8 @@ auto.json per stream, {key: {...}}:
     claimed_at   an approval was sent to Kitsu and its answer never came back (a timeout): if
                  Kitsu took it, the next pass counts it as automatic (approved_at), not a person's
     approved_at  when it approved itself; undone, undone_at: the first action in UNDOES a person
-                 took after that ("<action> by <who>"), which the audit and the checkup count
+                 took after that ("<action> by <who>"), which the audit and the checkup count;
+                 dropped when the person takes it back (CLEARS: an undo to approved, a release)
 """
 
 from __future__ import annotations
@@ -59,6 +60,8 @@ def now_iso(now: datetime | None = None) -> str:
 # The actions that take an automatic approval back (the audit and the checkup count them); a
 # pin, an edit or new music leaves the approval standing.
 UNDOES = ("reject", "changes", "reopen", "undo", "hold")
+# The ones a person takes back with: their own undo back to approved clears any, a release a hold.
+CLEARS = {"undo to approved": UNDOES, "unhold": ("hold",)}
 
 
 def _undoes(why: str) -> bool:
@@ -77,6 +80,9 @@ def touch(sdir: Path, key: str, what: str, who: str = "") -> None:
         e = state.setdefault(key, {})
         if e.get("approved_at") and what in UNDOES and not _undoes(e.get("undone") or ""):
             e["undone"], e["undone_at"] = why, now_iso()   # the first real one; an older touch()'s pin gives way
+        elif (e.get("undone") or "").split(" by ", 1)[0] in CLEARS.get(what, ()):
+            e.pop("undone", None)   # a mistake taken back: the approval stands again
+            e.pop("undone_at", None)
         if not e.get("out") and not (e.get("approved_at") and what == "approve"):
             e["out"], e["out_at"] = why, now_iso()   # for good, a later re-render included
 

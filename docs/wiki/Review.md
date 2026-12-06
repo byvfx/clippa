@@ -219,7 +219,9 @@ sees it in Kitsu and counts it as automatic, not as yours.
 approving, isn't running. A new revision of an item (a re-render) takes an automatic approval
 back: the item is judged again. What happened is kept in the stream's `auto.json`. The weekly [audit](Audit) counts the items that
 approved themselves, and the [checkup](Checkup) names any that a person then rejected, reopened,
-held or sent back: the rule let through something it shouldn't have. On the past Shorts (11-14), the
+held or sent back: the rule let through something it shouldn't have. A pin or an edit doesn't
+count, and neither does a mistake taken back (a hold released, or the war room's undo back to
+approved). On the past Shorts (11-14), the
 rule at 6 would have approved 105 of 181 approved Shorts by itself and one of four rejected ones
 ("too much Jer", a taste call the window is for).
 
