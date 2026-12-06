@@ -168,17 +168,24 @@ def restore(cfg: dict, item: Item, status_short: str, who: str = "") -> dict:
     """Put the task back to an earlier status (the war room's undo). The comment is a
     Clippa note, so the decision's reason stays the earlier comment (a retake isn't
     planned again, a reject keeps its scoring example)."""
-    # back to approved: the person took back their own reject or send-back (review_auto clears it)
-    back = review.DECISIONS.get(status_short) == Decision.APPROVED   # approved or done
-    _touched(item, "undo to approved" if back else "undo", who)
+    # back to approved (or done): a reject, send-back or reopen taken back, which review_auto
+    # stops counting against an automatic approval; noted once Kitsu has it, since it clears
+    back = review.DECISIONS.get(status_short) == Decision.APPROVED
+    if not back:
+        _touched(item, "undo", who)
     _status(cfg, item, status_short, f"{review.NOTE_PREFIX} Undo: back to {status_short}{_by(who)}")
+    if back:
+        _touched(item, "undo to approved", who)
     return refresh(cfg, item)
 
 
 def hold(cfg: dict, item: Item, on: bool = True, who: str = "") -> dict:
-    _touched(item, "hold" if on else "unhold", who)   # a release doesn't take an approval back
+    if on:
+        _touched(item, "hold", who)
     _columns(cfg, item, {"Hold": "true" if on else "false"},
              f"Hold {'on' if on else 'off'}{_by(who)}")
+    if not on:   # a release takes a hold back: noted once Kitsu has it, since it clears
+        _touched(item, "unhold", who)
     return refresh(cfg, item)
 
 

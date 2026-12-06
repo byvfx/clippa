@@ -15,9 +15,9 @@ auto.json per stream, {key: {...}}:
     out, out_at  why it waits for a person now, for good
     claimed_at   an approval was sent to Kitsu and its answer never came back (a timeout): if
                  Kitsu took it, the next pass counts it as automatic (approved_at), not a person's
-    approved_at  when it approved itself; undone, undone_at: the first action in UNDOES a person
-                 took after that ("<action> by <who>"), which the audit and the checkup count;
-                 dropped when the person takes it back (CLEARS: an undo to approved, a release)
+    approved_at  when it approved itself; undoes: the actions in UNDOES a person took after that
+                 ("<action> by <who>") that nothing in CLEARS took back (an undo to approved, a
+                 release); undone, undone_at: the first of them, which the audit and the checkup count
 """
 
 from __future__ import annotations
@@ -60,13 +60,34 @@ def now_iso(now: datetime | None = None) -> str:
 # The actions that take an automatic approval back (the audit and the checkup count them); a
 # pin, an edit or new music leaves the approval standing.
 UNDOES = ("reject", "changes", "reopen", "undo", "hold")
-# The ones a person takes back with: their own undo back to approved clears any, a release a hold.
-CLEARS = {"undo to approved": UNDOES, "unhold": ("hold",)}
+# What takes those back: the war room's undo to approved (or done) a reject, send-back, reopen
+# or undo, which leaves a hold as it was; a release (hold off) a hold.
+CLEARS = {"undo to approved": ("reject", "changes", "reopen", "undo"), "unhold": ("hold",)}
 
 
 def _undoes(why: str) -> bool:
     """An auto.json "undone" ("<action> by <who>") names an action that takes it back."""
     return why.split(" by ", 1)[0] in UNDOES
+
+
+def _standing(e: dict, what: str, why: str) -> None:
+    """Keep e["undoes"], every action in UNDOES since it approved itself that nothing has taken
+    back, and e["undone"] (what the audit and the checkup read) as the first of them. An older
+    touch() kept only `undone`, a pin or an edit among them: that one counts only if it undoes."""
+    old = e.get("undone") or ""
+    undoes = e.get("undoes", [old] if _undoes(old) else [])
+    if what in UNDOES:
+        undoes = [*undoes, why]
+    elif what in CLEARS:
+        undoes = [u for u in undoes if u.split(" by ", 1)[0] not in CLEARS[what]]
+    else:
+        return
+    e["undoes"] = undoes
+    if not undoes:
+        e.pop("undone", None)   # each one taken back: the approval stands again
+        e.pop("undone_at", None)
+    elif undoes[0] != old:
+        e["undone"], e["undone_at"] = undoes[0], now_iso()
 
 
 def touch(sdir: Path, key: str, what: str, who: str = "") -> None:
@@ -78,11 +99,8 @@ def touch(sdir: Path, key: str, what: str, who: str = "") -> None:
     why = f"{what} by {who}" if who else what
     with jsonstate.update(path(sdir), {}) as state:
         e = state.setdefault(key, {})
-        if e.get("approved_at") and what in UNDOES and not _undoes(e.get("undone") or ""):
-            e["undone"], e["undone_at"] = why, now_iso()   # the first real one; an older touch()'s pin gives way
-        elif (e.get("undone") or "").split(" by ", 1)[0] in CLEARS.get(what, ()):
-            e.pop("undone", None)   # a mistake taken back: the approval stands again
-            e.pop("undone_at", None)
+        if e.get("approved_at"):
+            _standing(e, what, why)
         if not e.get("out") and not (e.get("approved_at") and what == "approve"):
             e["out"], e["out_at"] = why, now_iso()   # for good, a later re-render included
 
