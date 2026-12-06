@@ -1825,6 +1825,9 @@ def _holder(held: str) -> str:
         return ""
 
 
+LEFT_BEHIND: set[str] = set()   # this process's own locks it couldn't let go of: its next run takes them
+
+
 class Lock:
     """One retake run at a time (the bot starts them in the background).
 
@@ -1871,8 +1874,8 @@ class Lock:
         return True
 
     def _take(self) -> None:
-        """Take the lock, or over a dead or stale one. Taking, judging, taking over and letting
-        go all happen under `<lock>.lock` (jsonstate), so two runs can't both win and a takeover
+        """Take the lock, or over a dead or stale one. Taking, judging, taking over, touching and
+        letting go all happen under `<lock>.lock` (jsonstate), so two runs can't both win and a takeover
         never deletes a lock made since it was judged. That guard is held for milliseconds; one
         left by a killed run is stale after jsonstate's two minutes."""
         try:
@@ -1896,7 +1899,7 @@ class Lock:
                 continue
             except OSError:             # being deleted on the share: still held
                 held, age = "", 0.0
-            dead = self.dead(held)
+            dead = held in LEFT_BEHIND or self.dead(held)
             if age < LOCK_STALE_S and not dead:
                 raise ClipperError(f"another clippa retake is running{_holder(held)}")
             try:   # a run before #515 takes and lets go without the guard
@@ -1963,17 +1966,20 @@ class Lock:
     def __exit__(self, *exc):
         self._stop.set()
         t = self._beat_thread
-        if t and t.ident is not None:   # started: not mid-touch while the file is deleted (Windows refuses that)
-            t.join(timeout=5)
+        if t and t.is_alive():   # not mid-touch while the file is deleted (Windows refuses that)
+            with contextlib.suppress(RuntimeError):
+                t.join(timeout=5)
         try:  # only our own lock: one taken over as stale belongs to the newer run
-            with jsonstate.locked(self.path, wait_s=10):
+            # Waits past jsonstate's staleness, so a guard a killed run left is taken over first.
+            with jsonstate.locked(self.path, wait_s=jsonstate.STALE_S + 10):
                 if self.path.read_text(encoding="utf-8") == self.token:
                     self.path.unlink()
         except (OSError, TimeoutError):
-            # Left behind rather than deleted unguarded, where a takeover could put its own in
-            # between (Copilot on #522): taken over at once in this pid space once this process
-            # ends, else stale in ten minutes.
-            pass
+            # The share is stuck: left behind rather than deleted unguarded, where a takeover could
+            # put its own in between (Copilot on #522). This process's next run takes it over
+            # (LEFT_BEHIND), as does any in this pid space once it ends; elsewhere it is stale in
+            # ten minutes.
+            LEFT_BEHIND.add(self.token)
 
 
 def run(cfg: dict, stream: str | None = None, item: str | None = None,

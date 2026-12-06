@@ -57,7 +57,8 @@ again once the file is over 120 s old; delete it by hand only when nothing is ru
   progress, so it goes stale too, and touches it again once it moves on; a run whose lock was
   taken over stops at its next item. Taking, taking over, touching and letting go happen under
   `.retake.lock.lock` (a `jsonstate` lock, held for milliseconds), so two runs can't both take
-  it; that guard left behind by a killed run holds retakes up for at most two minutes.
+  it. That guard, left behind by a killed run, is taken over after two minutes, and a run ending
+  meanwhile waits for it before letting go of its lock.
   `clippa retake` lets go of the lock when it is stopped with SIGTERM.
 - **the worker, per stream,** takes `streams/<id>/.run.lock` with its name inside and writes a
   heartbeat into `run.json` every 60 s. Another worker takes the stream over only when that

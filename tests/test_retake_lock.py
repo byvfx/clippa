@@ -161,9 +161,25 @@ def test_a_stale_lock_says_the_run_went_quiet_not_that_it_ended(cfg, capsys):
 
 def test_a_lock_whose_beat_never_started_is_still_let_go(cfg, monkeypatch):
     """Copilot on #522: a SIGTERM between making the beat thread and starting it."""
+    real = retake.threading.Thread.start
+
     def boom(self):
+        if self.name != "retake-lock":
+            return real(self)
         raise SystemExit(143)
     monkeypatch.setattr(retake.threading.Thread, "start", boom)
     with pytest.raises(SystemExit):
         retake.Lock(cfg).__enter__()
     assert not (cfg["paths"]["streams"] / ".retake.lock").exists()
+
+
+def test_this_processs_own_lock_left_behind_is_taken_by_its_next_run(cfg):
+    """The share stuck at the end of a pass: run()'s next pass in this process takes it over."""
+    first = retake.Lock(cfg)
+    held(cfg, first.token)
+    retake.LEFT_BEHIND.add(first.token)
+    try:
+        with retake.Lock(cfg):
+            pass
+    finally:
+        retake.LEFT_BEHIND.discard(first.token)
