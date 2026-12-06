@@ -923,12 +923,26 @@ def cmd_shorts(cfg: dict, args: argparse.Namespace) -> None:
                tight=args.tighten)
 
 
+def stop_on_sigterm() -> None:
+    """SIGTERM ends this command like Ctrl-C does, so its `with` and `finally` blocks run and
+    the locks it holds are let go (#515). Main thread only; elsewhere the default stays."""
+    import signal
+
+    def stop(signum, frame):
+        raise SystemExit(128 + signum)
+    try:
+        signal.signal(signal.SIGTERM, stop)
+    except ValueError:
+        pass
+
+
 def cmd_retake(cfg: dict, args: argparse.Namespace) -> None:
     from . import retake
 
     items = args.items or [None]
     if args.comment and len(items) != 1:
         raise ClipperError("--comment needs exactly one item in --items")
+    stop_on_sigterm()   # a stopped run lets go of .retake.lock (#515)
     for n, item in enumerate(items):  # one Kitsu sync is enough
         retake.run(cfg, args.stream, item=item, comment=args.comment, dry_run=args.dry_run,
                    sync=not args.no_sync and n == 0)

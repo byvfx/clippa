@@ -106,6 +106,7 @@ its card and in the open item, with the replies so far: **Apply**, **Change it**
 should do instead) and **Cancel** ([Review](Review#retake-plans)), and a trim's before/after video
 under it. An item's last retake has **Undo** (it puts back what the retake changed, as a new
 revision), and a rejected item whose reason reads like a fix has **Make it a retake** in its window.
+A rejected item has **Reopen** beside Approve, to send it back to waiting.
 When Waiting is empty it says "Nothing
 waiting" and when the next upload goes out.
 
@@ -116,6 +117,7 @@ It works from the keyboard:
 | <kbd>J</kbd> / <kbd>K</kbd> | next / previous item |
 | <kbd>A</kbd> | approve |
 | <kbd>R</kbd> | reject |
+| <kbd>U</kbd> | reopen: an approved or rejected item back to waiting |
 | <kbd>C</kbd> | retake note |
 | <kbd>H</kbd> | hold |
 | <kbd>Space</kbd>, arrows | play, seek the video |

@@ -39,6 +39,7 @@ import os
 import re
 import shutil
 import socket
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,7 +48,8 @@ from . import jsonstate
 from .config import base, for_stream, stream_dir
 from .errors import ClipperError, stops_run
 
-LOCK_STALE_S = 3600
+LOCK_STALE_S = 600    # a lock untouched this long was left by a run that died (#515)
+LOCK_BEAT_S = 60      # a running retake touches its lock this often
 
 BEFORE_DIR = "review/before"   # #327: each retaken item as it was, for the war room's Compare
 PLAN_DIR = "review/plans"      # #306: a trim plan's before/after preview
@@ -1787,30 +1789,105 @@ def finish_pending(cfg: dict) -> None:
 
 # ---------- command ----------
 
+def _proc(pid: int | str) -> str | None:
+    """A process's start time (/proc/<pid>/stat's field 22, clock ticks since boot): "" when there
+    is no such process, None where this can't be told (no /proc: Windows, macOS)."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return "" if Path("/proc/self/stat").exists() else None
+    except OSError:
+        return None
+    fields = stat.rsplit(")", 1)[-1].split()   # the name in brackets may hold spaces
+    return fields[19] if len(fields) > 19 else None
+
+
+def _pid_space() -> str | None:
+    """Which pids this process can see: the boot and the pid namespace. Two containers with host
+    networking share a hostname but not their pids, so the host alone can't say a pid is dead."""
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+        return f"{boot}:{os.readlink('/proc/self/ns/pid')}".replace(" ", "")
+    except OSError:
+        return None
+
+
+def _holder(held: str) -> str:
+    """ " (<host> pid <pid>, since 21:39)" from a lock's text, or "" when it can't be read."""
+    parts = held.split()
+    try:
+        return f" ({parts[0]} pid {parts[1]}, since {time.strftime('%H:%M', time.localtime(float(parts[2])))})"
+    except (IndexError, ValueError, OverflowError, OSError):
+        return ""
+
+
 class Lock:
-    """One retake run at a time (the bot starts them in the background)."""
+    """One retake run at a time (the bot starts them in the background).
+
+    The file holds "<host> <pid> <time> <pid space> <start time>", and a thread touches it every
+    minute while the run lives. A run that died without letting go (killed, a container
+    restart, a deploy) is seen at once when its pid is gone from the same pid space, or now
+    names a newer process (#515); from another machine or container, or for a lock from before
+    #515, once it is ten minutes untouched."""
 
     def __init__(self, cfg: dict):
         self.path = cfg["paths"]["streams"] / ".retake.lock"
+        space, start = _pid_space(), _proc(os.getpid())
         self.token = f"{socket.gethostname()} {os.getpid()} {time.time()}"
+        if space and start:
+            self.token += f" {space} {start}"
+        self._stop = threading.Event()
+
+    def dead(self, held: str) -> bool:
+        """The lock's run is gone: same machine and pid space, and its pid is no longer that
+        process. False whenever that can't be told."""
+        parts = held.split()
+        if len(parts) != 5 or parts[0] != socket.gethostname() or parts[3] != _pid_space():
+            return False
+        start = _proc(parts[1]) if parts[1].isdigit() else None
+        return start is not None and start != parts[4]
 
     def __enter__(self):
         try:
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
-            if time.time() - self.path.stat().st_mtime < LOCK_STALE_S:
-                raise ClipperError("another clippa retake is running") from None
+            try:
+                held = self.path.read_text(encoding="utf-8")
+                age = time.time() - self.path.stat().st_mtime
+            except FileNotFoundError:   # let go just now
+                held, age = "", LOCK_STALE_S
+            except OSError:             # being deleted on the share: still held
+                held, age = "", 0.0
+            if age < LOCK_STALE_S and not self.dead(held):
+                raise ClipperError(f"another clippa retake is running{_holder(held)}") from None
+            if held and age < LOCK_STALE_S:
+                print(f"retake: taking over the lock of a run that ended without letting go{_holder(held)}")
             self.path.unlink(missing_ok=True)
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         os.write(fd, self.token.encode())
         os.close(fd)
+        threading.Thread(target=self._beat, daemon=True, name="retake-lock").start()
         return self
+
+    def _beat(self) -> None:
+        """Touch the lock while this run lives; a killed run's lock goes stale (#515). Stops
+        once the lock is let go or someone else's."""
+        while not self._stop.wait(LOCK_BEAT_S):
+            try:
+                if self.path.read_text(encoding="utf-8") != self.token:
+                    return
+                os.utime(self.path)
+            except FileNotFoundError:
+                return
+            except OSError:
+                pass   # the share blinked: the next beat tries again
 
     def touch(self) -> None:
         """Still running: a long run's lock isn't taken for stale (#77 L1)."""
         os.utime(self.path)
 
     def __exit__(self, *exc):
+        self._stop.set()
         try:  # only our own lock: one taken over as stale belongs to the newer run
             if self.path.read_text(encoding="utf-8") == self.token:
                 self.path.unlink()

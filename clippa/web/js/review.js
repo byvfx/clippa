@@ -427,7 +427,8 @@ function fillModalState(i, fields) {
   $("#mState").className = `state ${i.decision}`; $("#mState").textContent = (DEC[i.decision] || i.decision) + (i.hold ? " · held" : "");
   const r = esc(i.ref), queued = NAV.includes(i.ref);
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
-    + (i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${r}" title="Approve, then the next item (A)">${ic("check")}Approve</button>` : `<button class="btn" data-act="reopen" data-ref="${r}">${ic("reopen")}Reopen</button>`)
+    + (i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${r}" title="Approve, then the next item (A)">${ic("check")}Approve</button>` : "")
+    + (REOPENS(i.decision) ? `<button class="btn" data-act="reopen" data-ref="${r}" title="Reopen: back to waiting for review (U)">${ic("reopen")}Reopen</button>` : "")
     + `<button class="btn warn" data-act="changes" data-ref="${r}" title="Retake note (C)" aria-label="Retake note">${ic("edit")}</button>`
     + (i.retake_offer ? `<button class="btn warn" data-act="rtfix" data-ref="${r}" title="Its reject reason reads like a fix: send it back as a retake note instead">${ic("edit")}Make it a retake</button>` : "")
     + `<button class="btn bad" data-act="reject" data-ref="${r}" title="Reject (R)" aria-label="Reject">${ic("close")}</button>`

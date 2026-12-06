@@ -45,9 +45,16 @@ again once the file is over 120 s old; delete it by hand only when nothing is ru
   (`msvcrt` / `fcntl`) for their whole life (`daemon.single_instance`). A second copy refuses to
   start: "another clippa serve is already running". The file stays behind after a crash, the
   lock does not, so a leftover file means nothing; Health reads heartbeats, never this file.
-- **retake** takes `streams/.retake.lock` (exclusive create, its token inside) and touches it
-  while it works; another `clippa retake` says "another clippa retake is running". A lock
-  untouched for **an hour** is taken over.
+- **retake** takes `streams/.retake.lock` (exclusive create, its token inside: host, pid, time,
+  and on Linux the pid namespace and the process's start time) and touches it every minute while
+  it works;
+  another `clippa retake` says "another clippa retake is running (<host> pid <pid>, since
+  21:39)". A run killed without letting go is seen at once when the lock was taken in the same
+  container (the same host and pid namespace) and its pid is gone or is now another process;
+  that lock is taken over. From anywhere else (another container, as after a deploy, the
+  laptop, Windows or macOS, which have no `/proc`), a lock untouched for **ten minutes** is
+  taken over (an hour before #515). `clippa retake` lets go of the lock when it is stopped with
+  SIGTERM.
 - **the worker, per stream,** takes `streams/<id>/.run.lock` with its name inside and writes a
   heartbeat into `run.json` every 60 s. Another worker takes the stream over only when that
   heartbeat is older than `[worker] stale_minutes` (10); the takeover itself runs under a

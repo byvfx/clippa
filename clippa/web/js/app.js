@@ -103,7 +103,7 @@ function keyAct(key, ref) {
     const at = NAV.indexOf(ref), next = NAV[at + 1] || NAV[at - 1];
     act(ref, "approve");
     if (OPEN) { if (next && next !== ref) { SEL = next; openModal(next, true); } else closeModal(true); }
-  } else if (key === "u") { if (i.decision === "approved") act(ref, "reopen"); else toast("Only approved items reopen."); }
+  } else if (key === "u") { if (REOPENS(i.decision)) act(ref, "reopen"); else toast("Only approved and rejected items reopen."); }
   else if (key === "r") { const n = ask(`Reject ${i.short}? Say why (kept as a scoring example):`, true); if (n) act(ref, "reject", { text: n }); }
   else if (key === "c") {
     if (OPEN) { $("#fChanges").focus(); return; }
