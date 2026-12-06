@@ -37,6 +37,10 @@ Settings worth knowing, all under `[discord]` and `[notify]` in `clippa/defaults
 to fit; `thread_name` names the threads; `replan` reruns the schedule after each decision;
 `refresh_minutes` keeps the cards in step with decisions made in Kitsu or the war room, and with
 items that [approved themselves](Review#approval-by-silence).
+`old_thread_hours` (24): Discord's app lists only a channel's recent threads, so a card or a
+retake plan posted in an older stream's thread (made more than this long ago, or archived) also
+gets a one-line link to it in the review channel; a forum moves the post to the top by itself and
+gets none; 0 turns the links off.
 
 Cards use the Night Watch colors in `brand/` (approve `#5EA88A`, hold `#D4A054`, finding
 `#D07070`, pending `#6B8FD4`, re-split `#A992D4`, accent `#7EB8C9`). `clippa bot` sets its own

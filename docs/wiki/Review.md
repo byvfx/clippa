@@ -36,7 +36,10 @@ The plan waits for an answer where the note was left:
 - **Cancel** drops it; nothing changes, and the item stays in retake until you decide it.
 
 The buttons are on the item in the war room ([War room](War-room#review-queue)) and on the plan's
-message in the Discord thread. In Kitsu the plan is a `[clippa]` note on the task: reply with a
+message in the stream's Discord thread; the war room's retake links that message. On an older
+stream, whose thread Discord's app no longer lists, the review channel also gets a one-line link
+to the plan, and to the card that comes back after Apply or Undo (`[discord] old_thread_hours`,
+[Discord app](Discord-app)). In Kitsu the plan is a `[clippa]` note on the task: reply with a
 comment, keeping the retake status. "apply" (or "yes", "ok", "do it") applies it, "cancel" (or
 "no") drops it, and anything else changes it. A note left in the war room or with Discord's
 Changes while a plan waits is a reply too. Two Kitsu replies before Clippa reads them (a

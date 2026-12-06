@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from .. import actions, daemon, jsonstate, review, schedule, worker
+from .. import actions, daemon, jsonstate, notify, review, schedule, worker
 from .. import retake as retake_mod
 from ..config import base, for_stream
 from ..timefmt import age_s
@@ -220,6 +220,7 @@ def all_retakes(cfg: dict) -> list[dict]:
     """Every retake in every stream's retakes.json, newest first."""
     out = []
     for p in cfg["paths"]["streams"].glob("*/retakes.json"):
+        dstate = jsonstate.read_or(p.parent / "discord.json", {}) or {}
         for key, hs in jsonstate.read_or(p, {}).items():
             last = retake_mod.last_undoable(hs)
             for h in hs:
@@ -240,8 +241,19 @@ def all_retakes(cfg: dict) -> list[dict]:
                             "preview_url": media_url(p.parent, p.parent / h["preview"])
                             if h.get("preview") and h.get("result") in retake_mod.OPEN else "",
                             "can_undo": last is h, "undone": bool(h.get("undone_by")),
-                            "undo_of": bool(h.get("undo_of"))})
+                            "undo_of": bool(h.get("undo_of")),
+                            "discord_url": retake_link(cfg, dstate, key, h, h is hs[-1])})
     return sorted(out, key=lambda h: h["at"], reverse=True)
+
+def retake_link(cfg: dict, dstate: dict, key: str, h: dict, newest: bool) -> str:
+    """Where a retake is on Discord (#509): a waiting plan's message, or the newest applied
+    retake's card (the item's card in discord.json); "" for anything else."""
+    if h.get("result") in retake_mod.OPEN:
+        return h.get("discord_url") or ""
+    card = (dstate.get("messages") or {}).get(key) or {}
+    if newest and h.get("result") == "applied" and dstate.get("thread_id") and card.get("id"):
+        return notify.message_link(cfg, str(dstate["thread_id"]), str(card["id"]))
+    return ""
 
 def retakes(cfg: dict, limit: int = 12) -> list[dict]:
     return newest_and_open(all_retakes(cfg), limit)

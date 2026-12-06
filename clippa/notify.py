@@ -556,9 +556,15 @@ def save_state(dpath: Path, dstate: dict, key: str | None = None) -> None:
 
 
 def ensure_thread(api: Rest, cfg: dict, sdir: Path, dstate: dict, rows: list[dict]) -> str:
-    """The stream's review thread, made on the first post. Its starter says how many cuts are
-    in review and whether the stream is finished; a later post (the segments after the fast
-    lane's clips) edits it, so it doesn't stay at the first post's counts."""
+    """The stream's review thread, made on the first post (stream_thread)."""
+    return stream_thread(api, cfg, sdir, dstate, rows)[0]
+
+
+def stream_thread(api: Rest, cfg: dict, sdir: Path, dstate: dict, rows: list[dict]) -> tuple[str, dict | None]:
+    """The stream's review thread, made on the first post, and Discord's channel object for it
+    when it was there already (None for a new one: old_thread reads it). Its starter says how
+    many cuts are in review and whether the stream is finished; a later post (the segments
+    after the fast lane's clips) edits it, so it doesn't stay at the first post's counts."""
     cfg = for_stream(cfg, sdir)
     dc = cfg["discord"]
     channel_id = str(dc["review_channel_id"])
@@ -570,19 +576,70 @@ def ensure_thread(api: Rest, cfg: dict, sdir: Path, dstate: dict, rows: list[dic
     embed = in_review_embed(show, len(rows), n_seg, n_clip, episode, sdir.name, finished=finished)
     if dstate.get("thread_id") and dstate.get("channel_id") == channel_id:
         try:
-            api("GET", f"/channels/{dstate['thread_id']}")
+            thread = api("GET", f"/channels/{dstate['thread_id']}")
         except ClipperError:
             pass  # deleted: make a new one
         else:
             refresh_starter(api, dstate, embed)
-            return dstate["thread_id"]
+            return dstate["thread_id"], thread if isinstance(thread, dict) else {}
     meta = jsonstate.load(sdir / "meta.json")
     name = dc["thread_name"].format(show=show, date=meta.get("started_at", "")[:10],
                                     stream_id=sdir.name, title=meta.get("title", ""))[:100]
     thread_id, starter = open_thread(api, channel_id, name, {"embeds": [embed]})
     dstate.update({"channel_id": channel_id, "thread_id": thread_id, "messages": {},
                    "starter": {**starter, "description": embed["description"]}})
-    return thread_id
+    return thread_id, None
+
+
+DISCORD_EPOCH_MS = 1420070400000
+
+
+def snowflake_s(sid: str | int) -> float:
+    """When a Discord id was made, in Unix seconds."""
+    return ((int(sid) >> 22) + DISCORD_EPOCH_MS) / 1000
+
+
+def message_link(cfg: dict, channel_id: str, message_id: str) -> str:
+    """A message's discord.com link, or "" without [discord] guild_id."""
+    guild = str(cfg["discord"]["guild_id"] or "").strip()
+    return f"https://discord.com/channels/{guild}/{channel_id}/{message_id}" if guild and message_id else ""
+
+
+def old_thread(thread: dict | None, hours: float, now: float | None = None) -> bool:
+    """True for a stream thread the reviewer likely can't see in Discord's app (#509): archived,
+    or made more than `hours` ago (the app lists only a channel's recent threads, and a post
+    there doesn't bring an old one back into view). A new thread (None) is in view; 0 hours: never."""
+    if not thread or hours <= 0:
+        return False
+    if (thread.get("thread_metadata") or {}).get("archived"):
+        return True
+    try:
+        made = snowflake_s(thread["id"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (time.time() if now is None else now) - made > hours * 3600
+
+
+def point_to(api: Rest, cfg: dict, thread: dict | None, link: str, headline: str) -> bool:
+    """When thread is old (old_thread, [discord] old_thread_hours), a one-line link to the
+    message just posted there, in the review channel itself (#509). A forum's post moves to the
+    top when it gets a message, so a forum gets none. False when nothing was posted; a failure
+    only prints, since the message itself went."""
+    dc = cfg["discord"]
+    if not link or not old_thread(thread, float(dc["old_thread_hours"] or 0)):
+        return False
+    channel_id = str(dc["review_channel_id"])
+    name = (thread or {}).get("name") or "the stream's thread"
+    try:
+        if api("GET", f"/channels/{channel_id}").get("type") == 15:
+            return False
+        api("POST", f"/channels/{channel_id}/messages",
+            {"content": f"{headline[:300]}\n↳ in **{name}**: {link}"[:MAX_CONTENT],
+             "allowed_mentions": {"parse": []}})
+    except ClipperError as e:
+        print(f"  discord: no pointer in the review channel: {e}")
+        return False
+    return True
 
 
 def segments_in(sdir: Path) -> bool:
@@ -648,9 +705,9 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
     api = Rest(cfg)
     dpath = sdir / "discord.json"
     dstate = jsonstate.read(dpath, {})
-    thread_id = ensure_thread(api, cfg, sdir, dstate, rows)
+    thread_id, thread = stream_thread(api, cfg, sdir, dstate, rows)
     save_state(dpath, dstate)
-    posted = 0
+    posted, first, shorts = 0, "", []
     for r in todo:
         prev = dstate["messages"].get(r["key"])
         if prev and prev.get("revision") == r["revision"] and not force:
@@ -674,8 +731,14 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
                                         "thumb": r["thumb_mtime"]}
         save_state(dpath, dstate, r["key"])
         posted += 1
+        first, shorts = first or msg["id"], [*shorts, r["short"]]
         print(f"discord {r['short']}: {file.stat().st_size / 1e6:.1f} MB"
               f"{' excerpt' if excerpt else ''} ({time.time() - t:.0f}s)", flush=True)
+    if shorts:   # an old stream's thread is out of sight on the phone (#509)
+        point_to(api, cfg, thread, message_link(cfg, thread_id, first),
+                 (note.split("\n", 1)[0] if note else "")
+                 or f"🆕 Back for review: {', '.join(f'`{x}`' for x in shorts[:5])}"
+                    + (f" and {len(shorts) - 5} more" if len(shorts) > 5 else ""))
     posted += post_resplit_notices(api, thread_id, sdir.name, notices, dstate, dpath)
     print(f"discord: {posted} cards posted to thread {thread_id}")
     return posted
