@@ -25,3 +25,4 @@ def test_failure_text():
     assert stopped.startswith("`clippa retake` was stopped (SIGTERM) before it finished")
     assert "exit -15" not in stopped and stopped.endswith("It had got to: v06: rendering")
     assert "libva" not in serve.failure_text(["retake"], -15, serve.last_reason(["libva info: x"]))
+    assert "out of memory" in serve.failure_text(["retake"], -9, "") and "memory" not in stopped

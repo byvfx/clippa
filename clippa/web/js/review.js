@@ -16,7 +16,8 @@ async function act(ref, action, extra = {}) {  // true when done, false when it 
     // #511: a retake note's item leaves this list, and its plan comes to the Retakes tab a minute later
     const planning = action === "changes" && STATE.retake_cost?.auto;
     toast(`${r.word || "Done"}: ${ref.split("/")[1].split("_")[0]}${r.note ? " — " + r.note : ""}`
-      + (planning ? ". Clippa is planning it: the plan shows under Retakes in a minute or so" : ""), false, r.undo,
+      + (planning ? (STATE.retake_cost?.confirm ? ". Clippa is planning it: the plan shows under Retakes in a minute or so, for your answer"
+        : ". Clippa is making the retake: it shows under Retakes") : ""), false, r.undo,
       planning ? ["Retakes", () => { goPage("queue"); TAB = "retakes"; SEL = null; renderQueue(); }] : null);
     if (OPEN === ref) fillModalState(STATE.items.find(x => x.ref === ref));
     refresh();

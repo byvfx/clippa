@@ -120,8 +120,8 @@ def exit_words(code: int) -> str:
         return f"failed (exit {code})"
     try:
         sig = signal.Signals(-code).name
-    except ValueError:
-        sig = f"signal {-code}"
+    except ValueError:   # Windows has no SIGKILL; the services run on Linux, the tests on both
+        sig = {9: "SIGKILL"}.get(-code, f"signal {-code}")
     return f"was {'killed' if sig == 'SIGKILL' else 'stopped'} ({sig})"
 
 
@@ -129,8 +129,10 @@ def failure_text(args: list[str], code: int, last: str) -> str:
     """The failure DM: what failed and why; a stopped job says so, and where it had got to."""
     cmd = f"`clippa {' '.join(args)}`"
     if code < 0:
-        return (f"{cmd} {exit_words(code)} before it finished: something outside it ended it (a stop by "
-                "hand or a restart), not an error of its own." + (f" It had got to: {last[:300]}" if last else ""))
+        who = "a stop by hand, a restart, or the system running out of memory" if "SIGKILL" in exit_words(code) \
+            else "a stop by hand or a restart"
+        return (f"{cmd} {exit_words(code)} before it finished: something outside it ended it ({who}), not an "
+                "error of its own." + (f" It had got to: {last[:300]}" if last else ""))
     return f"{cmd} {exit_words(code)}: {last[:400]}" if last else f"{cmd} {exit_words(code)}, with no output"
 
 

@@ -248,7 +248,7 @@ the callback's OSError), so don't chase it again.
   "start 3 seconds later", ~$0.01 a plan), #514 (PR #519), #510 and #515 (PR #522, closed 12-05),
   #509 (PR #523: a link in the review channel to a post in an old stream's thread, `[discord] old_thread_hours`),
   #508 (PR #524: Undo puts a pick's or a Short's kept video back, no encode; try it on v06 after a retake), both
-  merged 12-05 but not deployed; #511-#513 still open. v06 is **held** with no plan waiting (cancelled 12-04): keep it
+  merged 12-05; #511-#513 (the PR from `fix/hardening-511-513`: the toast and Retakes badge after a note, a worded Hold on the phone, a failure DM's own reason). Every hardening ticket so far is fixed; what's left for v0.5.1 is the hand test (#497). v06 is **held** with no plan waiting (cancelled 12-04): keep it
   held. #498 and #500-#502 merged in #505; `tests/test_wiki.py::test_wiki_flags_exist` fails on a wiki
   `clippa` line whose command or flag doesn't exist. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
   is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);
