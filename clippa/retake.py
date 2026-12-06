@@ -1075,9 +1075,12 @@ def keep_before(sdir: Path, key: str, st: dict, row: dict, cfg: dict | None = No
             print(f"  {sdir.name}/{key}: couldn't keep the {name} before the retake: {e}", flush=True)
     if out.get("cut"):   # put back with the cut, so the preview isn't made again either; one made
         # before the video was (a forced re-render it never caught up with) isn't of this cut
-        vid = sdir / out["cut"]["video"]
-        out["cut"].update({k: out[k] for k in ("preview", "cover") if out.get(k)
-                           and (sdir / out[k]).stat().st_mtime >= vid.stat().st_mtime})
+        def of_this_cut(rel: str) -> bool:
+            try:
+                return (sdir / rel).stat().st_mtime >= (sdir / out["cut"]["video"]).stat().st_mtime
+            except OSError:
+                return False
+        out["cut"].update({k: out[k] for k in ("preview", "cover") if out.get(k) and of_this_cut(out[k])})
     return out
 
 
