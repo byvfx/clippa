@@ -288,6 +288,24 @@ def test_a_mistake_taken_back_isnt_an_undone_approval(cfg, tmp_path):
     assert review_auto.load(sd)["v01_t1"]["undoes"] == ["hold by A"]
 
 
+def test_a_retake_plan_that_cut_nothing_isnt_a_recut(cfg, tmp_path):
+    # Copilot on #520: a cancelled plan, then the send-back undone to approved, left a finding
+    from clippa import checkup
+
+    sd = fake(cfg, tmp_path)
+    at = datetime.now(UTC) - timedelta(days=1)
+    later = (at + timedelta(hours=1)).isoformat()
+    jsonstate.write(review_auto.path(sd), {"v01_t1": {"approved_at": at.isoformat()}})
+    with jsonstate.update(sd / "review.json", {}) as rv:
+        rv["v01_t1"]["decision"] = "approved"
+    jsonstate.write(sd / "retakes.json", {"v01_t1": [{"at": later, "result": "cancelled"}]})
+    review_auto.touch(sd, "v01_t1", "changes", "A")
+    review_auto.touch(sd, "v01_t1", "undo to approved", "A")
+    assert checkup.check_auto(cfg, datetime.now(UTC)) == []
+    jsonstate.write(sd / "retakes.json", {"v01_t1": [{"at": later, "result": "applied"}]})
+    assert [h["undone"] for h in review_auto.history(cfg)] == ["re-cut after a note"]
+
+
 def test_the_card_says_when_it_approves_itself():
     from clippa import notify
 

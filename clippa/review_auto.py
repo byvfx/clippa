@@ -65,6 +65,10 @@ UNDOES = ("reject", "changes", "reopen", "undo", "hold")
 CLEARS = {"undo to approved": ("reject", "changes", "reopen", "undo"), "unhold": ("hold",)}
 
 
+# A retake plan that cut nothing (waiting, being replanned, cancelled, declined): no re-cut.
+UNCUT = ("proposed", "replan", "cancelled", "unsupported")
+
+
 def _undoes(why: str) -> bool:
     """An auto.json "undone" ("<action> by <who>") names an action that takes it back."""
     return why.split(" by ", 1)[0] in UNDOES
@@ -520,7 +524,8 @@ def history(cfg: dict) -> list[dict]:
                 if not undone and is_held(r.get("fields") or {}):
                     undone = "held"   # a hold set in Kitsu, which leaves the decision approved
             since = _when(at) or datetime.min.replace(tzinfo=UTC)
-            if not undone and any((_when(h.get("at")) or since) > since for h in retakes.get(key) or []):
+            if not undone and any((_when(h.get("at")) or since) > since for h in retakes.get(key) or []
+                                  if h.get("result") not in UNCUT):
                 undone = "re-cut after a note"
             out.append({"stream": sdir.name, "key": key, "at": at, "undone": undone})
     return out
