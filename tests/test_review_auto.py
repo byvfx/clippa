@@ -245,6 +245,11 @@ def test_a_pin_or_an_edit_doesnt_undo_an_automatic_approval(cfg, tmp_path):
     assert checkup.check_auto(cfg, datetime.now(UTC)) == []
     review_auto.touch(sd, "v01_t1", "hold", "Someone")
     assert [f["key"] for f in checkup.check_auto(cfg, datetime.now(UTC))] == ["auto:kick-9/v01_t1"]
+    # Copilot on #520: an older touch()'s "pin by" gives way to a real undo, which then stays
+    review_auto.touch(sd, "v02_t2", "reject", "Other")
+    review_auto.touch(sd, "v02_t2", "hold", "Someone")
+    assert review_auto.load(sd)["v02_t2"]["undone"] == "reject by Other"
+    assert {f["key"] for f in checkup.check_auto(cfg, datetime.now(UTC))} == {"auto:kick-9/v01_t1", "auto:kick-9/v02_t2"}
 
 
 def test_the_card_says_when_it_approves_itself():

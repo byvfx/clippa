@@ -74,9 +74,8 @@ def touch(sdir: Path, key: str, what: str, who: str = "") -> None:
     why = f"{what} by {who}" if who else what
     with jsonstate.update(path(sdir), {}) as state:
         e = state.setdefault(key, {})
-        if e.get("approved_at") and what in UNDOES:
-            e.setdefault("undone", why)
-            e.setdefault("undone_at", now_iso())
+        if e.get("approved_at") and what in UNDOES and not _undoes(e.get("undone") or ""):
+            e["undone"], e["undone_at"] = why, now_iso()   # the first real one; an older touch()'s pin gives way
         if not e.get("out") and not (e.get("approved_at") and what == "approve"):
             e["out"], e["out_at"] = why, now_iso()   # for good, a later re-render included
 
