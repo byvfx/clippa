@@ -173,9 +173,8 @@ the callback's OSError), so don't chase it again.
   `streams/.serve/status.json`), `bot` (`streams/.bot/status.json`) and `worker` (cuts with QSV on the iGPU).
   Code changes go out with `bash deploy/hub/deploy.sh` from a main checkout (since 11-25 every deploy script refuses from a
   checkout behind origin/main, `--force` overrides, `--any-branch` on the recorder; `--env PATH` deploys from a worktree of main with `C:\clipper`'s env.local); `clippa services status|restart ...`
-  runs docker compose there (`[serve] hub`). **The hub is at 230d228 (checked 12-01), before v0.5.0:** everything merged
-  since (#476, #479 local VODs, #485-#490 the review and retake work, the 0.5.0 bump) waits for `bash deploy/hub/deploy.sh`,
-  the user's to run; the recorder untouched. **The config and
+  runs docker compose there (`[serve] hub`). **The hub is at 40127bd (deployed 12-05), all of v0.5.0 and
+  the hardening fixes through #525;** the recorder untouched. **The config and
   all state are on the NAS:** `//192.168.0.155/docker/clipper` (`/data`) holds `clipper.toml` (the one copy;
   `CLIPPER_CONFIG` on the laptop points at it), `schedule.json`, secrets/, backups/, logs/, faces/, voices/,
   news/, weekly/, archive/, layouts/, people.json, fonts/. The laptop's old copies: `backups/laptop-state-2026-11-05/`.
@@ -333,7 +332,7 @@ the callback's OSError), so don't chase it again.
   scan alone, 0 picks in 10 minutes; NVENC failed on the laptop (driver < 610), QSV worked. PR 3: `--chat FILE`
   (`clippa/chatfile.py`: TwitchDownloader, chat-downloader, yt-dlp live_chat, clippa rows → chat.jsonl; offsets where
   the log has them, else clock times by started_at). Open: `[worker]` keys per show/stream are ignored (#478).
-- **Retakes (#306, in v0.5.0, not on the hub yet):** a retake note makes a plan that waits for Apply / Change it / Cancel
+- **Retakes (#306, in v0.5.0, on the hub since 12-05):** a retake note makes a plan that waits for Apply / Change it / Cancel
   (war room, the plan's Discord message, a Kitsu reply, Clippa chat; `[retake] confirm = false` applies at once). A retake
   changes only its own video: a trimmed compilation part gets `parts_override` and its own file in `compilations/parts/`; a
   segment trimmed after keeps the compilation's old in/out. Undo puts back the last applied retake from `review/before/`
