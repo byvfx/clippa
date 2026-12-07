@@ -39,13 +39,19 @@ async function undo(id) {
     renderQueue(); refresh();
   } catch (e) { toast(e.message, true); }
 }
+// #528: undoing a retake note sends the item back to how it was reviewed; the retake it led to stays
+function retakeStays(a) {
+  const made = (a.retakes && a.retakes.made) || [], planned = (a.retakes && a.retakes.planned) || [];
+  return (made.length ? ` <span style="color:var(--amber)" title="Undo sends it back to how it was reviewed. The retake stays: undo that under Retakes.">· retake stays</span>` : "")
+    + (planned.length ? ` <span style="color:var(--amber)" title="Its retake plan still waits for an answer under Retakes.">· plan stays</span>` : "");
+}
 async function showUndo() {
   const d = $("#tool"); d.dataset.kind = "undo";
   let list = [];
   try { list = (await api("/api/undo")).actions; } catch (e) { return toast(e.message, true); }
   d.innerHTML = `<div class="m-head"><b>Recent war room actions</b><span class="sp" style="color:var(--faint);font-size:12px">the last 20, newest first</span><button class="x" aria-label="Close" title="Close (Esc)" data-close>${ic("close")}</button></div>
     <div class="tbody"><div class="undo-list">${list.map(a => `<span class="f">${esc(ago(a.at))}</span>
-      <span class="${a.undone ? "gone" : ""}">${esc(a.label)}${a.uploaded ? ` <span style="color:var(--amber)" title="An upload can't be undone: change it in YouTube Studio">· ${a.uploaded} on YouTube</span>` : ""}</span>
+      <span class="${a.undone ? "gone" : ""}">${esc(a.label)}${a.uploaded ? ` <span style="color:var(--amber)" title="An upload can't be undone: change it in YouTube Studio">· ${a.uploaded} on YouTube</span>` : ""}${retakeStays(a)}</span>
       ${a.undone ? `<span class="f">undone</span>` : `<button class="btn" data-undo="${esc(a.id)}">Undo</button>`}`).join("")
       || `<span></span><span class="f">Nothing yet.</span><span></span>`}</div></div>`;
   if (!d.open) d.showModal();

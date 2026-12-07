@@ -477,6 +477,57 @@ def test_a_retake_undo_card(cfg, one, monkeypatch):
     assert ok and undone == ["Clippa chat"] and "this one is next" in text
 
 
+def test_undo_the_retake_with_no_item_takes_the_last_one_made(cfg, monkeypatch):
+    """#528: "undo the retake" names no item: the newest retake an Undo can put back, any stream."""
+    from clippa import jsonstate
+
+    streams = cfg["paths"]["streams"]
+    assert catalog.prepare(cfg, "retake_undo", {}).text.startswith("No retake to undo")
+    (streams / "kick-2").mkdir()
+
+    def done(cid: str, at: str) -> dict:
+        return {"comment_id": cid, "comment": "new title", "result": "applied", "at": at,
+                "plan": {"title": "New"}, "before": {"revision": 1, "title": "Old"}}
+
+    jsonstate.write(streams / "kick-1" / "retakes.json",
+                    {"s02_blade": [done("a", "2026-12-05T10:00:00+00:00")],
+                     "s03_x": [{**done("b", "2026-12-06T09:00:00+00:00"), "undone_by": "undo:1"}]})
+    jsonstate.write(streams / "kick-2" / "retakes.json", {"v06_w11": [done("c", "2026-12-05T12:00:00+00:00")]})
+    asked = []
+    monkeypatch.setattr(actions, "resolve", lambda cfg, ref: asked.append(ref) or actions.Item(
+        streams / ref.split("/")[0], ref.split("/")[1], {}))
+    monkeypatch.setattr(catalog, "_row", lambda cfg, it: row(uploaded=False))
+    card = catalog.prepare(cfg, "retake_undo", {})
+    assert card.kind == "card" and asked == ["kick-2/v06_w11"] and card.args == {"undo": "c"}   # b is undone already
+
+
+def test_undoing_a_retake_note_says_its_retake_stays(cfg, monkeypatch):
+    """#528: the action Undo of a retake note leaves the retake it led to; the card says so, and how."""
+    from clippa import jsonstate
+    from clippa.warroom import review as wr
+
+    sdir = cfg["paths"]["streams"] / "kick-1"
+    wr.remember(cfg, "changes", "changes kick-1/s02 (chat)", [{"ref": "kick-1/s02_blade", "before": {}}])
+    at = wr.recent_actions(cfg)[0]["at"]
+    assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": []}
+    p = catalog.prepare(cfg, "undo", {})
+    assert not any("retake" in x for x in p.lines)
+    older = {"comment_id": "o", "result": "applied", "at": "2026-01-01T00:00:00+00:00", "plan": {}}
+    made = {"comment_id": "n", "result": "applied", "at": at, "plan": {"trim": {}}}
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [older, made]})
+    assert wr.recent_actions(cfg)[0]["retakes"] == {"made": ["kick-1/s02"], "planned": []}
+    p = catalog.prepare(cfg, "undo", {})
+    assert any("its retake stays" in x and "'undo retake kick-1/s02'" in x for x in p.lines), p.lines
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [older, {**made, "result": "proposed"}]})
+    assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": ["kick-1/s02"]}
+    assert any("'cancel plan kick-1/s02'" in x for x in catalog.prepare(cfg, "undo", {}).lines)
+    # undone since, or only an older retake: nothing stays from this note
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [older, {**made, "undone_by": "undo:1"}]})
+    assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": []}
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [older]})
+    assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": []}
+
+
 def test_chat_says_the_same_words_as_the_bot(cfg, one, monkeypatch):
     """#499: a release and a retake note read as actions.DONE_WORDS, not chat's own words."""
     item = actions.Item(cfg["paths"]["streams"] / "kick-1", "s02_blade", {})

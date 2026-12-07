@@ -89,12 +89,22 @@ def test_parse_when():
     ("change plan c03 keep the laugh at s02's end", ("retake_plan", {"item": "c03", "answer": "change",
                                                                     "text": "keep the laugh at s02's end"})),
     ("undo retake s02", ("retake_undo", {"item": "s02"})),
+    # #528: an undo that says retake is a retake's Undo, never the action Undo
+    ("undo the retake", ("retake_undo", {})),
+    ("undo that retake", ("retake_undo", {})),
+    ("Undo the last retake.", ("retake_undo", {})),
+    ("undo retake", ("retake_undo", {})),
+    ("undo that retake on v06", ("retake_undo", {"item": "v06"})),
+    ("undo the last retake of s02 kick-131151926", ("retake_undo", {"item": "s02 kick-131151926"})),
+    ("undo the retake of kick-1/s02", ("retake_undo", {"item": "kick-1/s02"})),
+    ("undo the retake on the blade one", ("retake_undo", {"item": "the blade one"})),
 ])
 def test_local_matches(text, want):
     assert chat.match(text, MON) == want
 
 
 @pytest.mark.parametrize("text", ["approve the blade one", "pin c03 someday", "hold s02 please",
+                                  "undo the retakes of s02 and s03", "undo retakes",
                                   "put the blade segment on friday at 3", "upload everything now", "hi"])
 def test_the_rest_goes_to_the_model(text):
     assert chat.match(text, MON) is None

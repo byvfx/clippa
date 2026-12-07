@@ -52,7 +52,7 @@ HELP = ("Tell me what you want done, in your own words. For example:\n"
         "pin c03 fri 15:00 · slot c03 · retitle s02 A Better Title\n"
         "approve all comps · approve s07 and s09 from kino · undo that\n"
         "story <who, what happened> · new cover s02\n"
-        "apply c03 · change plan c03 keep the laugh · cancel plan c03 · undo retake c03\n"
+        "apply c03 · change plan c03 keep the laugh · cancel plan c03 · undo retake c03 · undo the retake\n"
         "/new a fresh topic · /bye end this one · /history · /cost · /away quiet mode · "
         "/back · /clear archive the chat\n"
         "Anything that changes something waits for your tap. I never upload, change config "
@@ -326,6 +326,25 @@ def _verb(t: str, low: str, now: datetime, shows: catalog.ShowNames) -> tuple[st
     return None
 
 
+UNDO_RETAKE = re.compile(r"undo\s+(?:(?:the|that|this|my|last|latest|newest)\s+)*retake"
+                         r"(?:\s+(?:(?:on|of|for|to|from)\s+)?(\S.*))?")
+
+
+def _undo_retake(t: str, low: str, now: datetime, shows: catalog.ShowNames) -> tuple[str, dict] | None:
+    """#528: an undo that says retake is a retake's Undo, never the war room's action Undo:
+    "undo the retake" (the last one made), "undo that retake on v06", "undo the last retake of s02
+    from kino 11-14". An item named reads as "undo retake <item>" does."""
+    m = UNDO_RETAKE.fullmatch(low)
+    if not m:
+        return None
+    if not m.group(1):
+        return "retake_undo", {}
+    rest = t[m.start(1):len(low)].strip()
+    if len(REF_WORD.findall(rest)) > 1:
+        return None   # "undo the retakes of s02 and s03": one at a time; the model asks which
+    return _verb(f"undo retake {rest}", f"undo retake {rest.lower()}", now, shows) or ("retake_undo", {"item": rest})
+
+
 BULK_VERBS = {"approve": "approve", "reject": "reject", "hold": "hold", "release": "release",
               "unhold": "release", "reopen": "reopen"}
 KIND_OF = {"comp": "compilation", "comps": "compilation", "compilation": "compilation",
@@ -410,6 +429,8 @@ def match(text: str, now: datetime, shows: catalog.ShowNames | None = None) -> t
         return "costs", {"period": "month" if m.group(1) and "month" in m.group(1) else "today"}
     if re.fullmatch(r"undo(?: (?:that|it|this|last|the last one|the last thing))?", low):
         return "undo", {}
+    if hit := _undo_retake(t, low, now, shows):
+        return hit
     m = re.fullmatch(r"(?:story|new story)[: ]+(.{8,})", t, re.IGNORECASE)
     if m:
         return "story", {"brief": m.group(1).strip()}

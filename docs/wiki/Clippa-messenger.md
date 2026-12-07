@@ -33,12 +33,16 @@ The tap checks each item again, does the ones that haven't changed, and names th
 left. The whole card is one entry in the war room's undo list.
 
 "undo that" makes a card for the last action made here or in the war room (the war room's
-**Undo**, newest first).
+**Undo**, newest first). That undoes a decision, not a retake's cut: undoing a retake note sends
+the item back to how it was reviewed, and the retake it led to stays. The card says so, with the
+words that put the old cut back.
 
 A retake plan waiting for a yes ([Review](Review#retake-plans)) is answered here too: "apply
 c03", "change plan c03 keep the laugh at the end" (it plans again, a model call) or "cancel plan
-c03". "undo retake c03" puts the item's last retake back. Each is a card; the tap checks that the
-plan (or the retake) is still the one the card showed.
+c03". "undo retake c03" (or "undo the retake on c03") puts the item's last retake back; "undo the
+retake" with no item takes the last retake made. An undo that says retake is always this one,
+never the action Undo above. Each is a card; the tap checks that the plan (or the retake) is
+still the one the card showed.
 
 ## Renaming a video that's up
 

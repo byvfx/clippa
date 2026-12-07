@@ -773,8 +773,17 @@ def _undo_prepare(cfg: dict, args: dict) -> Plan:
     lines = [f"done {when_text(last['at'], tz)}"]
     if last["uploaded"]:
         lines.append(f"{last['uploaded']} already on YouTube: those stay as they are there")
+    lines += retakes_stay(last.get("retakes") or {})
     return Plan("card", text=f"Undo \"{last['label']}\"?", tool="undo", risk=WRITE, lines=lines,
                 args={"id": last["id"]})
+
+
+def retakes_stay(r: dict) -> list[str]:
+    """#528: undoing a retake note doesn't undo the retake it led to; the card says so, and how."""
+    out = [f"this sends {s} back to how it was reviewed; its retake stays. To put the old cut back, "
+           f"say 'undo retake {s}'" for s in r.get("made") or []]
+    out += [f"its retake plan for {s} stays waiting; to drop it, say 'cancel plan {s}'" for s in r.get("planned") or []]
+    return out[:3] + ([f"and {len(out) - 3} more retakes stay"] if len(out) > 3 else [])
 
 
 def _undo_apply(cfg: dict, card: dict) -> tuple[str, bool]:
@@ -1099,11 +1108,17 @@ def _retake_plan_prepare(cfg: dict, args: dict) -> Plan:
 
 
 def _retake_undo_prepare(cfg: dict, args: dict) -> Plan:
-    from .retake import undo_plan, undoable
+    from .retake import newest_undoable, undo_plan, undoable
 
-    item, rows = find_item(cfg, args.get("item", ""))
-    if not item:
-        return _which(cfg, args.get("item", ""), rows, "undo the retake of")
+    if not (args.get("item") or "").strip():   # "undo the retake" (#528): the last one made
+        hit = newest_undoable(cfg["paths"]["streams"])
+        if not hit:
+            return Plan("answer", text="No retake to undo: only an item's last one, once it's made.")
+        item = actions.resolve(cfg, f"{hit[0].name}/{hit[1]}")
+    else:
+        item, rows = find_item(cfg, args["item"])
+        if not item:
+            return _which(cfg, args["item"], rows, "undo the retake of")
     h = undoable(item.stream_dir, item.key)
     if not h:
         return Plan("answer", text=f"{item.short} has no retake to undo (only its last one, once it's made).")
@@ -1260,15 +1275,17 @@ def build() -> dict[str, Tool]:
                    "query": {"type": "string", "description": "words from the titles"},
                    "reason": {"type": "string", "description": "reject only: why"}}, ("verb",)),
              _bulk_prepare),
-        Tool("undo", WRITE, "undo the last review action made here or in the war room, as "
-             "the war room's Undo does", _obj({}), _undo_prepare),
+        Tool("undo", WRITE, "undo the last review action made here or in the war room (an approve, "
+             "reject, hold, pin, retake note...), as the war room's Undo does. Not a retake's cut, title "
+             "or cover: undoing a retake is retake_undo", _obj({}), _undo_prepare),
         Tool("retake_plan", WRITE, "answer an item's retake plan waiting for a yes: apply it, change it (say "
              "what it should do instead: it plans again) or cancel it",
              _obj({"item": ITEM, "answer": {"type": "string", "enum": list(RETAKE_VERBS)},
                    "text": {"type": "string", "description": "change only: what it should do instead"}},
                   ("item", "answer")), _retake_plan_prepare),
         Tool("retake_undo", WRITE, "undo an item's last retake: its cut, title, cover and so on as they were, "
-             "sent for review as a new revision", _obj({"item": ITEM}, ("item",)), _retake_undo_prepare),
+             "sent for review as a new revision. Use it whenever an undo mentions a retake. "
+             "No item: the last retake made", _obj({"item": ITEM}), _retake_undo_prepare),
         Tool("slot", WRITE, "pin an approved item to the next open release slot of its kind",
              _obj({"item": ITEM}, ("item",)), _slot_prepare),
         Tool("story", SPEND, story_help, story_schema, _story_prepare),
