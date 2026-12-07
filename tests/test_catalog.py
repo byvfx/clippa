@@ -496,9 +496,12 @@ def test_undo_the_retake_with_no_item_takes_the_last_one_made(cfg, monkeypatch):
     asked = []
     monkeypatch.setattr(actions, "resolve", lambda cfg, ref: asked.append(ref) or actions.Item(
         streams / ref.split("/")[0], ref.split("/")[1], {}))
-    monkeypatch.setattr(catalog, "_row", lambda cfg, it: row(uploaded=False))
-    card = catalog.prepare(cfg, "retake_undo", {})
-    assert card.kind == "card" and asked == ["kick-2/v06_w11"] and card.args == {"undo": "c"}   # b is undone already
+    up = {"v06_w11"}
+    monkeypatch.setattr(catalog, "_row", lambda cfg, it: row(uploaded=it.key in up))
+    card = catalog.prepare(cfg, "retake_undo", {})   # v06 is newest but on YouTube; b is undone already
+    assert card.kind == "card" and asked == ["kick-2/v06_w11", "kick-1/s02_blade"] and card.args == {"undo": "a"}
+    up.add("s02_blade")
+    assert "No retake to undo" in catalog.prepare(cfg, "retake_undo", {}).text
 
 
 def test_undoing_a_retake_note_says_its_retake_stays(cfg, monkeypatch):
@@ -526,6 +529,10 @@ def test_undoing_a_retake_note_says_its_retake_stays(cfg, monkeypatch):
     assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": []}
     jsonstate.write(sdir / "retakes.json", {"s02_blade": [older]})
     assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": []}
+    # the note replied to a plan that was already waiting: that plan stays
+    waiting = {**older, "result": "proposed", "talk": [{"who": "x", "text": "shorter", "at": at}]}
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [waiting]})
+    assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": ["kick-1/s02"]}
 
 
 def test_chat_says_the_same_words_as_the_bot(cfg, one, monkeypatch):

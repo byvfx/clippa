@@ -268,7 +268,7 @@ VERBS = {  # first word(s) -> (tool, what the rest of the line is)
     "apply": ("retake_plan", ""), "apply plan": ("retake_plan", ""), "apply the plan for": ("retake_plan", ""),
     "cancel plan": ("retake_plan", ""), "cancel the plan for": ("retake_plan", ""),
     "change plan": ("retake_plan", "text"), "change the plan for": ("retake_plan", "text"),
-    "undo retake": ("retake_undo", ""), "undo the retake of": ("retake_undo", ""),
+    "undo retake": ("retake_undo", ""),   # its other wordings: _undo_retake, which reads them as this one
 }
 FIXED = {"apply": {"answer": "apply"}, "apply plan": {"answer": "apply"}, "apply the plan for": {"answer": "apply"},
          "cancel plan": {"answer": "cancel"}, "cancel the plan for": {"answer": "cancel"},
@@ -340,6 +340,8 @@ def _undo_retake(t: str, low: str, now: datetime, shows: catalog.ShowNames) -> t
     if not m.group(1):
         return "retake_undo", {}
     rest = t[m.start(1):len(low)].strip()
+    if rest.lower().split()[0] in ("note", "notes"):
+        return None   # "undo the retake note on v06": the note (the action Undo), maybe; the model asks
     if len(REF_WORD.findall(rest)) > 1:
         return None   # "undo the retakes of s02 and s03": one at a time; the model asks which
     return _verb(f"undo retake {rest}", f"undo retake {rest.lower()}", now, shows) or ("retake_undo", {"item": rest})

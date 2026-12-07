@@ -40,7 +40,7 @@ words that put the old cut back.
 A retake plan waiting for a yes ([Review](Review#retake-plans)) is answered here too: "apply
 c03", "change plan c03 keep the laugh at the end" (it plans again, a model call) or "cancel plan
 c03". "undo retake c03" (or "undo the retake on c03") puts the item's last retake back; "undo the
-retake" with no item takes the last retake made. An undo that says retake is always this one,
+retake" with no item takes the last retake made on an item that isn't on YouTube yet. An undo that says retake is always this one,
 never the action Undo above. Each is a card; the tap checks that the plan (or the retake) is
 still the one the card showed.
 

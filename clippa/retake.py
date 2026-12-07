@@ -1386,16 +1386,15 @@ def last_undoable(hs: list[dict]) -> dict | None:
     return h if (h.get("before") or {}).get("revision") is not None else None
 
 
-def newest_undoable(streams: Path) -> tuple[Path, str, dict] | None:
-    """Of every stream's items, the one whose undoable retake (last_undoable) was made last: (its
-    stream dir, its key, the retake), or None. "undo the retake" with no item named (#528)."""
-    best: tuple[Path, str, dict] | None = None
+def undoable_newest_first(streams: Path) -> list[tuple[Path, str, dict]]:
+    """Every item's retake an Undo can put back (last_undoable), newest first: (its stream dir, its
+    key, the retake). "undo the retake" with no item named takes the first that still can (#528)."""
+    out = []
     for p in streams.glob("*/retakes.json"):
         for key, hs in (jsonstate.read_or(p, {}) or {}).items():
-            h = last_undoable(hs or [])
-            if h and (best is None or str(h.get("at", "")) > str(best[2].get("at", ""))):
-                best = (p.parent, key, h)
-    return best
+            if h := last_undoable(hs or []):
+                out.append((p.parent, key, h))
+    return sorted(out, key=lambda x: str(x[2].get("at", "")), reverse=True)
 
 
 def standing_since(sdir: Path, key: str, at: str) -> dict | None:
@@ -1405,7 +1404,9 @@ def standing_since(sdir: Path, key: str, at: str) -> dict | None:
     hs = (jsonstate.read_or(sdir / "retakes.json", {}) or {}).get(key) or []
     for h in reversed(hs):
         if str(h.get("at", "")) < at:
-            break
+            # a note sent while a plan waited replies to it (a "talk" turn) instead of making one
+            talk = h.get("talk") or []
+            return h if h.get("result") in OPEN and talk and str(talk[-1].get("at", "")) >= at else None
         if h.get("undo_of") or (h.get("plan") or {}).get("music"):
             continue
         if h.get("result") in OPEN or (h.get("result") == "applied" and not h.get("undone_by")):

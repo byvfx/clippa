@@ -1107,14 +1107,27 @@ def _retake_plan_prepare(cfg: dict, args: dict) -> Plan:
                 args={"answer": verb, "text": text, "plan": h["comment_id"], "round": len(h.get("talk") or [])})
 
 
+def _last_retaken(cfg: dict) -> actions.Item | None:
+    """The item whose undoable retake was made last, of those still in review and not on YouTube."""
+    from .retake import undoable_newest_first
+
+    for sdir, key, _ in undoable_newest_first(cfg["paths"]["streams"]):
+        try:
+            item = actions.resolve(cfg, f"{sdir.name}/{key}")
+            if not _row(cfg, item)["uploaded"]:
+                return item
+        except (ClipperError, KeyError):   # gone from review since: the next one
+            continue
+    return None
+
+
 def _retake_undo_prepare(cfg: dict, args: dict) -> Plan:
-    from .retake import newest_undoable, undo_plan, undoable
+    from .retake import undo_plan, undoable
 
     if not (args.get("item") or "").strip():   # "undo the retake" (#528): the last one made
-        hit = newest_undoable(cfg["paths"]["streams"])
-        if not hit:
-            return Plan("answer", text="No retake to undo: only an item's last one, once it's made.")
-        item = actions.resolve(cfg, f"{hit[0].name}/{hit[1]}")
+        item = _last_retaken(cfg)
+        if not item:
+            return Plan("answer", text="No retake to undo: only an item's last one, while it isn't on YouTube.")
     else:
         item, rows = find_item(cfg, args["item"])
         if not item:
@@ -1285,7 +1298,7 @@ def build() -> dict[str, Tool]:
                   ("item", "answer")), _retake_plan_prepare),
         Tool("retake_undo", WRITE, "undo an item's last retake: its cut, title, cover and so on as they were, "
              "sent for review as a new revision. Use it whenever an undo mentions a retake. "
-             "No item: the last retake made", _obj({"item": ITEM}), _retake_undo_prepare),
+             "Leave item out only when they named none: then it's the last retake made", _obj({"item": ITEM}), _retake_undo_prepare),
         Tool("slot", WRITE, "pin an approved item to the next open release slot of its kind",
              _obj({"item": ITEM}, ("item",)), _slot_prepare),
         Tool("story", SPEND, story_help, story_schema, _story_prepare),

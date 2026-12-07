@@ -104,7 +104,7 @@ def test_local_matches(text, want):
 
 
 @pytest.mark.parametrize("text", ["approve the blade one", "pin c03 someday", "hold s02 please",
-                                  "undo the retakes of s02 and s03", "undo retakes",
+                                  "undo the retakes of s02 and s03", "undo retakes", "undo the retake note on v06",
                                   "put the blade segment on friday at 3", "upload everything now", "hi"])
 def test_the_rest_goes_to_the_model(text):
     assert chat.match(text, MON) is None
