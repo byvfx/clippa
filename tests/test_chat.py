@@ -97,7 +97,9 @@ def test_parse_when():
     ("undo that retake on v06", ("retake_undo", {"item": "v06"})),
     ("undo the last retake of s02 kick-131151926", ("retake_undo", {"item": "s02 kick-131151926"})),
     ("undo the retake of kick-1/s02", ("retake_undo", {"item": "kick-1/s02"})),
-    ("undo the retake on the blade one", ("retake_undo", {"item": "the blade one"})),
+    ("undo the retake please", ("retake_undo", {})),
+    ("undo the retake for me", ("retake_undo", {})),
+    ("undo that retake on v06 please", ("retake_undo", {"item": "v06"})),
 ])
 def test_local_matches(text, want):
     assert chat.match(text, MON) == want
@@ -105,6 +107,7 @@ def test_local_matches(text, want):
 
 @pytest.mark.parametrize("text", ["approve the blade one", "pin c03 someday", "hold s02 please",
                                   "undo the retakes of s02 and s03", "undo retakes", "undo the retake note on v06",
+                                  "undo the retake on fire", "undo the retake on the blade one",
                                   "put the blade segment on friday at 3", "upload everything now", "hi"])
 def test_the_rest_goes_to_the_model(text):
     assert chat.match(text, MON) is None

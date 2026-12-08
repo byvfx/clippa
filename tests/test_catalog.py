@@ -536,6 +536,12 @@ def test_undoing_a_retake_note_says_its_retake_stays(cfg, monkeypatch):
     waiting = {**older, "result": "proposed", "talk": [{"who": "x", "text": "shorter", "at": at}]}
     jsonstate.write(sdir / "retakes.json", {"s02_blade": [waiting]})
     assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": ["kick-1/s02"]}
+    # "yes" to it: answered in place (answered_at, no talk), then applied; the retake stays (Grok on #531)
+    yes = {**older, "result": "applied", "answered_at": at}
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [yes]})
+    assert wr.recent_actions(cfg)[0]["retakes"] == {"made": ["kick-1/s02"], "planned": []}
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [{**yes, "result": "cancelled"}]})
+    assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": []}
     # a music row queued while that plan waited sits after it (Grok on #531)
     music = {"comment_id": "m", "result": "queued", "at": "2026-01-02T00:00:00+00:00", "plan": {"music": [{}]}}
     jsonstate.write(sdir / "retakes.json", {"s02_blade": [waiting, music]})

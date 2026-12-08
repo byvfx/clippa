@@ -337,14 +337,18 @@ def _undo_retake(t: str, low: str, now: datetime, shows: catalog.ShowNames) -> t
     m = UNDO_RETAKE.fullmatch(low)
     if not m:
         return None
-    if not m.group(1):
+    rest = t[m.start(1):len(low)].strip() if m.group(1) else ""
+    # "for me" loses its "for" to the regex above: "me" alone is filler too
+    rest = re.sub(r"(?i)^(?:for me|me|please|pls|plz|thanks|thx|now)\b\W*|\W*\b(?:please|pls|plz|thanks|thx|for me|now)$",
+                  "", rest).strip(" ,.!")
+    if not rest:   # "undo the retake", "undo the retake please": the last one made
         return "retake_undo", {}
-    rest = t[m.start(1):len(low)].strip()
     if rest.lower().split()[0] in ("note", "notes"):
         return None   # "undo the retake note on v06": the note (the action Undo), maybe; the model asks
     if len(REF_WORD.findall(rest)) > 1:
         return None   # "undo the retakes of s02 and s03": one at a time; the model asks which
-    return _verb(f"undo retake {rest}", f"undo retake {rest.lower()}", now, shows) or ("retake_undo", {"item": rest})
+    # an item named ("on v06", "of s02 from kino 11-14"); title words or anything else: the model's turn
+    return _verb(f"undo retake {rest}", f"undo retake {rest.lower()}", now, shows)
 
 
 BULK_VERBS = {"approve": "approve", "reject": "reject", "hold": "hold", "release": "release",

@@ -1405,11 +1405,14 @@ def standing_since(sdir: Path, key: str, at: str) -> dict | None:
     for h in reversed(hs):
         if h.get("undo_of") or (h.get("plan") or {}).get("music"):
             continue   # whenever made: a music row queued while a plan waited sits after that plan
+        stands = h.get("result") in OPEN or (h.get("result") == "applied" and not h.get("undone_by"))
         if str(h.get("at", "")) < at:
-            # a note sent while a plan waited replies to it (a "talk" turn) instead of making one
+            # a note sent while a plan waited answers it in place: a "talk" turn (change it) or
+            # answered_at (apply), and the entry keeps its own older "at", applied or not
             talk = h.get("talk") or []
-            return h if h.get("result") in OPEN and talk and str(talk[-1].get("at", "")) >= at else None
-        if h.get("result") in OPEN or (h.get("result") == "applied" and not h.get("undone_by")):
+            touched = max(str(talk[-1].get("at", "")) if talk else "", str(h.get("answered_at", "")))
+            return h if stands and touched >= at else None
+        if stands:
             return h
     return None
 
