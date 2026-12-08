@@ -162,8 +162,9 @@ the callback's OSError), so don't chase it again.
   little tech debt, simple for the user; `studio/` holds mockups, research notes and media reports, out of the package; serve and the
   bot are compose-only. **Merge policy and reviews are in AGENTS.md (Checks)** and wiki Developing#code-review-on-prs: a code PR
   (`clippa/`, `tests/`, `deploy/`, `.github/`, `pyproject.toml`) gets the local `code-review` skill before the first push, then
-  Copilot, or Grok's `review` workflow while Copilot is out of credits (back 11-20 "for a few more days"; delete the workflow once
-  Copilot reviews again; its repo secret `OPENROUTER_API_KEY` stays); merge once the review is in, each finding answered, CI green.
+  Copilot, or Grok's `review` workflow while Copilot is out of credits (**enabled again 12-07 at the user's word: Copilot
+  reviewed nothing on #531 and a reviewer request didn't stick**; ~$0.60 a push; disable it once Copilot reviews again; its repo
+  secret `OPENROUTER_API_KEY` stays); merge once the review is in, each finding answered, CI green.
   Other PRs (wiki, `uv.lock`, `clipper.example.toml`, `streamers.json`) have CI but no review, notes-only ones neither; both merge on
   the user's word. A fork's PR: read the diff by hand, then the user's word.
 
@@ -173,8 +174,8 @@ the callback's OSError), so don't chase it again.
   `streams/.serve/status.json`), `bot` (`streams/.bot/status.json`) and `worker` (cuts with QSV on the iGPU).
   Code changes go out with `bash deploy/hub/deploy.sh` from a main checkout (since 11-25 every deploy script refuses from a
   checkout behind origin/main, `--force` overrides, `--any-branch` on the recorder; `--env PATH` deploys from a worktree of main with `C:\clipper`'s env.local); `clippa services status|restart ...`
-  runs docker compose there (`[serve] hub`). **The hub is at 40127bd (deployed 12-05), all of v0.5.0 and
-  the hardening fixes through #525;** the recorder untouched. **The config and
+  runs docker compose there (`[serve] hub`). **The hub is at 9d23f11 (deployed 12-07), all of v0.5.0 and
+  the hardening fixes through #531;** the recorder untouched. **The config and
   all state are on the NAS:** `//192.168.0.155/docker/clipper` (`/data`) holds `clipper.toml` (the one copy;
   `CLIPPER_CONFIG` on the laptop points at it), `schedule.json`, secrets/, backups/, logs/, faces/, voices/,
   news/, weekly/, archive/, layouts/, people.json, fonts/. The laptop's old copies: `backups/laptop-state-2026-11-05/`.
@@ -240,9 +241,11 @@ the callback's OSError), so don't chase it again.
   The Pi Durable spike (#495, v0.6.0, after #365 step 2) tries Pi Durable as this container's runtime instead of
   OpenCode, and its go/no-go should inform the phone bridge call.
 - **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
-  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 40127bd
-  (deployed 12-05 20:43 from the Mac: everything through #525). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
-  `v06`; Kitsu reply, Clippa chat, "Make it a retake", a story trim and a Short's cover are still to try. Its tickets:
+  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 9d23f11
+  (deployed 12-07 from the Mac: everything through #531, #528's chat undo). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
+  `v06`; Kitsu reply and Clippa chat tried 12-05 (#527, #528, #530 filed; #528 fixed in PR #531: "undo the retake" in chat
+  is a retake's Undo, and undoing a retake note says its retake stays; check it on v06 from the phone); "Make it a retake"
+  (#529), a story trim and a Short's cover are still to try. Its tickets:
   #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; deployed, check it on v06 with
   "start 3 seconds later", ~$0.01 a plan), #514 (PR #519), #510 and #515 (PR #522, closed 12-05),
   #509 (PR #523: a link in the review channel to a post in an old stream's thread, `[discord] old_thread_hours`),
