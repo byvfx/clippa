@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .. import actions, jsonstate, review, schedule
+from .. import retake as retake_mod
 from ..config import for_stream
 from ..errors import ClipperError
 from ..states import RELEASE_KIND
@@ -74,8 +75,23 @@ def remember(cfg: dict, action: str, label: str, done: list[dict]) -> str:
 def recent_actions(cfg: dict) -> list[dict]:
     d = jsonstate.read(undo_path(cfg), {"actions": []})
     return [{k: a[k] for k in ("id", "at", "action", "label", "undone")}
-            | {"n": len(a["items"]), "uploaded": _stuck(a)}
+            | {"n": len(a["items"]), "uploaded": _stuck(a), "retakes": _retakes_since(cfg, a)}
             for a in d["actions"]]
+
+def _retakes_since(cfg: dict, entry: dict) -> dict:
+    """#528: a retake note's items whose retake was made since or is on its way (applied, being
+    made or planned again: "made") or waits for a yes ("planned", which `cancel plan` drops), as
+    stream/short. Undoing the note sends an item back to how it was reviewed;
+    the retake stays, and only a retake's own Undo puts the old cut back."""
+    out: dict = {"made": [], "planned": []}
+    if entry["action"] != "changes" or entry["undone"]:
+        return out
+    for x in entry["items"]:
+        stream, _, key = x["ref"].partition("/")
+        h = retake_mod.standing_since(cfg["paths"]["streams"] / stream, key, entry["at"])
+        if h:
+            out["planned" if h.get("result") == "proposed" else "made"].append(f"{stream}/{key.split('_')[0]}")
+    return out
 
 def _stuck(entry: dict) -> int:
     """Items already on YouTube whose undo leaves something there as it is: all but a title-only

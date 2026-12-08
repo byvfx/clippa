@@ -272,7 +272,8 @@ def test_a_layout_a_person_chose_since_stands(sdir, monkeypatch):
 
 def test_a_preview_older_than_its_video_isnt_kept_with_the_cut(sdir):
     cfg, d = sdir   # clippa shorts --force replaced the video; the preview wasn't made again
-    os.utime(d / "shorts/v01_t12_x.mp4")
+    t = (d / "review/v01_t12.mp4").stat().st_mtime + 5   # newer for sure: "now" may share the preview's clock tick on Windows
+    os.utime(d / "shorts/v01_t12_x.mp4", (t, t))
     b = keep(d, "v01_t12", SHORT)
     assert b.get("preview") and "preview" not in b["cut"]   # Compare still has it; Undo makes it again
 
