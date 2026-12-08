@@ -1394,7 +1394,9 @@ def undoable_newest_first(streams: Path) -> list[tuple[Path, str, dict]]:
         for key, hs in (jsonstate.read_or(p, {}) or {}).items():
             if h := last_undoable(hs or []):
                 out.append((p.parent, key, h))
-    return sorted(out, key=lambda x: str(x[2].get("at", "")), reverse=True)
+    # made last, as near as retakes.json says: a plan applied after a yes (answered_at) was made
+    # then, not when it was proposed ("at"; Grok on #531)
+    return sorted(out, key=lambda x: max(str(x[2].get("at", "")), str(x[2].get("answered_at", ""))), reverse=True)
 
 
 def standing_since(sdir: Path, key: str, at: str) -> dict | None:

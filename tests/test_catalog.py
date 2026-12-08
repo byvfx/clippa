@@ -502,6 +502,12 @@ def test_undo_the_retake_with_no_item_takes_the_last_one_made(cfg, monkeypatch):
     assert card.kind == "card" and asked == ["kick-2/v06_w11", "kick-1/s02_blade"] and card.args == {"undo": "a"}
     up.add("s02_blade")
     assert "No retake to undo" in catalog.prepare(cfg, "retake_undo", {}).text
+    # proposed first but applied last (a yes days later): that is the last retake made
+    up.clear()
+    asked.clear()
+    jsonstate.write(streams / "kick-1" / "retakes.json",
+                    {"s02_blade": [{**done("a", "2026-12-01T10:00:00+00:00"), "answered_at": "2026-12-10T15:00:00+00:00"}]})
+    assert catalog.prepare(cfg, "retake_undo", {}).args == {"undo": "a"} and asked == ["kick-1/s02_blade"]
 
 
 def test_undoing_a_retake_note_says_its_retake_stays(cfg, monkeypatch):
