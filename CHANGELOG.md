@@ -12,6 +12,10 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-06: In Clippa chat, an undo that says retake ("undo the retake", "undo that retake on v06") puts
+  the retake's cut back; with no item named, the last retake made. Before, it could run the war room's
+  action Undo instead and answer "Undone" while the retake stayed. Undoing a retake note now says
+  the retake stays, on the chat card and in the war room's undo list (#528).
 - 12-05: After a retake note, the war room's toast says the plan shows under Retakes (with a
   **Retakes** button), and the Retakes tab counts the plans waiting for an answer (#511).
 - 12-05: The war room's Hold button says **Hold** or **Release** on a phone too, in the hold's color while

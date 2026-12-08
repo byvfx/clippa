@@ -52,7 +52,7 @@ HELP = ("Tell me what you want done, in your own words. For example:\n"
         "pin c03 fri 15:00 · slot c03 · retitle s02 A Better Title\n"
         "approve all comps · approve s07 and s09 from kino · undo that\n"
         "story <who, what happened> · new cover s02\n"
-        "apply c03 · change plan c03 keep the laugh · cancel plan c03 · undo retake c03\n"
+        "apply c03 · change plan c03 keep the laugh · cancel plan c03 · undo retake c03 · undo the retake\n"
         "/new a fresh topic · /bye end this one · /history · /cost · /away quiet mode · "
         "/back · /clear archive the chat\n"
         "Anything that changes something waits for your tap. I never upload, change config "
@@ -268,7 +268,7 @@ VERBS = {  # first word(s) -> (tool, what the rest of the line is)
     "apply": ("retake_plan", ""), "apply plan": ("retake_plan", ""), "apply the plan for": ("retake_plan", ""),
     "cancel plan": ("retake_plan", ""), "cancel the plan for": ("retake_plan", ""),
     "change plan": ("retake_plan", "text"), "change the plan for": ("retake_plan", "text"),
-    "undo retake": ("retake_undo", ""), "undo the retake of": ("retake_undo", ""),
+    "undo retake": ("retake_undo", ""),   # its other wordings: _undo_retake, which reads them as this one
 }
 FIXED = {"apply": {"answer": "apply"}, "apply plan": {"answer": "apply"}, "apply the plan for": {"answer": "apply"},
          "cancel plan": {"answer": "cancel"}, "cancel the plan for": {"answer": "cancel"},
@@ -324,6 +324,31 @@ def _verb(t: str, low: str, now: datetime, shows: catalog.ShowNames) -> tuple[st
             return None
         return tool, args   # a write without its text (NEEDS_TEXT): prepare() asks for it
     return None
+
+
+UNDO_RETAKE = re.compile(r"undo\s+(?:(?:the|that|this|my|last|latest|newest)\s+)*retake"
+                         r"(?:\s+(?:(?:on|of|for|to|from)\s+)?(\S.*))?")
+
+
+def _undo_retake(t: str, low: str, now: datetime, shows: catalog.ShowNames) -> tuple[str, dict] | None:
+    """#528: an undo that says retake is a retake's Undo, never the war room's action Undo:
+    "undo the retake" (the last one made), "undo that retake on v06", "undo the last retake of s02
+    from kino 11-14". An item named reads as "undo retake <item>" does."""
+    m = UNDO_RETAKE.fullmatch(low)
+    if not m:
+        return None
+    rest = t[m.start(1):len(low)].strip() if m.group(1) else ""
+    # "for me" loses its "for" to the regex above: "me" alone is filler too
+    rest = re.sub(r"(?i)^(?:for me|me|please|pls|plz|thanks|thx|now)\b\W*|\W*\b(?:please|pls|plz|thanks|thx|for me|now)$",
+                  "", rest).strip(" ,.!")
+    if not rest:   # "undo the retake", "undo the retake please": the last one made
+        return "retake_undo", {}
+    if rest.lower().split()[0] in ("note", "notes"):
+        return None   # "undo the retake note on v06": the note (the action Undo), maybe; the model asks
+    if len(REF_WORD.findall(rest)) > 1:
+        return None   # "undo the retakes of s02 and s03": one at a time; the model asks which
+    # an item named ("on v06", "of s02 from kino 11-14"); title words or anything else: the model's turn
+    return _verb(f"undo retake {rest}", f"undo retake {rest.lower()}", now, shows)
 
 
 BULK_VERBS = {"approve": "approve", "reject": "reject", "hold": "hold", "release": "release",
@@ -410,6 +435,8 @@ def match(text: str, now: datetime, shows: catalog.ShowNames | None = None) -> t
         return "costs", {"period": "month" if m.group(1) and "month" in m.group(1) else "today"}
     if re.fullmatch(r"undo(?: (?:that|it|this|last|the last one|the last thing))?", low):
         return "undo", {}
+    if hit := _undo_retake(t, low, now, shows):
+        return hit
     m = re.fullmatch(r"(?:story|new story)[: ]+(.{8,})", t, re.IGNORECASE)
     if m:
         return "story", {"brief": m.group(1).strip()}

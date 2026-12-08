@@ -1386,6 +1386,39 @@ def last_undoable(hs: list[dict]) -> dict | None:
     return h if (h.get("before") or {}).get("revision") is not None else None
 
 
+def undoable_newest_first(streams: Path) -> list[tuple[Path, str, dict]]:
+    """Every item's retake an Undo can put back (last_undoable), newest first: (its stream dir, its
+    key, the retake). "undo the retake" with no item named takes the first that still can (#528)."""
+    out = []
+    for p in streams.glob("*/retakes.json"):
+        for key, hs in (jsonstate.read_or(p, {}) or {}).items():
+            if h := last_undoable(hs or []):
+                out.append((p.parent, key, h))
+    # made last, as near as retakes.json says: a plan applied after a yes (answered_at) was made
+    # then, not when it was proposed ("at"; Grok on #531)
+    return sorted(out, key=lambda x: max(str(x[2].get("at", "")), str(x[2].get("answered_at", ""))), reverse=True)
+
+
+def standing_since(sdir: Path, key: str, at: str) -> dict | None:
+    """The item's newest retake made at or after `at` (an ISO time, UTC as retakes.json writes it)
+    that still stands: applied and not undone, or a plan still open. Not an Undo's own entry or a
+    Music list change. The war room's action Undo of a retake note leaves it as it is (#528)."""
+    hs = (jsonstate.read_or(sdir / "retakes.json", {}) or {}).get(key) or []
+    for h in reversed(hs):
+        if h.get("undo_of") or (h.get("plan") or {}).get("music"):
+            continue   # whenever made: a music row queued while a plan waited sits after that plan
+        stands = h.get("result") in OPEN or (h.get("result") == "applied" and not h.get("undone_by"))
+        if str(h.get("at", "")) < at:
+            # a note sent while a plan waited answers it in place: a "talk" turn (change it) or
+            # answered_at (apply), and the entry keeps its own older "at", applied or not
+            talk = h.get("talk") or []
+            touched = max(str(talk[-1].get("at", "")) if talk else "", str(h.get("answered_at", "")))
+            return h if stands and touched >= at else None
+        if stands:
+            return h
+    return None
+
+
 def undo_plan(sdir: Path, st: dict, h: dict) -> tuple[dict, list[str]]:
     """The plan that puts back what retake h changed, from its "before", and its words."""
     p, b = h.get("plan") or {}, h["before"]
