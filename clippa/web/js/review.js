@@ -42,7 +42,7 @@ async function undo(id) {
 // #528: undoing a retake note sends the item back to how it was reviewed; the retake it led to stays
 function retakeStays(a) {
   const made = (a.retakes && a.retakes.made) || [], planned = (a.retakes && a.retakes.planned) || [];
-  return (made.length ? ` <span style="color:var(--amber)" title="Undo sends it back to how it was reviewed. The retake stays: undo that under Retakes.">· retake stays</span>` : "")
+  return (made.length ? ` <span style="color:var(--amber)" title="Undo sends it back to how it was reviewed. The retake stays (made, or on its way): once it is made, undo it under Retakes.">· retake stays</span>` : "")
     + (planned.length ? ` <span style="color:var(--amber)" title="Its retake plan still waits for an answer under Retakes.">· plan stays</span>` : "");
 }
 async function showUndo() {

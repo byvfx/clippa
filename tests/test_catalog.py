@@ -524,6 +524,9 @@ def test_undoing_a_retake_note_says_its_retake_stays(cfg, monkeypatch):
     jsonstate.write(sdir / "retakes.json", {"s02_blade": [older, {**made, "result": "proposed"}]})
     assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": ["kick-1/s02"]}
     assert any("'cancel plan kick-1/s02'" in x for x in catalog.prepare(cfg, "undo", {}).lines)
+    for going in ("go", "replan"):   # applied or being planned again: on its way, not a plan to cancel
+        jsonstate.write(sdir / "retakes.json", {"s02_blade": [older, {**made, "result": going}]})
+        assert wr.recent_actions(cfg)[0]["retakes"] == {"made": ["kick-1/s02"], "planned": []}
     # undone since, or only an older retake: nothing stays from this note
     jsonstate.write(sdir / "retakes.json", {"s02_blade": [older, {**made, "undone_by": "undo:1"}]})
     assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": []}
@@ -532,6 +535,10 @@ def test_undoing_a_retake_note_says_its_retake_stays(cfg, monkeypatch):
     # the note replied to a plan that was already waiting: that plan stays
     waiting = {**older, "result": "proposed", "talk": [{"who": "x", "text": "shorter", "at": at}]}
     jsonstate.write(sdir / "retakes.json", {"s02_blade": [waiting]})
+    assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": ["kick-1/s02"]}
+    # a music row queued while that plan waited sits after it (Grok on #531)
+    music = {"comment_id": "m", "result": "queued", "at": "2026-01-02T00:00:00+00:00", "plan": {"music": [{}]}}
+    jsonstate.write(sdir / "retakes.json", {"s02_blade": [waiting, music]})
     assert wr.recent_actions(cfg)[0]["retakes"] == {"made": [], "planned": ["kick-1/s02"]}
 
 

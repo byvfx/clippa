@@ -780,8 +780,8 @@ def _undo_prepare(cfg: dict, args: dict) -> Plan:
 
 def retakes_stay(r: dict) -> list[str]:
     """#528: undoing a retake note doesn't undo the retake it led to; the card says so, and how."""
-    out = [f"this sends {s} back to how it was reviewed; its retake stays. To put the old cut back, "
-           f"say 'undo retake {s}'" for s in r.get("made") or []]
+    out = [f"this sends {s} back to how it was reviewed; its retake stays (made, or on its way). To put "
+           f"the old cut back once it's made, say 'undo retake {s}'" for s in r.get("made") or []]
     out += [f"its retake plan for {s} stays waiting; to drop it, say 'cancel plan {s}'" for s in r.get("planned") or []]
     return out[:3] + ([f"and {len(out) - 3} more retakes stay"] if len(out) > 3 else [])
 

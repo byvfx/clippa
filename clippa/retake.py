@@ -1403,12 +1403,12 @@ def standing_since(sdir: Path, key: str, at: str) -> dict | None:
     Music list change. The war room's action Undo of a retake note leaves it as it is (#528)."""
     hs = (jsonstate.read_or(sdir / "retakes.json", {}) or {}).get(key) or []
     for h in reversed(hs):
+        if h.get("undo_of") or (h.get("plan") or {}).get("music"):
+            continue   # whenever made: a music row queued while a plan waited sits after that plan
         if str(h.get("at", "")) < at:
             # a note sent while a plan waited replies to it (a "talk" turn) instead of making one
             talk = h.get("talk") or []
             return h if h.get("result") in OPEN and talk and str(talk[-1].get("at", "")) >= at else None
-        if h.get("undo_of") or (h.get("plan") or {}).get("music"):
-            continue
         if h.get("result") in OPEN or (h.get("result") == "applied" and not h.get("undone_by")):
             return h
     return None

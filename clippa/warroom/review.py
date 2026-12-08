@@ -79,8 +79,9 @@ def recent_actions(cfg: dict) -> list[dict]:
             for a in d["actions"]]
 
 def _retakes_since(cfg: dict, entry: dict) -> dict:
-    """#528: a retake note's items whose retake was made since ("made") or waits for a yes
-    ("planned"), as stream/short. Undoing the note sends an item back to how it was reviewed;
+    """#528: a retake note's items whose retake was made since or is on its way (applied, being
+    made or planned again: "made") or waits for a yes ("planned", which `cancel plan` drops), as
+    stream/short. Undoing the note sends an item back to how it was reviewed;
     the retake stays, and only a retake's own Undo puts the old cut back."""
     out: dict = {"made": [], "planned": []}
     if entry["action"] != "changes" or entry["undone"]:
@@ -89,7 +90,7 @@ def _retakes_since(cfg: dict, entry: dict) -> dict:
         stream, _, key = x["ref"].partition("/")
         h = retake_mod.standing_since(cfg["paths"]["streams"] / stream, key, entry["at"])
         if h:
-            out["planned" if h.get("result") in retake_mod.OPEN else "made"].append(f"{stream}/{key.split('_')[0]}")
+            out["planned" if h.get("result") == "proposed" else "made"].append(f"{stream}/{key.split('_')[0]}")
     return out
 
 def _stuck(entry: dict) -> int:
