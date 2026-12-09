@@ -163,7 +163,7 @@ YES = _said("apply|apply it|yes|yep|yeah|sure|go|go ahead|ok|okay|do it|looks go
 NO = _said("cancel|cancel it|no|nope|never ?mind|stop|leave it|drop it|forget it")
 # #540: while a plan asks a question, "yes" or "no" answers it; only these still act as the buttons
 APPLY_WORD = _said("apply|apply it|apply the plan")
-CANCEL_WORD = _said("cancel|cancel it|cancel the plan|never ?mind|drop it|forget it")
+CANCEL_WORD = _said("cancel|cancel it|cancel the plan|stop|never ?mind|drop it|forget it")
 
 
 # #306: a reject whose reason asks for a fix ("say PPP, not Andy") is offered as a retake instead
