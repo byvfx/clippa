@@ -1748,13 +1748,13 @@ def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) 
     """A note left on an item whose plan is waiting (a Kitsu comment, Discord's Changes):
     "apply" / "yes" applies the plan, "cancel" / "no" drops it, anything else changes it."""
     verb = reply_verb(note)
-    missed, fixes = [], []
-    if verb != "cancel":   # Copilot on #488: a correction the sync passed over, then "apply"
-        missed = missed_notes(cfg, sdir, key, h, comment_id)
-        fixes = [(i, t) for i, t in missed if reply_verb(t) == "change"]
-    # with a correction among them, every missed reply is taken here: an "apply" left after it
-    # was for the plan before it, and the new one is asked again
-    h = _settle(sdir, key, h, reply_ids=[*h.get("reply_ids", []), *(i for i, _ in missed if fixes), comment_id])
+    missed = missed_notes(cfg, sdir, key, h, comment_id)
+    # Copilot on #488: a correction the sync passed over, then "apply": planned again with it
+    fixes = [(i, t) for i, t in missed if reply_verb(t) == "change"] if verb != "cancel" else []
+    # every missed reply is taken here, so none comes up again later (the sync passes over taken
+    # Kitsu replies, #530): this, the newest answer, stands for them, and with a correction among
+    # them an "apply" left after it was for the plan before it, so the new one is asked again
+    h = _settle(sdir, key, h, reply_ids=[*h.get("reply_ids", []), *(i for i, _ in missed), comment_id])
     if fixes:   # planned again with it, and asked again
         note = "\n".join([t for _, t in fixes] + ([note] if verb == "change" else []))
         verb = "change"

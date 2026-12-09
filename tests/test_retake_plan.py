@@ -532,7 +532,24 @@ def test_a_correction_the_sync_missed_is_planned_before_an_apply(stream, monkeyp
     assert entries(sdir)[0]["reply_ids"] == ["n2", "n3", "n4"]   # the "ok" was for the plan before: taken too
     monkeypatch.setattr(retake, "missed_notes", lambda *a: [("n5", "ok")])   # no correction: taken as it is
     h = retake.process(cfg, sdir, KEY, "apply", "n6")
-    assert entries(sdir)[0]["reply_ids"][-1] == "n6" and "n5" not in entries(sdir)[0]["reply_ids"]
+    assert entries(sdir)[0]["reply_ids"][-2:] == ["n5", "n6"]   # the "ok" too: it never comes up again
+
+
+def test_the_newest_answer_stands_for_the_ones_before_it(stream, monkeypatch):
+    """Grok on #537: "cancel" then a Reply "end at the laugh": the correction is planned, and the
+    cancel is taken with it (not left to cancel the new plan later); "apply" then a Reply
+    "cancel": cancelled, and the apply taken with it (not planned from later)."""
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    monkeypatch.setattr(retake, "missed_notes", lambda *a: [("n2", "cancel")])
+    h = retake.process(cfg, sdir, KEY, "end at the laugh", "n3")
+    assert h["result"] == "proposed" and seen["plans"][-1][1][-1]["text"] == "end at the laugh"
+    assert entries(sdir)[0]["reply_ids"] == ["n2", "n3"]
+    monkeypatch.setattr(retake, "missed_notes", lambda *a: [("n4", "apply")])
+    assert retake.process(cfg, sdir, KEY, "cancel", "n5")["result"] == "cancelled" and seen["applied"] == []
+    assert entries(sdir)[0]["reply_ids"] == ["n2", "n3", "n4", "n5"]
+    jsonstate.write(sdir / "review.json", {KEY: {"decision": "changes_requested", "comment": "apply", "comment_id": "n4"}})
+    assert retake.pending(cfg) == []
 
 
 def test_missed_notes_are_the_kitsu_comments_since_the_plan(stream, monkeypatch):
@@ -745,11 +762,20 @@ def test_a_reply_under_a_plan_note_is_the_newest_decision_comment():
     comments[1]["task_status_id"] = "OLD"   # the note was left with another status: not this decision's
     assert review.decision_comment_entry(gazu, task) == ("c1", "start 7 seconds later")
     # Grok on #537: a new retake note after an old plan's note, then a reply under the old one: the
-    # note is what's next, not the stale reply (which would be refused and the note lost)
+    # reply is newest, and once taken (refused) the sync passes over it, so the note comes up next
     comments[1]["task_status_id"] = "S"
     comments[1]["replies"] = [{"id": "r9", "text": "apply", "created_at": "2026-12-06T12:00:00"}]
     comments.append({"id": "new", "text": "cut the intro", "task_status_id": "S", "created_at": "2026-12-06T11:00:00"})
-    assert review.decision_comment_entry(gazu, task) == ("new", "cut the intro")
+    assert review.decision_comment_entry(gazu, task) == ("reply:pn/r9", "apply")
+    assert review.decision_comment_entry(gazu, task, {"reply:pn/r9"}) == ("new", "cut the intro")
+
+
+def test_the_sync_passes_over_replies_retake_has_taken(tmp_path):
+    from clippa import review
+    jsonstate.write(tmp_path / "retakes.json", {"c03": [{"comment_id": "n1", "reply_ids": ["n2", "reply:pn/r1"]}],
+                                                "s02": [{"comment_id": "n3", "reply_ids": ["reply:pn2/r2"]}]})
+    assert review.handled_replies(tmp_path) == {"reply:pn/r1", "reply:pn2/r2"}
+    assert review.handled_replies(tmp_path / "none") == set()
 
 
 @pytest.fixture
