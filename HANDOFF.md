@@ -174,8 +174,8 @@ the callback's OSError), so don't chase it again.
   `streams/.serve/status.json`), `bot` (`streams/.bot/status.json`) and `worker` (cuts with QSV on the iGPU).
   Code changes go out with `bash deploy/hub/deploy.sh` from a main checkout (since 11-25 every deploy script refuses from a
   checkout behind origin/main, `--force` overrides, `--any-branch` on the recorder; `--env PATH` deploys from a worktree of main with `C:\clipper`'s env.local); `clippa services status|restart ...`
-  runs docker compose there (`[serve] hub`). **The hub is at 9d23f11 (deployed 12-07), all of v0.5.0 and
-  the hardening fixes through #531;** the recorder untouched. **The config and
+  runs docker compose there (`[serve] hub`). **The hub is at 1da5ba9 (deployed 12-09), all of v0.5.0 and
+  the hardening fixes through #538;** the recorder untouched. **The config and
   all state are on the NAS:** `//192.168.0.155/docker/clipper` (`/data`) holds `clipper.toml` (the one copy;
   `CLIPPER_CONFIG` on the laptop points at it), `schedule.json`, secrets/, backups/, logs/, faces/, voices/,
   news/, weekly/, archive/, layouts/, people.json, fonts/. The laptop's old copies: `backups/laptop-state-2026-11-05/`.
@@ -241,7 +241,8 @@ the callback's OSError), so don't chase it again.
   the stopgap and stays. Serve's own jobs may keep the stopgap models until serve next restarts.
 
 ## Waiting on the user
-- Top up Anthropic credits when wanted (since 11-26); until then Claude calls go through OpenRouter. Nothing to change after.
+- **Keeping Claude (user, 12-09):** stay on direct Claude models; don't apply the OpenRouter overlay. Top up Anthropic credits
+  when wanted (since 11-26); until then the `[llm] fallback` sends refused calls through OpenRouter. Nothing to change after.
 - Draft: the NAS agent container (`deploy/agent`, OpenCode + OpenRouter) beside `clippa-claude`.
   It comes up dark (`CHECKUP_AT` empty). Phone bridge is still Brandon's call: Option A keeps
   `claude remote-control` on `clippa-claude`; Option B would be a loopback OpenCode server on
@@ -250,10 +251,13 @@ the callback's OSError), so don't chase it again.
   The Pi Durable spike (#495, v0.6.0, after #365 step 2) tries Pi Durable as this container's runtime instead of
   OpenCode, and its go/no-go should inform the phone bridge call.
 - **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
-  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 9d23f11
-  (deployed 12-07 from the Mac: everything through #531, #528's chat undo). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
+  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 1da5ba9
+  (deployed 12-09 from the Mac: everything through #537 and #538). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
   `v06`; Kitsu reply and Clippa chat tried 12-05 (#527, #528, #530 filed; #528 fixed in PR #531: "undo the retake" in chat
-  is a retake's Undo, and undoing a retake note says its retake stays; check it on v06 from the phone); "Make it a retake"
+  is a retake's Undo, and undoing a retake note says its retake stays; check it on v06 from the phone; #530 fixed in
+  PR #537: Kitsu's Reply under the plan note answers it, the newest answer wins; check it on v06 with a note, then Reply
+  "apply" under the plan note, ~$0.01; #527 fixed in PR #538: "undo retake v06" / "apply v06" offer only the items they
+  can act on); "Make it a retake"
   (#529), a story trim and a Short's cover are still to try. Its tickets:
   #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; deployed, check it on v06 with
   "start 3 seconds later", ~$0.01 a plan), #514 (PR #519), #510 and #515 (PR #522, closed 12-05),
@@ -264,8 +268,7 @@ the callback's OSError), so don't chase it again.
   `clippa` line whose command or flag doesn't exist. v0.4.0 was PR #395 (11-23), v0.3.0 PR #372 (11-21). The recorder
   is at 6ac5d37 (`0.3.0+13`, 11-22): redeploy it when no show is live. The claude container was deployed 11-20 at bd1369b (#356);
   the nightly checkup is on (`CHECKUP_AT=08:30`).
-- Delete the merged branch `feat/retake-one-video` on origin (#488's; the agent's delete was refused). `uv lock` warns that
-  `av==19.0.1` is yanked (double free decoding audio with custom channel layouts; 19.0.2+ fixes it): a lock bump, not done.
+- `uv lock` warns that `av==19.0.1` is yanked (double free decoding audio with custom channel layouts; 19.0.2+ fixes it): a lock bump, not done.
 - Clippa chat works on the phone (user, 11-20). `[chat] model` is Haiku (`claude-haiku-5-5`) by default; any provider's model string
   works there, so BYOK is `[chat] model = "openrouter:<vendor>/<model>"` with `OPENROUTER_API_KEY` (wiki Model-providers); the
   Discord bot doesn't use the chat. The cloud environment named "clipper" (11-18) holds an OpenRouter key for cloud Grok reviews: kept (user).
@@ -323,8 +326,8 @@ the callback's OSError), so don't chase it again.
 - **OpenRouter Claude overlay (not applied):** `docs/openrouter-claude.toml` is every Claude
   stage model at the same tier and effort, as `openrouter:anthropic/claude-*.5`. No price
   rows: a `--dry-run` reads OpenRouter's public list once per process. Paste into
-  `clipper.toml`; it needs `OPENROUTER_API_KEY`. The defaults stay on Claude. Direct Claude
-  access ends around 2026-12-22.
+  `clipper.toml`; it needs `OPENROUTER_API_KEY`. The defaults stay on Claude, and the user is
+  keeping Claude for now (12-09).
 - **Long segments (config-7 prep, not in production):** `[segments] split_over_s` defaults to 0
   (off). A negative value is off too; a non-number is a one-line error. The NAS `clipper.toml` does
   not set it. **`[segments] max_s = 5400` (90 min) on the NAS since 2026-11-27** (user, #430 closed: 3 of 4 hour-plus
