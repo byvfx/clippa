@@ -14,7 +14,8 @@ Developing#releases.
 
 - 12-09: A retake plan that asks a question shows it first ("Clippa asks: …") with an **Answer**
   button in place of Change it, in the war room and on Discord (its form says "Your answer"); the
-  Kitsu note starts "It asks:" and asks for your answer. Clippa plans again with it (#540).
+  Kitsu note starts "It asks:" and asks for your answer. Clippa plans again with it (#540). A Kitsu
+  reply of "yes" or "no" to such a plan is its answer; only "apply" and "cancel" act.
 - 12-09: In Kitsu, a **Reply** under a retake plan's `[clippa]` note answers the plan ("apply",
   "cancel", or what to do instead), as a new comment does. Before, a reply there was never read
   and the plan kept waiting. A reply under an earlier round's note, or after the plan was

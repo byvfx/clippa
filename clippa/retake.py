@@ -161,6 +161,9 @@ def _said(words: str) -> re.Pattern:
 
 YES = _said("apply|apply it|yes|yep|yeah|sure|go|go ahead|ok|okay|do it|looks good|lgtm|sounds good|perfect")
 NO = _said("cancel|cancel it|no|nope|never ?mind|stop|leave it|drop it|forget it")
+# #540: while a plan asks a question, "yes" or "no" answers it; only these still act as the buttons
+APPLY_WORD = _said("apply|apply it|apply the plan")
+CANCEL_WORD = _said("cancel|cancel it|cancel the plan|stop|never ?mind|drop it|forget it")
 
 
 # #306: a reject whose reason asks for a fix ("say PPP, not Andy") is offered as a retake instead
@@ -1746,11 +1749,13 @@ def plan_preview(cfg: dict, sdir: Path, key: str, st: dict, h: dict) -> str | No
 
 def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) -> dict:
     """A note left on an item whose plan is waiting (a Kitsu comment, Discord's Changes):
-    "apply" / "yes" applies the plan, "cancel" / "no" drops it, anything else changes it."""
-    verb = reply_verb(note)
+    "apply" / "yes" applies the plan, "cancel" / "no" drops it, anything else changes it. While
+    the plan asks a question, "yes" and "no" answer it: only "apply" and "cancel" act (#540)."""
+    asks = bool(((h.get("plan") or {}).get("question") or "").strip())   # #540: "no" answers it, not cancels
+    verb = reply_verb(note, asks)
     missed = missed_notes(cfg, sdir, key, h, comment_id)
     # Copilot on #488: a correction the sync passed over, then "apply": planned again with it
-    fixes = [(i, t) for i, t in missed if reply_verb(t) == "change"] if verb != "cancel" else []
+    fixes = [(i, t) for i, t in missed if reply_verb(t, asks) == "change"] if verb != "cancel" else []
     # every missed reply is taken here, so none comes up again later (the sync passes over taken
     # Kitsu replies, #530): this, the newest answer, stands for them, and with a correction among
     # them an "apply" left after it was for the plan before it, so the new one is asked again
@@ -1792,11 +1797,13 @@ def kitsu_reply(cfg: dict, sdir: Path, key: str, note: str, comment_id: str, not
     return {"comment_id": comment_id, "comment": note, "result": "refused"}
 
 
-def reply_verb(note: str) -> str:
-    """apply, cancel or change: what a reply to a waiting plan says."""
+def reply_verb(note: str, asks: bool = False) -> str:
+    """apply, cancel or change: what a reply to a waiting plan says. asks: the plan asks a
+    question, so "yes" or "no" is its answer (a change), and only "apply" / "cancel" act (#540)."""
     bare = re.sub(r"(?i)\b(?:thanks|thank you|please)\b", " ", note)   # "yes please", "no thanks"
-    return ("change" if not re.search(r"\w", bare) else "apply" if YES.fullmatch(bare)
-            else "cancel" if NO.fullmatch(bare) else "change")
+    yes, no = (APPLY_WORD, CANCEL_WORD) if asks else (YES, NO)
+    return ("change" if not re.search(r"\w", bare) else "apply" if yes.fullmatch(bare)
+            else "cancel" if no.fullmatch(bare) else "change")
 
 
 def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> list[tuple[str, str]]:

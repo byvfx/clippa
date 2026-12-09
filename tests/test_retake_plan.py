@@ -817,6 +817,24 @@ def test_a_kitsu_reply_no_cancels_and_other_words_change_the_plan(noted):
     assert entries(sdir)[1]["kitsu_note_id"] == "note4"   # round 2 has its own note
 
 
+def test_a_yes_or_no_to_a_plans_question_answers_it(noted, monkeypatch):
+    """Grok on #541: while a plan asks, "no" or "yes" in Kitsu is its answer, planned again with it;
+    only "apply" and "cancel" still act as the buttons do."""
+    cfg, sdir, seen = noted
+    asking = {**PLAN, "question": "Keep the laugh at the end?"}   # edits and a question: Apply and Answer
+    monkeypatch.setattr(retake, "plan", lambda *a, **k: (dict(asking), 0.02))
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    h = retake.process(cfg, sdir, KEY, "no", "reply:note1/r1")
+    assert h["result"] == "proposed" and h["talk"][-1]["text"] == "no" and not seen["applied"]
+    h = retake.process(cfg, sdir, KEY, "yes please", "reply:note2/r2")
+    assert h["result"] == "proposed" and h["talk"][-1]["text"] == "yes please" and not seen["applied"]
+    assert retake.process(cfg, sdir, KEY, "apply", "reply:note3/r3")["result"] == "applied"
+    retake.process(cfg, sdir, KEY, "end earlier", "n4")
+    assert retake.process(cfg, sdir, KEY, "cancel", "reply:note4/r4")["result"] == "cancelled"
+    assert retake.reply_verb("no") == "cancel" and retake.reply_verb("no", asks=True) == "change"
+    assert retake.reply_verb("never mind", asks=True) == "cancel"
+
+
 def test_a_kitsu_reply_under_an_earlier_rounds_note_is_refused(noted):
     cfg, sdir, seen = noted
     retake.process(cfg, sdir, KEY, "start later", "n1")
