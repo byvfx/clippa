@@ -92,11 +92,14 @@ def plan_question(cfg: dict, ref: str) -> str:
     """#540: the waiting plan's question, for the Answer form ("" when there is none or it can't be read)."""
     from . import retake
 
+    ref, _, tag = ref.partition("~")
     try:
-        item = actions.resolve(cfg, ref.partition("~")[0])
+        item = actions.resolve(cfg, ref)
     except ClipperError:
         return ""
-    h = retake.waiting(item.stream_dir, item.key) or {}
+    h = retake.waiting(item.stream_dir, item.key)
+    if not h or (tag and tag != retake.plan_tag(h)):   # an older round's message: its answer is refused anyway
+        return ""
     return ((h.get("plan") or {}).get("question") or "").strip()
 
 

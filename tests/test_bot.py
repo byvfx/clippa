@@ -236,7 +236,10 @@ def test_a_plans_answer_button_asks_its_question(defaults, tmp_path, monkeypatch
     jsonstate.write(sdir / "retakes.json", {"c03_t12": [{"comment_id": "n1", "result": "proposed",
                                                          "plan": {"question": "The cover or the length?"}}]})
     monkeypatch.setattr(actions, "resolve", lambda cfg, ref: actions.Item(sdir, "c03_t12", {}))
-    assert bot.plan_question(defaults, "kick-1/c03~abc.0") == "The cover or the length?"
+    from clippa import retake
+    tag = retake.plan_tag({"comment_id": "n1"})
+    assert bot.plan_question(defaults, f"kick-1/c03~{tag}") == "The cover or the length?"
+    assert bot.plan_question(defaults, "kick-1/c03~old.0") == ""   # an older round's message
     jsonstate.write(sdir / "retakes.json", {})
     assert bot.plan_question(defaults, "kick-1/c03~abc.0") == ""
 
