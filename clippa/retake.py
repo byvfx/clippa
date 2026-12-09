@@ -1778,9 +1778,15 @@ def kitsu_reply(cfg: dict, sdir: Path, key: str, note: str, comment_id: str, not
     if to is None:
         print(f"  {sdir.name}/{key}: a reply under a retake plan's note, but no plan in retakes.json: {said!r}")
         return {"comment_id": comment_id, "comment": note, "result": "refused"}
-    _settle(sdir, key, to, reply_ids=[*to.get("reply_ids", []), comment_id])
-    why = ("was under an earlier round's note; answer the plan waiting now: reply under its note, or in the "
-           "war room or on Discord" if h else "came after the plan was answered, so it changed nothing")
+    with jsonstate.update(sdir / "retakes.json", {}) as data:   # appended under the lock: taken once
+        for x in data.get(key, []):
+            if x["comment_id"] == to["comment_id"] and comment_id not in x.get("reply_ids", []):
+                x["reply_ids"] = [*x.get("reply_ids", []), comment_id]
+    if h is None:
+        why = "came after the plan was answered, so it changed nothing"
+    else:   # no note of its own when Kitsu was down as it was shown: nothing to reply under
+        why = ("was under an earlier plan's note; answer the plan waiting now: "
+               + ("reply under its newest note, or " if h.get("kitsu_note_id") else "") + "in the war room or on Discord")
     _kitsu_note(cfg, sdir, key, f"Your reply \"{said}\" {why}.")
     print(f"  {sdir.name}/{key}: Kitsu reply {said!r} refused: {why}")
     return {"comment_id": comment_id, "comment": note, "result": "refused"}

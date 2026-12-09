@@ -789,7 +789,10 @@ def test_a_kitsu_reply_under_an_earlier_rounds_note_is_refused(noted):
     assert h["result"] == "refused" and seen["applied"] == []
     assert retake.waiting(sdir, KEY)["kitsu_note_id"] == "note2"
     assert entries(sdir)[0]["reply_ids"] == ["reply:note1/r1"]   # taken once
-    assert "earlier round" in seen["notes"][-1] and '"apply"' in seen["notes"][-1]
+    assert "earlier plan's note" in seen["notes"][-1] and '"apply"' in seen["notes"][-1]
+    assert "reply under its newest note" in seen["notes"][-1]
+    retake.process(cfg, sdir, KEY, "apply", "reply:note1/r1")   # again: taken once, not listed twice
+    assert entries(sdir)[0]["reply_ids"] == ["reply:note1/r1"]
     assert retake.process(cfg, sdir, KEY, "apply", "reply:note2/r2")["result"] == "applied"
 
 
