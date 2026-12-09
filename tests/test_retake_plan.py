@@ -114,7 +114,12 @@ def test_a_plan_that_only_asks_cannot_be_applied(stream, monkeypatch):
         {**PLAN, "trim": None, "question": "The cover or the length?"}, 0.02))
     h = retake.process(cfg, sdir, KEY, "single issue", "n1")
     assert h["words"] == ["Question: The cover or the length?"]
-    assert [c["custom_id"].split(":")[1] for c in seen["discord"][0][1][0]["components"]] == ["rtchange", "rtcancel"]
+    # #540: answered, not changed: an Answer button, and the question leads the note and the message
+    assert [c["custom_id"].split(":")[1] for c in seen["discord"][0][1][0]["components"]] == ["rtanswer", "rtcancel"]
+    assert [c["label"] for c in seen["discord"][0][1][0]["components"]] == ["Answer", "Cancel"]
+    note = seen["notes"][0]
+    assert "waiting for a yes: It asks: The cover or the length?" in note and "reply here with your answer" in note
+    assert "Question:" not in note and "It asks: The cover or the length?" in seen["discord"][0][0]
     with pytest.raises(ClipperError, match="changes nothing"):
         retake.answer(cfg, sdir, KEY, "apply", "Brandon")
 
@@ -866,3 +871,17 @@ def test_missed_notes_take_replies_under_this_plans_note(stream, monkeypatch):
                                                               ("reply:pn2/b", "end at the laugh")]
     # Grok on #537: answering with b, c (left after it) isn't taken with it: it comes up next
     assert MISSED_NOTES(cfg, sdir, KEY, h, "reply:pn2/b") == [("mid", "and keep the laugh")]
+
+
+def test_a_plan_with_edits_and_a_question_offers_apply_and_answer(stream, monkeypatch):
+    """#540: edits it can make and a question besides: Apply, Answer and Cancel."""
+    cfg, sdir, seen = stream
+    monkeypatch.setattr(retake, "plan", lambda *a, **k: ({**PLAN, "question": "Keep the laugh at the end?"}, 0.02))
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    assert [c["label"] for c in seen["discord"][0][1][0]["components"]] == ["Apply", "Answer", "Cancel"]
+    assert '"apply", "cancel", or your answer.' in seen["notes"][0]
+    monkeypatch.setattr(retake, "plan", lambda *a, **k: (dict(PLAN), 0.02))   # the answer settles it
+    retake.answer(cfg, sdir, KEY, "change", "Brandon", "yes keep it")   # what Answer sends
+    retake.run(cfg, sync=False)
+    assert [c["label"] for c in seen["discord"][-1][1][0]["components"]] == ["Apply", "Change it", "Cancel"]
+    assert "what it should do instead." in seen["notes"][-1]

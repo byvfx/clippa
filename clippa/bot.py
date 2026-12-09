@@ -74,9 +74,11 @@ FORMS = {  # action: (modal title, field label, required, max length, multiline)
     "pin": ("Pin release time", "YYYY-MM-DD HH:MM, or a date; empty unpins", False, 16, False),
     "thumbtext": ("Thumbnail text", "2-4 words on the thumbnail", True, 40, False),
     "rtchange": ("Change the retake plan", "What should it do instead?", True, 1000, True),
+    "rtanswer": ("Answer the retake plan", "Your answer", True, 1000, True),   # #540: the plan asks
     "rtfix": ("Make it a retake instead", "What should change?", True, 1000, True),   # #306: after a reject
 }
 RETAKE_ANSWERS = {"rtapply": "apply", "rtchange": "change", "rtcancel": "cancel",   # #306: a plan's buttons
+                  "rtanswer": "change",   # #540: an answer to the plan's question plans it again with it
                   "rtundo": "undo"}   # and a retake card's Undo
 NEWS_POST_S = 300  # how often the bot posts what `clippa news check` (a serve job) found
 BLINDS_POST_S = 300  # ...and asks about the blinds `clippa blinds check` (a serve job) stored
@@ -84,6 +86,21 @@ BLINDS_POST_S = 300  # ...and asks about the blinds `clippa blinds check` (a ser
 
 class UserError(Exception):
     pass
+
+
+def plan_question(cfg: dict, ref: str) -> str:
+    """#540: the waiting plan's question, for the Answer form ("" when there is none or it can't be read)."""
+    from . import retake
+
+    ref, _, tag = ref.partition("~")
+    try:
+        item = actions.resolve(cfg, ref)
+    except ClipperError:
+        return ""
+    h = retake.waiting(item.stream_dir, item.key)
+    if not h or (tag and tag != retake.plan_tag(h)):   # an older round's message: its answer is refused anyway
+        return ""
+    return ((h.get("plan") or {}).get("question") or "").strip()
 
 
 def _activity(line: str):
@@ -180,12 +197,13 @@ class Details(discord.ui.Modal):
 
 
 class Form(discord.ui.Modal):
-    def __init__(self, bot: Bot, action: str, ref: str, default: str = ""):
+    def __init__(self, bot: Bot, action: str, ref: str, default: str = "", placeholder: str = ""):
         title, label, required, max_len, multiline = FORMS[action]
         super().__init__(title=title, timeout=900)
         self.bot, self.action, self.ref = bot, action, ref
         self.field = discord.ui.TextInput(
             label=label, required=required, max_length=max_len, default=default[:max_len] or None,
+            placeholder=placeholder[:100] or None,   # Discord's limit
             style=discord.TextStyle.paragraph if multiline else discord.TextStyle.short)
         self.add_item(self.field)
 
@@ -687,7 +705,8 @@ class Bot(discord.Client):
                     default = row[{"pin": "publish_at", "thumbtext": "thumb_text", "rtfix": "comment"}[action]]
                 except (ClipperError, KeyError):
                     pass
-            await interaction.response.send_modal(Form(self, action, ref, default[:100]))
+            await interaction.response.send_modal(Form(self, action, ref, default[:100],
+                                                       plan_question(self.cfg, ref) if action == "rtanswer" else ""))
             return
         await interaction.response.defer()
         await self.apply(interaction, action, ref, "")
