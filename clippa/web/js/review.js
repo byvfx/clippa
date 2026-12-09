@@ -34,7 +34,7 @@ function retakeFix(ref) {  // #306: a reject that reads like a fix, sent back as
   if (!n.trim()) { toast("That needs some text.", true); return; }
   act(ref, "changes", { text: n.trim() });
 }
-const RTFIX_SHOWN = new Set();  // #529: the items whose Make it a retake has made its entrance
+const RTFIX_AT = new Map();  // #529: when each item's Make it a retake first showed: its entrance runs 2.6 s
 function upsert(row) { const k = STATE.items.findIndex(x => x.ref === row.ref); if (k >= 0) { STATE.items[k] = { ...STATE.items[k], ...row }; MUTATED++; } }
 
 // ---------- #23 undo ----------
@@ -450,18 +450,21 @@ function fillModalState(i, fields) {
   if ($("#mRetakes")) $("#mRetakes").innerHTML = retakeHist(STATE.retakes.filter(h => `${h.stream}/${h.key}` === i.ref));
   $("#mState").className = `state ${i.decision}`; $("#mState").textContent = (DEC[i.decision] || i.decision) + (i.hold ? " · held" : "");
   const r = esc(i.ref), queued = NAV.includes(i.ref);
-  $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
+  if (i.retake_offer && !RTFIX_AT.has(i.ref)) RTFIX_AT.set(i.ref, Date.now());
+  const fresh = Date.now() - (RTFIX_AT.get(i.ref) ?? 0) < 2600;
+  const acts = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
     + (i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${r}" title="Approve, then the next item (A)">${ic("check")}Approve</button>` : "")
     + (REOPENS(i.decision) ? `<button class="btn" data-act="reopen" data-ref="${r}" title="Reopen: back to waiting for review (U)">${ic("reopen")}Reopen</button>` : "")
     // #529: after a reject that reads like a fix, one button says it, in its own look (not the pencil),
     // with an entrance the first time it shows for the item
-    + (i.retake_offer ? `<button class="btn rtfix${RTFIX_SHOWN.has(i.ref) ? "" : " fresh"}" data-act="rtfix" data-ref="${r}" title="Its reject reason reads like a fix: send it back as a retake note instead (C)">${ic("sync")}Make it a retake</button>`
+    + (i.retake_offer ? `<button class="btn rtfix${fresh ? " fresh" : ""}" data-act="rtfix" data-ref="${r}" title="Its reject reason reads like a fix: send it back as a retake note instead (C)">${ic("sync")}Make it a retake</button>`
       : `<button class="btn warn" data-act="changes" data-ref="${r}" title="Retake note (C)" aria-label="Retake note">${ic("edit")}</button>`)
     + `<button class="btn bad" data-act="reject" data-ref="${r}" title="Reject (R)" aria-label="Reject">${ic("close")}</button>`
     // #512: its word on the phone too, and the hold's color while held: an icon alone didn't say which way a press goes
     + `<button class="btn${i.hold ? " warn" : ""}" id="bHold" title="${i.hold ? "Held: release it (H)" : "Hold: keep it out of the schedule (H)"}">${ic(i.hold ? "play" : "pause")}${i.hold ? "Release" : "Hold"}</button>`
     + (queued ? `<button class="btn nav" data-move="1" title="Next (J, or swipe left)" aria-label="Next">${ic("right")}</button>` : "");
-  if (i.retake_offer) RTFIX_SHOWN.add(i.ref);
+  // the same buttons aren't drawn again: the refresh right after a reject would cut the entrance short
+  if ($("#mActs").dataset.drawn !== acts) { $("#mActs").innerHTML = acts; $("#mActs").dataset.drawn = acts; }
   $("#bHold").onclick = () => {   // #512: a release on the phone asks first: it was easy to press by mistake
     if (i.hold && PHONE.matches && !confirm(`Release the hold on ${i.short}? Once approved, it can be scheduled again.`)) return;
     act(i.ref, "hold", { on: !i.hold });
