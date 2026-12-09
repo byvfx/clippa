@@ -254,9 +254,9 @@ the callback's OSError), so don't chase it again.
   retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 1da5ba9
   (deployed 12-09 from the Mac: everything through #537 and #538). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
   `v06`; Kitsu reply and Clippa chat tried 12-05 (#527, #528, #530 filed; #528 fixed in PR #531: "undo the retake" in chat
-  is a retake's Undo, and undoing a retake note says its retake stays; check it on v06 from the phone; #530 fixed in
-  PR #537: Kitsu's Reply under the plan note answers it, the newest answer wins; check it on v06 with a note, then Reply
-  "apply" under the plan note, ~$0.01; #527 fixed in PR #538: "undo retake v06" / "apply v06" offer only the items they
+  is a retake's Undo, and undoing a retake note says its retake stays; #530 fixed in PR #537: Kitsu's Reply under the
+  plan note answers it, the newest answer wins; both checked on v06 by the user 12-09 (a change made, then undone in
+  chat); #527 fixed in PR #538: "undo retake v06" / "apply v06" offer only the items they
   can act on); "Make it a retake"
   (#529), a story trim and a Short's cover are still to try. Its tickets:
   #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; deployed, check it on v06 with
