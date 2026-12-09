@@ -106,6 +106,7 @@ function keyAct(key, ref) {
   } else if (key === "u") { if (REOPENS(i.decision)) act(ref, "reopen"); else toast("Only approved and rejected items reopen."); }
   else if (key === "r") { const n = ask(`Reject ${i.short}? Say why (kept as a scoring example):`, true); if (n) act(ref, "reject", { text: n }); }
   else if (key === "c") {
+    if (i.retake_offer) { retakeFix(ref); return; }   // #529: a reject that reads like a fix starts from its reason
     if (OPEN) { $("#fChanges").focus(); return; }
     const n = ask(`What should change? Clippa will re-cut / re-thumbnail it from this note${retakeCost()}:`, true); if (n) act(ref, "changes", { text: n });
   } else if (key === "h") act(ref, "hold", { on: !i.hold });

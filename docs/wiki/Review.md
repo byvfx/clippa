@@ -95,8 +95,9 @@ A segment, a compilation or a story is always cut again; those cuts are stream c
 is quick (#508).
 
 A reject never starts a retake. When its reason reads like a fix ("say PPP, not Andy", "starts
-too late", a wrong name in the title), the war room's item window shows **Make it a retake** and
-the bot's reply to the Reject has **Make it a retake instead**: either asks what should change,
+too late", a wrong name in the title), the war room's toast for the reject offers **Make it a retake**,
+the item window shows it in place of the Retake note pencil (<kbd>C</kbd> does the same), and
+the bot's reply to the Reject has **Make it a retake instead**: each asks what should change,
 starting from the reason, and sends it back as a retake note. Otherwise the reject stays.
 
 A line of the note that starts with a time is pinned to that moment of the video: `0:12 — cut

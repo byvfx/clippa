@@ -15,16 +15,26 @@ async function act(ref, action, extra = {}) {  // true when done, false when it 
     // r.word: the server's word for it, the same the bot and Clippa chat say (#499)
     // #511: a retake note's item leaves this list, and its plan comes to the Retakes tab (r.goto);
     // the server words it by the stream's own [retake] confirm
-    toast(`${r.word || "Done"}: ${ref.split("/")[1].split("_")[0]}${r.note ? " — " + r.note : ""}`, false, r.undo,
+    // #529: a reject whose reason reads like a fix offers a retake there and then, as Discord's reply does
+    const fix = action === "reject" && r.row?.retake_offer;
+    toast(`${r.word || "Done"}: ${ref.split("/")[1].split("_")[0]}${r.note ? " — " + r.note : ""}${fix ? " — that reads like a fix." : ""}`, false, r.undo,
       r.goto === "retakes" ? ["Retakes", () => {
         if ($("#modal").open) { closeModal(); if ($("#modal").open) return; }  // kept open for unsaved edits
-        goPage("queue"); TAB = "retakes"; SEL = null; renderQueue(); }] : null);
+        goPage("queue"); TAB = "retakes"; SEL = null; renderQueue(); }]
+      : fix ? ["Make it a retake", () => retakeFix(ref)] : null);
     if (OPEN === ref) fillModalState(STATE.items.find(x => x.ref === ref));
     refresh();
     return true;
   } catch (e) { toast(e.message, true); return false; }
   finally { SENDING.delete(send); BUSY.delete(ref); renderQueue(); }
 }
+function retakeFix(ref) {  // #306: a reject that reads like a fix, sent back as a retake note from its reason
+  const i = STATE.items.find(x => x.ref === ref), n = prompt("Make it a retake instead? What should change (its reject reason to start from):", i?.comment || "");
+  if (n === null) return;
+  if (!n.trim()) { toast("That needs some text.", true); return; }
+  act(ref, "changes", { text: n.trim() });
+}
+const RTFIX_SHOWN = new Set();  // #529: the items whose Make it a retake has made its entrance
 function upsert(row) { const k = STATE.items.findIndex(x => x.ref === row.ref); if (k >= 0) { STATE.items[k] = { ...STATE.items[k], ...row }; MUTATED++; } }
 
 // ---------- #23 undo ----------
@@ -216,7 +226,7 @@ document.addEventListener("click", e => {
   if (t.dataset.act) {
     const ref = t.dataset.ref, a = t.dataset.act;
     if (a === "changes") { const n = ask(`What should change? Clippa will ${STATE.retake_cost?.confirm ? "plan a re-cut / new cover from this note and wait for your Apply" : "re-cut / re-thumbnail it from this note"}${retakeCost()}:`, true); if (n) act(ref, "changes", { text: n }); }
-    else if (a === "rtfix") { const i = STATE.items.find(x => x.ref === ref), n = prompt("Make it a retake instead? What should change (its reject reason to start from):", i?.comment || ""); if (n === null) return; if (!n.trim()) { toast("That needs some text.", true); return; } act(ref, "changes", { text: n.trim() }); }
+    else if (a === "rtfix") retakeFix(ref);
     else if (a === "reject") { const n = ask("Why reject it? (kept as a scoring example)", true); if (n) act(ref, "reject", { text: n }); }
     else if (a === "approve" && OPEN === ref) keyAct("a", ref);  // in the item window: then the next item
     else act(ref, a);
@@ -443,12 +453,15 @@ function fillModalState(i, fields) {
   $("#mActs").innerHTML = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
     + (i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${r}" title="Approve, then the next item (A)">${ic("check")}Approve</button>` : "")
     + (REOPENS(i.decision) ? `<button class="btn" data-act="reopen" data-ref="${r}" title="Reopen: back to waiting for review (U)">${ic("reopen")}Reopen</button>` : "")
-    + `<button class="btn warn" data-act="changes" data-ref="${r}" title="Retake note (C)" aria-label="Retake note">${ic("edit")}</button>`
-    + (i.retake_offer ? `<button class="btn warn" data-act="rtfix" data-ref="${r}" title="Its reject reason reads like a fix: send it back as a retake note instead">${ic("edit")}Make it a retake</button>` : "")
+    // #529: after a reject that reads like a fix, one button says it, in its own look (not the pencil),
+    // with an entrance the first time it shows for the item
+    + (i.retake_offer ? `<button class="btn rtfix${RTFIX_SHOWN.has(i.ref) ? "" : " fresh"}" data-act="rtfix" data-ref="${r}" title="Its reject reason reads like a fix: send it back as a retake note instead (C)">${ic("sync")}Make it a retake</button>`
+      : `<button class="btn warn" data-act="changes" data-ref="${r}" title="Retake note (C)" aria-label="Retake note">${ic("edit")}</button>`)
     + `<button class="btn bad" data-act="reject" data-ref="${r}" title="Reject (R)" aria-label="Reject">${ic("close")}</button>`
     // #512: its word on the phone too, and the hold's color while held: an icon alone didn't say which way a press goes
     + `<button class="btn${i.hold ? " warn" : ""}" id="bHold" title="${i.hold ? "Held: release it (H)" : "Hold: keep it out of the schedule (H)"}">${ic(i.hold ? "play" : "pause")}${i.hold ? "Release" : "Hold"}</button>`
     + (queued ? `<button class="btn nav" data-move="1" title="Next (J, or swipe left)" aria-label="Next">${ic("right")}</button>` : "");
+  if (i.retake_offer) RTFIX_SHOWN.add(i.ref);
   $("#bHold").onclick = () => {   // #512: a release on the phone asks first: it was easy to press by mistake
     if (i.hold && PHONE.matches && !confirm(`Release the hold on ${i.short}? Once approved, it can be scheduled again.`)) return;
     act(i.ref, "hold", { on: !i.hold });
