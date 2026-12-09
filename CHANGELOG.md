@@ -12,6 +12,10 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-09: In Clippa chat, "undo retake v06" or "apply v06" with a name several streams share offers
+  only the items it can act on (a retake to undo, a plan waiting), however many share the name, and
+  goes straight to the card when there's one. Before, it listed the first six of every stream's
+  v06 and could leave the right one out (#527).
 - 12-06: In Clippa chat, an undo that says retake ("undo the retake", "undo that retake on v06") puts
   the retake's cut back; with no item named, the last retake made. Before, it could run the war room's
   action Undo instead and answer "Undone" while the retake stayed. Undoing a retake note now says
