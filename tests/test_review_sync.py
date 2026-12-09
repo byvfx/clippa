@@ -43,7 +43,7 @@ def fake_kitsu(monkeypatch, thumb_edits: list):
         ("Shot", review.THUMB_COL): "thumb"})
     monkeypatch.setattr(review, "entity_data", lambda g, et, eid: DATA[eid])
     monkeypatch.setattr(review, "decision_comment_entry",
-                        lambda g, task: ("c9", "trim the start") if task["task_status_id"] == "st-retake" else ("", ""))
+                        lambda g, task, skip=frozenset(): ("c9", "trim the start") if task["task_status_id"] == "st-retake" else ("", ""))
     monkeypatch.setattr(review, "apply_thumbnail_text",
                         lambda sdir, cfg, g, fmap, edits: thumb_edits.append(sorted(edits)))
 
@@ -122,7 +122,7 @@ def test_sync_reads_kitsu_into_review_json_and_keeps_a_newer_local_decision(defa
                                                                       ("Sequence", "Hold"): "data_hold"})
     monkeypatch.setattr(review, "entity_data", lambda gazu, etype, eid: {"E1": {"data_title": "New"},
                                                                           "E2": {"data_hold": "true"}}[eid])
-    monkeypatch.setattr(review, "decision_comment_entry", lambda gazu, task: ("C9", "trim the end"))
+    monkeypatch.setattr(review, "decision_comment_entry", lambda gazu, task, skip=frozenset(): ("C9", "trim the end"))
     monkeypatch.setattr(review, "apply_thumbnail_text", lambda *a: None)
     out = review.sync(sdir, defaults, quiet=True)
     c01 = out["c01"]

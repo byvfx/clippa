@@ -12,6 +12,10 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-09: In Kitsu, a **Reply** under a retake plan's `[clippa]` note answers the plan ("apply",
+  "cancel", or what to do instead), as a new comment does. Before, a reply there was never read
+  and the plan kept waiting. A reply under an earlier round's note, or after the plan was
+  answered, is refused with a note saying why (#530).
 - 12-09: In Clippa chat, "undo retake v06" or "apply v06" with a name several streams share offers
   only the items it can act on (a retake to undo, a plan waiting), however many share the name, and
   goes straight to the card when there's one. Before, it listed the first six of every stream's

@@ -176,17 +176,19 @@ def reads_like_a_fix(reason: str) -> bool:
     return bool(FIX.search(reason or ""))
 
 
-def _kitsu_note(cfg: dict, sdir: Path, key: str, text: str) -> None:
-    """A [clippa] note on the item's task, keeping its status; printed, not raised, when Kitsu
-    is down (the plan is in retakes.json either way)."""
+def _kitsu_note(cfg: dict, sdir: Path, key: str, text: str) -> str | None:
+    """A [clippa] note on the item's task, keeping its status; its id. Printed, not raised, when
+    Kitsu is down (the plan is in retakes.json either way): None."""
     from . import actions, review
 
     try:
         st = jsonstate.read(sdir / "review_state.json", {})[key]
-        actions._comment(review.connect(cfg["review"]), actions.Item(sdir, key, st), None,
-                         f"{review.NOTE_PREFIX} {text}")
+        made = actions._comment(review.connect(cfg["review"]), actions.Item(sdir, key, st), None,
+                                f"{review.NOTE_PREFIX} {text}")
     except Exception as e:  # noqa: BLE001 - a note, not the record
         print(f"  {sdir.name}/{key}: note not in Kitsu: {type(e).__name__}: {e}")
+        return None
+    return (made or {}).get("id") if isinstance(made, dict) else None
 
 
 def queue_music(sdir: Path, key: str, changes: list[dict], line: str, who: str,
@@ -1688,11 +1690,16 @@ def process(cfg: dict, sdir: Path, key: str, note: str, comment_id: str,
             dry_run: bool = False) -> dict:
     """Plan a new note; with [retake] confirm, propose the plan, otherwise make it. A note on an
     item whose plan is waiting is a reply to that plan (#306)."""
-    from . import actions
+    from . import actions, review
 
     cfg = for_stream(cfg, sdir)
     state = jsonstate.read(sdir / "review_state.json", {})
     st = state[key]
+    if (note_of := review.reply_parent(comment_id)) is not None:   # #530: never a note to plan from
+        if dry_run:
+            print(f"{sdir.name}/{key}: a reply under a retake plan's note in Kitsu: {note!r}")
+            return {"comment_id": comment_id, "comment": note, "result": "reply"}
+        return kitsu_reply(cfg, sdir, key, note, comment_id, note_of)
     if not dry_run and (h := waiting(sdir, key)):
         return reply(cfg, sdir, key, h, note, comment_id)
     row = actions.describe(cfg, sdir)[key]
@@ -1741,13 +1748,13 @@ def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) 
     """A note left on an item whose plan is waiting (a Kitsu comment, Discord's Changes):
     "apply" / "yes" applies the plan, "cancel" / "no" drops it, anything else changes it."""
     verb = reply_verb(note)
-    missed, fixes = [], []
-    if verb != "cancel":   # Copilot on #488: a correction the sync passed over, then "apply"
-        missed = missed_notes(cfg, sdir, key, h, comment_id)
-        fixes = [(i, t) for i, t in missed if reply_verb(t) == "change"]
-    # with a correction among them, every missed reply is taken here: an "apply" left after it
-    # was for the plan before it, and the new one is asked again
-    h = _settle(sdir, key, h, reply_ids=[*h.get("reply_ids", []), *(i for i, _ in missed if fixes), comment_id])
+    missed = missed_notes(cfg, sdir, key, h, comment_id)
+    # Copilot on #488: a correction the sync passed over, then "apply": planned again with it
+    fixes = [(i, t) for i, t in missed if reply_verb(t) == "change"] if verb != "cancel" else []
+    # every missed reply is taken here, so none comes up again later (the sync passes over taken
+    # Kitsu replies, #530): this, the newest answer, stands for them, and with a correction among
+    # them an "apply" left after it was for the plan before it, so the new one is asked again
+    h = _settle(sdir, key, h, reply_ids=[*h.get("reply_ids", []), *(i for i, _ in missed), comment_id])
     if fixes:   # planned again with it, and asked again
         note = "\n".join([t for _, t in fixes] + ([note] if verb == "change" else []))
         verb = "change"
@@ -1755,6 +1762,34 @@ def reply(cfg: dict, sdir: Path, key: str, h: dict, note: str, comment_id: str) 
         verb = "change"   # "yes" to a plan that only asks: the answer to its question
     h = answer(cfg, sdir, key, verb, "Kitsu", note)
     return h if verb == "cancel" else run_answered(cfg, sdir, key, h)
+
+
+def kitsu_reply(cfg: dict, sdir: Path, key: str, note: str, comment_id: str, note_of: str) -> dict:
+    """#530: a Reply under a plan's note in Kitsu answers that plan, as a new comment does. One
+    under an earlier round's note, or once no plan waits, is refused with a note, as an old
+    Discord message's button is, and taken once (its id in the plan's reply_ids)."""
+    h = waiting(sdir, key)
+    # a plan proposed before its note's id was kept takes a reply under any plan note
+    if h is not None and h.get("kitsu_note_id", note_of) == note_of:
+        return reply(cfg, sdir, key, h, note, comment_id)
+    hs = jsonstate.read(sdir / "retakes.json", {}).get(key) or []
+    to = h or next((x for x in reversed(hs) if x.get("kitsu_note_id") == note_of), None) or (hs[-1] if hs else None)
+    said = note if len(note) <= 60 else note[:57] + "..."
+    if to is None:
+        print(f"  {sdir.name}/{key}: a reply under a retake plan's note, but no plan in retakes.json: {said!r}")
+        return {"comment_id": comment_id, "comment": note, "result": "refused"}
+    with jsonstate.update(sdir / "retakes.json", {}) as data:   # appended under the lock: taken once
+        for x in data.get(key, []):
+            if x["comment_id"] == to["comment_id"] and comment_id not in x.get("reply_ids", []):
+                x["reply_ids"] = [*x.get("reply_ids", []), comment_id]
+    if h is None:
+        why = "came after the plan was answered, so it changed nothing"
+    else:   # no note of its own when Kitsu was down as it was shown: nothing to reply under
+        why = ("was under an earlier plan's note; answer the plan waiting now: "
+               + ("reply under its newest note, or " if h.get("kitsu_note_id") else "") + "in the war room or on Discord")
+    _kitsu_note(cfg, sdir, key, f"Your reply \"{said}\" {why}.")
+    print(f"  {sdir.name}/{key}: Kitsu reply {said!r} refused: {why}")
+    return {"comment_id": comment_id, "comment": note, "result": "refused"}
 
 
 def reply_verb(note: str) -> str:
@@ -1766,8 +1801,9 @@ def reply_verb(note: str) -> str:
 
 def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> list[tuple[str, str]]:
     """(comment id, text), oldest first, of the notes left on the item's Kitsu task since its
-    plan was shown that no answer has taken: the sync keeps only the newest, so a correction
-    followed by "apply" before it ran shows only the "apply". [] when Kitsu can't say."""
+    plan was shown, and before comment_id (when Kitsu has it), that no answer has taken: the
+    sync keeps only the newest, so a correction followed by "apply" before it ran shows only
+    the "apply". [] when Kitsu can't say."""
     from . import review
 
     try:
@@ -1778,12 +1814,22 @@ def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> l
         print(f"  {sdir.name}/{key}: earlier replies not checked in Kitsu: {type(e).__name__}: {e}")
         return []
     seen = {h.get("comment_id"), *h.get("reply_ids", []), comment_id}
-    since = max([h.get("at") or ""] + [t.get("at") or "" for t in h.get("talk") or []])[:19]   # Kitsu's are UTC too
+    # from the note the plan was made from (Grok on #537: "at" is stamped after the model call, so a
+    # correction left while it planned would be older than it); then the latest round's ask
+    src = next((review._when(c) for c in comments if c.get("id") == h.get("comment_id")), "")
+    since = max([src or h.get("at") or ""] + [t.get("at") or "" for t in h.get("talk") or []])[:19]   # Kitsu's are UTC too
+    # #530: replies under this plan's note too (under any plan note for one kept before its id was)
+    replies = [r for r in review.plan_replies(comments)
+               if h.get("kitsu_note_id", review.reply_parent(r["id"])) == review.reply_parent(r["id"])]
+    every = sorted([*comments, *replies], key=review._when)
+    # only those before this answer (Grok on #537): reply() takes them all with it, and one left
+    # after it is newer than this answer, so it comes up on the next sync and has its say
+    upto = next((review._when(c) for c in every if c.get("id") == comment_id), None)
     out = []
-    for c in sorted(comments, key=lambda c: c.get("created_at") or ""):
+    for c in every:
         text = (c.get("text") or "").strip()
         if text and c.get("id") not in seen and not text.startswith(review.NOTE_PREFIXES) \
-                and (c.get("created_at") or "")[:19] > since:
+                and review._when(c)[:19] > since and (upto is None or review._when(c) < upto):
             out.append((c["id"], text))
     return out
 
@@ -1847,7 +1893,7 @@ def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
     short = f"{sdir.name}/{key.split('_')[0]}"   # the card buttons' ref (actions.Item.short)
     rounds = len(h.get("talk") or [])
     body = (p.get("summary") or "").strip() + "".join(f"\n- {w}" for w in words)
-    _kitsu_note(cfg, sdir, key, f"Retake plan{f' (round {rounds + 1})' if rounds else ''}, waiting for a yes: "
+    kitsu_id = _kitsu_note(cfg, sdir, key, f"Retake plan{f' (round {rounds + 1})' if rounds else ''}, waiting for a yes: "
                 f"{body}\n" + ("A preview of the trim, before and after, is in the war room and on Discord.\n"
                                if h.get("preview") else "")
                 + "Apply, change or cancel it in the war room or on Discord, or reply here: "
@@ -1866,8 +1912,11 @@ def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
     except Exception as e:  # noqa: BLE001 - the war room and Kitsu have it
         print(f"  {short}: plan not on Discord: {type(e).__name__}: {e}")
         link = ""
-    if h.get("comment_id") and (link or h.get("discord_url")):   # the war room links it (#509),
-        _settle(sdir, key, h, discord_url=link)   # never an earlier round's message
+    if h.get("comment_id"):
+        # the war room links this round's message (#509), and a Kitsu reply answers this round's
+        # note (#530), never an earlier one's (None: none was made, so every plan note is earlier)
+        _settle(sdir, key, h, kitsu_note_id=kitsu_id,
+                **({"discord_url": link} if link or h.get("discord_url") else {}))
 
 
 def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict, who: str,

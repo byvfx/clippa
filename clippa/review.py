@@ -45,7 +45,9 @@ create projects, shots and tasks (Admin, or Studio Manager on an existing projec
 from __future__ import annotations
 
 import bisect
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -145,6 +147,9 @@ SEQUENCE_KINDS = ("segment", "compilation")
 NOTE_PREFIX = "[clippa]"
 # Every prefix a bot note may start with: [clippa] since #286's pass 2, [clipper] on older notes.
 NOTE_PREFIXES = ("[clipper]", "[clippa]")
+# #530: retake.propose's note, the plan waiting for a yes; Kitsu's Reply under it answers the plan
+PLAN_NOTE = re.compile(r"\[clipp(?:a|er)\] Retake plan(?: \(round \d+\))?, waiting for a yes")
+REPLY_ID = "reply:"   # a reply's comment id in review.json and retakes.json: reply:<note id>/<reply id>
 
 
 class Listing:
@@ -1116,10 +1121,49 @@ def decision_comment(gazu, task: dict) -> str:
     return decision_comment_entry(gazu, task)[1]
 
 
-def decision_comment_entry(gazu, task: dict) -> tuple[str, str]:
-    """(comment id, text) of decision_comment; ("", "") if there is none."""
-    comments = sorted(gazu.task.all_comments_for_task(task),
-                      key=lambda c: c.get("created_at") or "", reverse=True)
+def _when(c: dict) -> str:
+    return c.get("created_at") or c.get("date") or ""   # a reply may carry its time as "date"
+
+
+def reply_parent(comment_id: str) -> str | None:
+    """The plan note's id when comment_id is a reply under one (plan_replies), else None."""
+    return comment_id[len(REPLY_ID):].split("/", 1)[0] if comment_id.startswith(REPLY_ID) else None
+
+
+def plan_replies(comments: list[dict]) -> list[dict]:
+    """#530: the replies left under Clippa's retake-plan notes (Kitsu's Reply on a comment), as
+    comments: {"id": "reply:<note id>/<reply id>", "text", "created_at", "task_status_id": the
+    note's}. Clippa's own (a [clippa] text) are left out; a reply to any other note isn't one.
+    Every reply is under the same account as Clippa's notes on this install, so the text
+    tells them apart, not the person."""
+    out = []
+    for c in comments:
+        if not PLAN_NOTE.match((c.get("text") or "").strip()):
+            continue
+        for r in c.get("replies") or []:
+            text = (r.get("text") or "").strip()
+            if not text or text.startswith(NOTE_PREFIXES):
+                continue
+            rid = r.get("id") or hashlib.sha1(f"{_when(r)}|{text}".encode()).hexdigest()[:12]
+            out.append({"id": f"{REPLY_ID}{c['id']}/{rid}", "text": text, "created_at": _when(r),
+                        "task_status_id": c.get("task_status_id")})
+    return out
+
+
+def handled_replies(stream_dir: Path) -> set[str]:
+    """The plan-note replies `clippa retake` has taken (answered with, or refused), from
+    retakes.json's reply_ids: the sync passes over them (#530)."""
+    data = jsonstate.read_or(stream_dir / "retakes.json", {}) or {}
+    return {i for hs in data.values() for h in hs for i in h.get("reply_ids", []) if i.startswith(REPLY_ID)}
+
+
+def decision_comment_entry(gazu, task: dict, skip: set[str] | frozenset[str] = frozenset()) -> tuple[str, str]:
+    """(comment id, text) of decision_comment; ("", "") if there is none. A reply under a
+    retake-plan note counts as a comment made with that note's status (#530); the newest answer
+    wins. skip: replies already taken (handled_replies), so a note a refused reply was newer
+    than comes up next (Grok on #537)."""
+    found = gazu.task.all_comments_for_task(task)
+    comments = sorted([*found, *(r for r in plan_replies(found) if r["id"] not in skip)], key=_when, reverse=True)
     for c in comments:
         text = (c.get("text") or "").strip()
         if c.get("task_status_id") == task["task_status_id"] and text \
@@ -1183,6 +1227,7 @@ def sync(stream_dir: Path, cfg: dict, keys: list[str] | None = None,
     statuses = {s["id"]: s["short_name"] for s in gazu.task.all_task_statuses()}
     out = {}
     thumb_edits = {}
+    taken = handled_replies(stream_dir)
     for key, st in state.items():
         if keys is not None and key not in keys:
             continue
@@ -1194,7 +1239,7 @@ def sync(stream_dir: Path, cfg: dict, keys: list[str] | None = None,
         if fields.get(THUMB_COL) and fields[THUMB_COL] != st.get("thumbnail_text"):
             thumb_edits[key] = (st, task, fields)
         proposed = st.get("fields", {})
-        cid, comment = (decision_comment_entry(gazu, task) if status in ("retake", "rejected")
+        cid, comment = (decision_comment_entry(gazu, task, taken) if status in ("retake", "rejected")
                         else ("", ""))
         out[key] = {"kind": st["kind"], "id": st["id"], "file": st["file"],
                     "status": status, "decision": str(DECISIONS.get(status, Decision.PENDING)),

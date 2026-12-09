@@ -92,11 +92,12 @@ def resolve(cfg: dict, ref: str, stream: str | None = None) -> Item:
 
 # ---------- writing to Kitsu ----------
 
-def _comment(gazu, item: Item, status_short: str | None, text: str) -> None:
+def _comment(gazu, item: Item, status_short: str | None, text: str) -> dict:
+    """The comment, as Kitsu made it."""
     task = gazu.task.get_task(item.state["task_id"])
     status = (gazu.task.get_task_status_by_short_name(status_short) if status_short
               else gazu.task.get_task_status(task["task_status_id"]))
-    gazu.task.add_comment(task, status, text)
+    return gazu.task.add_comment(task, status, text)
 
 
 def _set_columns(gazu, cfg: dict, item: Item, values: dict[str, str]) -> None:

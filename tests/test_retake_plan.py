@@ -532,7 +532,24 @@ def test_a_correction_the_sync_missed_is_planned_before_an_apply(stream, monkeyp
     assert entries(sdir)[0]["reply_ids"] == ["n2", "n3", "n4"]   # the "ok" was for the plan before: taken too
     monkeypatch.setattr(retake, "missed_notes", lambda *a: [("n5", "ok")])   # no correction: taken as it is
     h = retake.process(cfg, sdir, KEY, "apply", "n6")
-    assert entries(sdir)[0]["reply_ids"][-1] == "n6" and "n5" not in entries(sdir)[0]["reply_ids"]
+    assert entries(sdir)[0]["reply_ids"][-2:] == ["n5", "n6"]   # the "ok" too: it never comes up again
+
+
+def test_the_newest_answer_stands_for_the_ones_before_it(stream, monkeypatch):
+    """Grok on #537: "cancel" then a Reply "end at the laugh": the correction is planned, and the
+    cancel is taken with it (not left to cancel the new plan later); "apply" then a Reply
+    "cancel": cancelled, and the apply taken with it (not planned from later)."""
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    monkeypatch.setattr(retake, "missed_notes", lambda *a: [("n2", "cancel")])
+    h = retake.process(cfg, sdir, KEY, "end at the laugh", "n3")
+    assert h["result"] == "proposed" and seen["plans"][-1][1][-1]["text"] == "end at the laugh"
+    assert entries(sdir)[0]["reply_ids"] == ["n2", "n3"]
+    monkeypatch.setattr(retake, "missed_notes", lambda *a: [("n4", "apply")])
+    assert retake.process(cfg, sdir, KEY, "cancel", "n5")["result"] == "cancelled" and seen["applied"] == []
+    assert entries(sdir)[0]["reply_ids"] == ["n2", "n3", "n4", "n5"]
+    jsonstate.write(sdir / "review.json", {KEY: {"decision": "changes_requested", "comment": "apply", "comment_id": "n4"}})
+    assert retake.pending(cfg) == []
 
 
 def test_missed_notes_are_the_kitsu_comments_since_the_plan(stream, monkeypatch):
@@ -716,3 +733,136 @@ def test_a_summary_number_must_be_true_of_what_it_names():
                "Start later, on his question.", "Start 6.5 s later at 106.0 s.", "Start on the running joke, 6 s later.",
                "6 s later off the start."):
         assert retake.summary_agrees(ok, cur, win), ok
+
+
+# ---------- #530: Kitsu's Reply under the plan's note ----------
+
+def plan_note(nid, status="S", replies=(), at="2026-12-06T07:12:35", round_=""):
+    return {"id": nid, "task_status_id": status, "created_at": at, "replies": list(replies),
+            "text": f"[clippa] Retake plan{round_}, waiting for a yes: Start 7 s later.\n- Starts 7.0 s later"}
+
+
+def test_a_reply_under_a_plan_note_is_the_newest_decision_comment():
+    from clippa import review
+    task = {"task_status_id": "S"}
+    comments = [
+        {"id": "c1", "text": "start 7 seconds later", "task_status_id": "S", "created_at": "2026-12-06T07:10:00"},
+        plan_note("pn", replies=[{"id": "r1", "text": "apply", "created_at": "2026-12-06T07:14:43"}]),
+        {"id": "cn", "text": "[clippa] Hold set", "task_status_id": "S", "created_at": "2026-12-06T07:15:00",
+         "replies": [{"id": "r2", "text": "why?", "created_at": "2026-12-06T07:16:00"}]},   # not a plan's note
+    ]
+    gazu = type("G", (), {"task": type("T", (), {"all_comments_for_task": staticmethod(lambda t: comments)})})
+    assert review.decision_comment_entry(gazu, task) == ("reply:pn/r1", "apply")
+    assert review.reply_parent("reply:pn/r1") == "pn" and review.reply_parent("c1") is None
+    # Clippa's own reply, and one dated the Kitsu way ("date"), with no id of its own
+    comments[1]["replies"] = [{"text": "[clippa] noted", "created_at": "2026-12-06T07:17:00"},
+                              {"text": "cancel", "date": "2026-12-06T07:14:43.120000"}]
+    cid, text = review.decision_comment_entry(gazu, task)
+    assert cid.startswith("reply:pn/") and text == "cancel"
+    comments[1]["task_status_id"] = "OLD"   # the note was left with another status: not this decision's
+    assert review.decision_comment_entry(gazu, task) == ("c1", "start 7 seconds later")
+    # Grok on #537: a new retake note after an old plan's note, then a reply under the old one: the
+    # reply is newest, and once taken (refused) the sync passes over it, so the note comes up next
+    comments[1]["task_status_id"] = "S"
+    comments[1]["replies"] = [{"id": "r9", "text": "apply", "created_at": "2026-12-06T12:00:00"}]
+    comments.append({"id": "new", "text": "cut the intro", "task_status_id": "S", "created_at": "2026-12-06T11:00:00"})
+    assert review.decision_comment_entry(gazu, task) == ("reply:pn/r9", "apply")
+    assert review.decision_comment_entry(gazu, task, {"reply:pn/r9"}) == ("new", "cut the intro")
+
+
+def test_the_sync_passes_over_replies_retake_has_taken(tmp_path):
+    from clippa import review
+    jsonstate.write(tmp_path / "retakes.json", {"c03": [{"comment_id": "n1", "reply_ids": ["n2", "reply:pn/r1"]}],
+                                                "s02": [{"comment_id": "n3", "reply_ids": ["reply:pn2/r2"]}]})
+    assert review.handled_replies(tmp_path) == {"reply:pn/r1", "reply:pn2/r2"}
+    assert review.handled_replies(tmp_path / "none") == set()
+
+
+@pytest.fixture
+def noted(stream, monkeypatch):
+    """The stream fixture with Kitsu note ids: note1, note2, ... in the order they were made."""
+    cfg, sdir, seen = stream
+
+    def note(cfg, sdir, key, text):
+        seen["notes"].append(text)
+        return f"note{len(seen['notes'])}"
+    monkeypatch.setattr(retake, "_kitsu_note", note)
+    return stream
+
+
+def test_a_kitsu_reply_apply_under_the_plans_note_applies_it_once(noted):
+    cfg, sdir, seen = noted
+    retake.process(cfg, sdir, KEY, "start 7 seconds later", "n1")
+    assert entries(sdir)[0]["kitsu_note_id"] == "note1"
+    h = retake.process(cfg, sdir, KEY, "apply", "reply:note1/r1")
+    assert h["result"] == "applied" and entries(sdir)[0]["reply_ids"] == ["reply:note1/r1"]
+    assert seen["applied"] == [([106.0, 160.0], "Kitsu", True)] and len(seen["plans"]) == 1
+    jsonstate.write(sdir / "review.json", {KEY: {"decision": "changes_requested", "comment": "apply",
+                                                 "comment_id": "reply:note1/r1"}})
+    assert retake.pending(cfg) == []   # taken once
+
+
+def test_a_kitsu_reply_no_cancels_and_other_words_change_the_plan(noted):
+    cfg, sdir, seen = noted
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    assert retake.process(cfg, sdir, KEY, "no", "reply:note1/r1")["result"] == "cancelled"
+    retake.process(cfg, sdir, KEY, "end at the laugh", "n2")   # a new note: a new plan, its note note3
+    h = retake.process(cfg, sdir, KEY, "and the title too", "reply:note3/r2")
+    assert h["result"] == "proposed" and seen["plans"][-1][1][-1]["text"] == "and the title too"
+    assert entries(sdir)[1]["kitsu_note_id"] == "note4"   # round 2 has its own note
+
+
+def test_a_kitsu_reply_under_an_earlier_rounds_note_is_refused(noted):
+    cfg, sdir, seen = noted
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    retake.answer(cfg, sdir, KEY, "change", "Brandon", "no, the cover")
+    retake.run(cfg, sync=False)   # round 2: note2
+    h = retake.process(cfg, sdir, KEY, "apply", "reply:note1/r1")
+    assert h["result"] == "refused" and seen["applied"] == []
+    assert retake.waiting(sdir, KEY)["kitsu_note_id"] == "note2"
+    assert entries(sdir)[0]["reply_ids"] == ["reply:note1/r1"]   # taken once
+    assert "earlier plan's note" in seen["notes"][-1] and '"apply"' in seen["notes"][-1]
+    assert "reply under its newest note" in seen["notes"][-1]
+    retake.process(cfg, sdir, KEY, "apply", "reply:note1/r1")   # again: taken once, not listed twice
+    assert entries(sdir)[0]["reply_ids"] == ["reply:note1/r1"]
+    assert retake.process(cfg, sdir, KEY, "apply", "reply:note2/r2")["result"] == "applied"
+
+
+def test_a_kitsu_reply_after_the_plan_was_answered_changes_nothing(noted):
+    cfg, sdir, seen = noted
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    retake.answer(cfg, sdir, KEY, "cancel", "Brandon")
+    h = retake.process(cfg, sdir, KEY, "apply", "reply:note1/r1")
+    assert h["result"] == "refused" and len(seen["plans"]) == 1   # never planned from "apply"
+    assert entries(sdir)[0]["result"] == "cancelled" and entries(sdir)[0]["reply_ids"] == ["reply:note1/r1"]
+    assert "changed nothing" in seen["notes"][-1]
+    assert retake.process(cfg, sdir, KEY, "apply", "reply:note1/r1", dry_run=True)["result"] == "reply"
+
+
+def test_a_plan_from_before_note_ids_takes_a_reply_under_any_plan_note(stream):
+    cfg, sdir, seen = stream
+    retake.process(cfg, sdir, KEY, "start later", "n1")
+    with jsonstate.update(sdir / "retakes.json", {}) as data:
+        del data[KEY][0]["kitsu_note_id"]   # proposed by the code before #530
+    assert retake.process(cfg, sdir, KEY, "apply", "reply:old/r1")["result"] == "applied"
+
+
+def test_missed_notes_take_replies_under_this_plans_note(stream, monkeypatch):
+    from clippa import review
+    cfg, sdir, seen = stream
+    h = {"comment_id": "n1", "at": "2026-12-06T07:12:00+00:00", "kitsu_note_id": "pn2"}
+    comments = [plan_note("pn1", replies=[{"id": "a", "text": "old round", "created_at": "2026-12-06T07:13:00"}]),
+                plan_note("pn2", replies=[{"id": "b", "text": "end at the laugh", "created_at": "2026-12-06T07:14:00"},
+                                          {"id": "c", "text": "apply", "created_at": "2026-12-06T07:15:00"}],
+                          round_=" (round 2)")]
+    task = type("T", (), {"get_task": staticmethod(lambda tid: {"id": tid}),
+                          "all_comments_for_task": staticmethod(lambda t: comments)})
+    monkeypatch.setattr(review, "connect", lambda rc: type("G", (), {"task": task}))
+    assert MISSED_NOTES(cfg, sdir, KEY, h, "reply:pn2/c") == [("reply:pn2/b", "end at the laugh")]
+    # a correction left while the plan was being made: after its note, before the plan's "at"
+    comments[:0] = [{"id": "n1", "text": "start later", "created_at": "2026-12-06T07:10:00"},
+                    {"id": "mid", "text": "and keep the laugh", "created_at": "2026-12-06T07:11:00"}]
+    assert MISSED_NOTES(cfg, sdir, KEY, h, "reply:pn2/c") == [("mid", "and keep the laugh"),
+                                                              ("reply:pn2/b", "end at the laugh")]
+    # Grok on #537: answering with b, c (left after it) isn't taken with it: it comes up next
+    assert MISSED_NOTES(cfg, sdir, KEY, h, "reply:pn2/b") == [("mid", "and keep the laugh")]

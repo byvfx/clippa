@@ -68,7 +68,7 @@ ask [Clippa chat](Clippa-messenger#several-at-once) ("approve s07 and s09").
 | Yes, publish it | Approve | status **approved** (or done) | Approve (<kbd>A</kbd>) | "approve s03" |
 | No | Reject… | status **rejected** | Reject (<kbd>R</kbd>), with the reason | "reject s03 too long" |
 | Change it and show me again | Changes… | status **retake** with a comment | Send retake note (<kbd>C</kbd>) | "retake s03 start at the laugh" |
-| Answer a retake plan | Apply, Change it…, Cancel on the plan's message | reply to the `[clippa]` note: "apply", "cancel", or what to do instead | Apply, Change it, Cancel | "apply c03", "change plan c03 …", "cancel plan c03" |
+| Answer a retake plan | Apply, Change it…, Cancel on the plan's message | Reply under the `[clippa]` plan note, or a new comment: "apply", "cancel", or what to do instead | Apply, Change it, Cancel | "apply c03", "change plan c03 …", "cancel plan c03" |
 | Put the last retake back | Undo retake | (not here) | Undo on the retake | "undo retake c03" |
 | A reject that's really a fix | Make it a retake instead | status **retake** with a comment | Make it a retake | "retake c03 …" |
 | Back to waiting | Reopen | status **wfa** (waiting for approval) | Reopen | "reopen s03" |
