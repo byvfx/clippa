@@ -35,6 +35,11 @@ The plan waits for an answer where the note was left:
   and every reply, as one conversation (a model call, about $0.02 a round).
 - **Cancel** drops it; nothing changes, and the item stays in retake until you decide it.
 
+A plan that asks shows its question first ("Clippa asks: the cover or the length?") with
+**Answer** in place of Change it: your answer goes into the conversation and Clippa plans again
+(about $0.02), until a plan has something to make and an Apply. In Kitsu its note starts "It asks:";
+reply with your answer. A plan with edits and a question besides has Apply and Answer (#540).
+
 The buttons are on the item in the war room ([War room](War-room#review-queue)) and on the plan's
 message in the stream's Discord thread; the war room's retake links that message. On an older
 stream, whose thread Discord's app no longer lists, the review channel also gets a one-line link

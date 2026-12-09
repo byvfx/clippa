@@ -225,3 +225,22 @@ def test_a_form_edit_counts_paragraphs_not_wrapping():
     assert not bot.same_text("Thanks.\n\nSubscribe.", "Thanks.\n\n\nSubscribe.")  # a second blank line: an edit
     assert bot.same_text("a\n \nb", "a\n\nb")                                  # a line of spaces is blank
     assert bot.same_text("", "") and bot.same_text("\n\n", "")
+
+
+def test_a_plans_answer_button_asks_its_question(defaults, tmp_path, monkeypatch):
+    """#540: Answer on a plan that asks: the form shows the question, and the answer is a change."""
+    from clippa import jsonstate
+    assert bot.RETAKE_ANSWERS["rtanswer"] == "change" and bot.FORMS["rtanswer"][1] == "Your answer"
+    sdir = tmp_path / "kick-1"
+    sdir.mkdir()
+    jsonstate.write(sdir / "retakes.json", {"c03_t12": [{"comment_id": "n1", "result": "proposed",
+                                                         "plan": {"question": "The cover or the length?"}}]})
+    monkeypatch.setattr(actions, "resolve", lambda cfg, ref: actions.Item(sdir, "c03_t12", {}))
+    assert bot.plan_question(defaults, "kick-1/c03~abc.0") == "The cover or the length?"
+    jsonstate.write(sdir / "retakes.json", {})
+    assert bot.plan_question(defaults, "kick-1/c03~abc.0") == ""
+
+    def gone(cfg, ref):
+        raise actions.ClipperError("no such item")
+    monkeypatch.setattr(actions, "resolve", gone)
+    assert bot.plan_question(defaults, "kick-1/c03") == ""

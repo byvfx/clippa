@@ -50,8 +50,8 @@ segment over the limit that has no card yet gets a Re-split notice in the thread
 records the ask (`resplit_asks.json`, a second press says it was already flagged) and names
 `clippa segments <stream> --force`, the model call that splits it again.
 **Approve**. **Reject…** with a reason. **Changes…** says what to change:
-Clippa writes a retake plan and posts it in the thread with **Apply**, **Change it…** and
-**Cancel** ([Review](Review#retake-plans)), with a video of each end a trim moves, before and after; on
+Clippa writes a retake plan and posts it in the thread with **Apply**, **Change it…** (**Answer…**
+when the plan asks a question) and **Cancel** ([Review](Review#retake-plans)), with a video of each end a trim moves, before and after; on
 Apply the item is cut again or re-covered and comes back as a new card, with **Undo retake** to put
 it back. A reject whose reason reads like a fix offers **Make it a retake instead**. **Hold / release** keeps it out of the
 schedule until you release it. **Reopen** undoes a decision. **Pin time…** sets its publish time.

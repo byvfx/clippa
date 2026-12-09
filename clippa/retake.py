@@ -1892,14 +1892,20 @@ def propose(cfg: dict, sdir: Path, key: str, h: dict) -> None:
     p, words = h["plan"], h.get("words") or []
     short = f"{sdir.name}/{key.split('_')[0]}"   # the card buttons' ref (actions.Item.short)
     rounds = len(h.get("talk") or [])
-    body = (p.get("summary") or "").strip() + "".join(f"\n- {w}" for w in words)
+    q = (p.get("question") or "").strip()   # #540: a plan that asks is answered, not changed
+    body = (p.get("summary") or "").strip() + "".join(f"\n- {w}" for w in words if not (q and w.startswith("Question: ")))
+    if q:
+        body = f"It asks: {q}" + (f"\n{body}" if body else "")
+    answers = ("Answer it in the war room or on Discord, or reply here with your answer (or \"cancel\")."
+               if q and not has_edits(p) else
+               "Apply, " + ("answer" if q else "change") + " or cancel it in the war room or on Discord, or reply here: "
+               "\"apply\", \"cancel\", or " + ("your answer." if q else "what it should do instead."))
     kitsu_id = _kitsu_note(cfg, sdir, key, f"Retake plan{f' (round {rounds + 1})' if rounds else ''}, waiting for a yes: "
                 f"{body}\n" + ("A preview of the trim, before and after, is in the war room and on Discord.\n"
                                if h.get("preview") else "")
-                + "Apply, change or cancel it in the war room or on Discord, or reply here: "
-                "\"apply\", \"cancel\", or what it should do instead.")
+                + answers)
     buttons = [("rtapply", "Apply", 3)] if has_edits(p) else []
-    buttons += [("rtchange", "Change it", 1), ("rtcancel", "Cancel", 4)]
+    buttons += [("rtanswer", "Answer", 1) if q else ("rtchange", "Change it", 1), ("rtcancel", "Cancel", 4)]
     preview = sdir / h["preview"] if h.get("preview") else None
     try:
         link = discord_message(cfg, sdir, f"🔁 **Retake plan** `{short}` (${h.get('cost_usd') or 0:.2f} so far): {body}"
