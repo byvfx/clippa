@@ -833,3 +833,8 @@ def test_missed_notes_take_replies_under_this_plans_note(stream, monkeypatch):
                           "all_comments_for_task": staticmethod(lambda t: comments)})
     monkeypatch.setattr(review, "connect", lambda rc: type("G", (), {"task": task}))
     assert MISSED_NOTES(cfg, sdir, KEY, h, "reply:pn2/c") == [("reply:pn2/b", "end at the laugh")]
+    # a correction left while the plan was being made: after its note, before the plan's "at"
+    comments[:0] = [{"id": "n1", "text": "start later", "created_at": "2026-12-06T07:10:00"},
+                    {"id": "mid", "text": "and keep the laugh", "created_at": "2026-12-06T07:11:00"}]
+    assert MISSED_NOTES(cfg, sdir, KEY, h, "reply:pn2/c") == [("mid", "and keep the laugh"),
+                                                              ("reply:pn2/b", "end at the laugh")]

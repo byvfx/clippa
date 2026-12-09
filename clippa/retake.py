@@ -1813,7 +1813,10 @@ def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> l
         print(f"  {sdir.name}/{key}: earlier replies not checked in Kitsu: {type(e).__name__}: {e}")
         return []
     seen = {h.get("comment_id"), *h.get("reply_ids", []), comment_id}
-    since = max([h.get("at") or ""] + [t.get("at") or "" for t in h.get("talk") or []])[:19]   # Kitsu's are UTC too
+    # from the note the plan was made from (Grok on #537: "at" is stamped after the model call, so a
+    # correction left while it planned would be older than it); then the latest round's ask
+    src = next((review._when(c) for c in comments if c.get("id") == h.get("comment_id")), "")
+    since = max([src or h.get("at") or ""] + [t.get("at") or "" for t in h.get("talk") or []])[:19]   # Kitsu's are UTC too
     # #530: replies under this plan's note too (under any plan note for one kept before its id was)
     replies = [r for r in review.plan_replies(comments)
                if h.get("kitsu_note_id", review.reply_parent(r["id"])) == review.reply_parent(r["id"])]
