@@ -35,7 +35,7 @@ def one(cfg, monkeypatch):
     """find_item and the item's row stubbed: the card logic alone."""
     item = actions.Item(cfg["paths"]["streams"] / "kick-1", "s02_blade", {"file": "segments/s02_blade.mp4"})
     state = {"row": row()}
-    monkeypatch.setattr(catalog, "find_item", lambda cfg, text: (item, []))
+    monkeypatch.setattr(catalog, "find_item", lambda cfg, text, keep=None: (item, []))
     monkeypatch.setattr(catalog, "_row", lambda cfg, it: dict(state["row"]))
     return state
 
@@ -570,3 +570,47 @@ def test_chat_says_the_same_words_as_the_bot(cfg, one, monkeypatch):
                 "args": {"verb": verb, "on": on, "text": "shorter", "print": "p"}}
         text, ok = catalog.apply(cfg, card)
         assert ok and text.startswith(actions.done_word(verb, {"hold": on}) + ":"), text
+
+
+def test_retake_answers_offer_only_the_items_they_can_act_on(cfg, monkeypatch):
+    """#527: "undo retake v06" over eight streams' v06: only the one with a retake to undo, even
+    past the sixth match; "apply v06" only the one with a plan waiting; none says so."""
+    from clippa import jsonstate
+
+    streams = cfg["paths"]["streams"]
+    rows = []
+    for n in range(1, 9):
+        (streams / f"kick-{n}").mkdir(exist_ok=True)
+        rows.append(row(ref=f"kick-{n}/v06_w{n}", short=f"kick-{n}/v06", key=f"v06_w{n}", stream=f"kick-{n}",
+                        kind="short", title=f"Casino night {n}"))
+    monkeypatch.setattr(catalog, "_rows", lambda cfg, stream=None: [r for r in rows if not stream or r["stream"] == stream])
+
+    def resolve(cfg, ref, stream=None):
+        if "/" not in ref:
+            raise ClipperError(f"{ref!r} matches 8 items: ...")
+        return actions.Item(streams / ref.split("/")[0], ref.split("/")[1], {})
+    monkeypatch.setattr(actions, "resolve", resolve)
+    monkeypatch.setattr(catalog, "_row", lambda cfg, it: row(key=it.key, uploaded=False))
+
+    assert catalog.prepare(cfg, "retake_undo", {"item": "v06"}).text.startswith("No item matching 'v06' has a retake to undo")
+    assert "has a retake plan waiting" in catalog.prepare(cfg, "retake_plan", {"item": "v06", "answer": "apply"}).text
+    done = {"comment_id": "a", "comment": "new title", "result": "applied", "summary": "New title.",
+            "plan": {"title": "New"}, "before": {"revision": 1, "title": "Old"}}
+    jsonstate.write(streams / "kick-8" / "retakes.json", {"v06_w8": [done]})   # the eighth match
+    card = catalog.prepare(cfg, "retake_undo", {"item": "v06"})
+    assert card.kind == "card" and card.ref == "kick-8/v06_w8" and card.args == {"undo": "a"}
+    jsonstate.write(streams / "kick-7" / "retakes.json", {"v06_w7": [done]})   # two: which one, of those two
+    ask = catalog.prepare(cfg, "retake_undo", {"item": "v06"})
+    assert ask.kind == "ask" and [o["ref"] for o in ask.options] == ["kick-7/v06_w7", "kick-8/v06_w8"]
+    rows[6]["uploaded"] = True   # kick-7's is on YouTube: its cut can't change there
+    assert catalog.prepare(cfg, "retake_undo", {"item": "v06"}).ref == "kick-8/v06_w8"
+
+    plan = {"comment_id": "n1", "comment": "start later", "result": "proposed", "words": ["Starts 6.0 s later"],
+            "plan": {"summary": "Start 6 s later.", "trim": {"start_s": 1, "end_s": 9}}}
+    jsonstate.write(streams / "kick-3" / "retakes.json", {"v06_w3": [plan]})
+    card = catalog.prepare(cfg, "retake_plan", {"item": "v06", "answer": "apply"})
+    assert card.kind == "card" and card.ref == "kick-3/v06_w3"
+    # named by its title's words, which all eight share: the same
+    card = catalog.prepare(cfg, "retake_plan", {"item": "the casino night one", "answer": "apply"})
+    assert card.kind == "card" and card.ref == "kick-3/v06_w3"
+    assert catalog.prepare(cfg, "retake_undo", {"item": "casino night"}).ref == "kick-8/v06_w8"

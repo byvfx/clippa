@@ -41,8 +41,10 @@ A retake plan waiting for a yes ([Review](Review#retake-plans)) is answered here
 c03", "change plan c03 keep the laugh at the end" (it plans again, a model call) or "cancel plan
 c03". "undo retake c03" (or "undo the retake on c03") puts the item's last retake back; "undo the
 retake" with no item takes the last retake made on an item that isn't on YouTube yet. An undo that says retake is always this one,
-never the action Undo above. Each is a card; the tap checks that the plan (or the retake) is
-still the one the card showed.
+never the action Undo above. A name several streams share ("v06") means only the items it can act
+on: one with a plan waiting, or with a retake to undo that isn't on YouTube. One such item gets its
+card at once; none gets a line saying so. Each is a card; the tap checks that the plan (or the
+retake) is still the one the card showed.
 
 ## Renaming a video that's up
 

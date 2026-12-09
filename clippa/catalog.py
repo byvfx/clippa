@@ -148,7 +148,7 @@ STOP = {"the", "a", "an", "of", "from", "on", "in", "to", "and", "for", "at", "w
         "segment", "short", "clip", "item", "video", "stream", "about", "that", "this"}
 
 
-def match_rows(rows: list[dict], text: str, limit: int = 6) -> list[dict]:
+def match_rows(rows: list[dict], text: str, limit: int | None = 6) -> list[dict]:
     """Rows whose name, title, topic or hook hold the most of the text's words; only the best
     score, at least half the words."""
     words = [w for w in WORD.findall(text.lower()) if w not in STOP]
@@ -294,10 +294,17 @@ def stream_span(words: list[str], shows: ShowNames) -> int:
     return i + (i < len(low) and low[i] in ("one", "stream", "show"))
 
 
-def find_item(cfg: dict, text: str) -> tuple[actions.Item | None, list[dict]]:
+def find_item(cfg: dict, text: str, keep: Callable[[dict], bool] | None = None
+              ) -> tuple[actions.Item | None, list[dict]]:
     """(the item, []) when the text names one; (None, rows it could mean) otherwise, [] for none.
     An item name in it first (s02, c03_t01, kick-131151926/s02, with a stream id beside it or
-    not; actions.resolve), else the words of titles, within the stream it names if any."""
+    not; actions.resolve), else the words of titles, within the stream it names if any.
+    keep: of several rows it could mean, only those it holds for, taken before the list is cut
+    to six (#527: "undo retake v06" means a v06 with a retake to undo); one left is the item."""
+    def kept(rows: list[dict]) -> tuple[actions.Item | None, list[dict]]:
+        rows = [r for r in rows if keep is None or keep(r)]
+        return (actions.resolve(cfg, rows[0]["ref"]), []) if keep and len(rows) == 1 else (None, rows[:6])
+
     words = [w.strip(".,;:!?()'\"") for w in (text or "").split()]
     streams = cfg["paths"]["streams"]
     stream = next((w for w in words if STREAM_LIKE.fullmatch(w) and not REF_LIKE.fullmatch(w)
@@ -314,18 +321,30 @@ def find_item(cfg: dict, text: str) -> tuple[actions.Item | None, list[dict]]:
             if "matches" in str(e):
                 key = ref.split("/")[-1]
                 within = ref.split("/")[0] if "/" in ref else stream
-                return None, [r for r in _rows(cfg, within) if r["key"].startswith(key)][:6]
+                return kept([r for r in _rows(cfg, within) if r["key"].startswith(key)])
             if len(words) == 1:
                 return None, []
-    found = match_rows(_rows(cfg, stream), " ".join(w for w in words if w != stream))
+    found = match_rows(_rows(cfg, stream), " ".join(w for w in words if w != stream), limit=None)
     if len(found) == 1:
         return actions.resolve(cfg, found[0]["ref"]), []
-    return None, found
+    return kept(found)
 
 
-def _which(cfg: dict, text: str, rows: list[dict], verb: str) -> Plan:
+def _by_retakes(cfg: dict, test: Callable[[list[dict]], object]) -> Callable[[dict], bool]:
+    """A find_item keep that tests a row's retakes.json list, each stream's file read once: a
+    title search can match hundreds of rows over the share (#527)."""
+    read: dict[str, dict] = {}
+
+    def keep(r: dict) -> bool:
+        if r["stream"] not in read:
+            read[r["stream"]] = jsonstate.read_or(cfg["paths"]["streams"] / r["stream"] / "retakes.json", {}) or {}
+        return bool(test(read[r["stream"]].get(r["key"]) or []))
+    return keep
+
+
+def _which(cfg: dict, text: str, rows: list[dict], verb: str, none: str = "") -> Plan:
     if not rows:
-        return Plan("answer", text=f"I can't find an item that matches {text!r}.")
+        return Plan("answer", text=none or f"I can't find an item that matches {text!r}.")
     return Plan("ask", text=f"Which one do you want to {verb}?",
                 options=[{"ref": r["ref"], "title": r["title"], "where": stream_label(cfg, r["stream"])}
                          for r in rows])
@@ -1082,9 +1101,11 @@ RETAKE_VERBS = {"apply": "Apply", "change": "Change", "cancel": "Cancel"}
 def _retake_plan_prepare(cfg: dict, args: dict) -> Plan:
     from .retake import has_edits, waiting
 
-    item, rows = find_item(cfg, args.get("item", ""))
+    said = args.get("item", "")
+    item, rows = find_item(cfg, said, keep=_by_retakes(cfg, lambda hs: any(h.get("result") == "proposed" for h in hs)))
     if not item:
-        return _which(cfg, args.get("item", ""), rows, "answer the retake plan of")
+        return _which(cfg, said, rows, "answer the retake plan of",
+                      none=f"No item matching {said!r} has a retake plan waiting for an answer.")
     verb, text = args.get("answer", ""), " ".join(str(args.get("text") or "").split())
     if verb not in RETAKE_VERBS:
         return Plan("answer", text="Apply, change or cancel the plan?")
@@ -1122,16 +1143,19 @@ def _last_retaken(cfg: dict) -> actions.Item | None:
 
 
 def _retake_undo_prepare(cfg: dict, args: dict) -> Plan:
-    from .retake import undo_plan, undoable
+    from .retake import last_undoable, undo_plan, undoable
 
     if not (args.get("item") or "").strip():   # "undo the retake" (#528): the last one made
         item = _last_retaken(cfg)
         if not item:
             return Plan("answer", text="No retake to undo: only an item's last one, while it isn't on YouTube.")
     else:
-        item, rows = find_item(cfg, args["item"])
+        has_one = _by_retakes(cfg, last_undoable)
+        item, rows = find_item(cfg, args["item"], keep=lambda r: not r.get("uploaded") and has_one(r))
         if not item:
-            return _which(cfg, args["item"], rows, "undo the retake of")
+            return _which(cfg, args["item"], rows, "undo the retake of",
+                          none=f"No item matching {args['item']!r} has a retake to undo "
+                               "(only an item's last one, while it isn't on YouTube).")
     h = undoable(item.stream_dir, item.key)
     if not h:
         return Plan("answer", text=f"{item.short} has no retake to undo (only its last one, once it's made).")
