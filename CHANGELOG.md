@@ -12,6 +12,10 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-09: In Kitsu, a **Reply** under a retake plan's `[clippa]` note answers the plan ("apply",
+  "cancel", or what to do instead), as a new comment does. Before, a reply there was never read
+  and the plan kept waiting. A reply under an earlier round's note, or after the plan was
+  answered, is refused with a note saying why (#530).
 - 12-06: In Clippa chat, an undo that says retake ("undo the retake", "undo that retake on v06") puts
   the retake's cut back; with no item named, the last retake made. Before, it could run the war room's
   action Undo instead and answer "Undone" while the retake stayed. Undoing a retake note now says

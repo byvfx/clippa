@@ -39,13 +39,15 @@ The buttons are on the item in the war room ([War room](War-room#review-queue)) 
 message in the stream's Discord thread; the war room's retake links that message. On an older
 stream, whose thread Discord's app no longer lists, the review channel also gets a one-line link
 to the plan, and to the card that comes back after Apply or Undo (`[discord] old_thread_hours`,
-[Discord app](Discord-app)). In Kitsu the plan is a `[clippa]` note on the task: reply with a
-comment, keeping the retake status. "apply" (or "yes", "ok", "do it") applies it, "cancel" (or
-"no") drops it, and anything else changes it. A note left in the war room or with Discord's
-Changes while a plan waits is a reply too. Two Kitsu replies before Clippa reads them (a
-correction, then "apply") are both taken: the correction is planned again and asked again.
-An answer on an older round of the plan (an earlier Discord message) is refused; answer the
-plan that's waiting now.
+[Discord app](Discord-app)). In Kitsu the plan is a `[clippa]` note on the task: answer it with
+Kitsu's **Reply** under that note, or with a new comment that keeps the retake status. "apply"
+(or "yes", "ok", "do it") applies it, "cancel" (or "no") drops it, and anything else changes it.
+A note left in the war room or with Discord's Changes while a plan waits is a reply too. Two
+Kitsu replies before Clippa reads them (a correction, then "apply") are both taken: the
+correction is planned again and asked again. An answer on an older round of the plan (an
+earlier Discord message, or a Reply under an earlier round's note) is refused; answer the plan
+that's waiting now. A Reply under a plan's note after the plan was applied or cancelled changes
+nothing, and Clippa's note on the task says so.
 
 A plan that moves the cut carries a short preview: for each end it moves, `[retake] preview_s`
 (6 s) of how it is now and how the plan would make it, labelled BEFORE and AFTER (local ffmpeg
