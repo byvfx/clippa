@@ -1801,8 +1801,9 @@ def reply_verb(note: str) -> str:
 
 def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> list[tuple[str, str]]:
     """(comment id, text), oldest first, of the notes left on the item's Kitsu task since its
-    plan was shown that no answer has taken: the sync keeps only the newest, so a correction
-    followed by "apply" before it ran shows only the "apply". [] when Kitsu can't say."""
+    plan was shown, and before comment_id (when Kitsu has it), that no answer has taken: the
+    sync keeps only the newest, so a correction followed by "apply" before it ran shows only
+    the "apply". [] when Kitsu can't say."""
     from . import review
 
     try:
@@ -1820,11 +1821,15 @@ def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> l
     # #530: replies under this plan's note too (under any plan note for one kept before its id was)
     replies = [r for r in review.plan_replies(comments)
                if h.get("kitsu_note_id", review.reply_parent(r["id"])) == review.reply_parent(r["id"])]
+    every = sorted([*comments, *replies], key=review._when)
+    # only those before this answer (Grok on #537): reply() takes them all with it, and one left
+    # after it is newer than this answer, so it comes up on the next sync and has its say
+    upto = next((review._when(c) for c in every if c.get("id") == comment_id), None)
     out = []
-    for c in sorted([*comments, *replies], key=review._when):
+    for c in every:
         text = (c.get("text") or "").strip()
         if text and c.get("id") not in seen and not text.startswith(review.NOTE_PREFIXES) \
-                and review._when(c)[:19] > since:
+                and review._when(c)[:19] > since and (upto is None or review._when(c) < upto):
             out.append((c["id"], text))
     return out
 

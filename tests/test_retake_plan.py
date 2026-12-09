@@ -864,3 +864,5 @@ def test_missed_notes_take_replies_under_this_plans_note(stream, monkeypatch):
                     {"id": "mid", "text": "and keep the laugh", "created_at": "2026-12-06T07:11:00"}]
     assert MISSED_NOTES(cfg, sdir, KEY, h, "reply:pn2/c") == [("mid", "and keep the laugh"),
                                                               ("reply:pn2/b", "end at the laugh")]
+    # Grok on #537: answering with b, c (left after it) isn't taken with it: it comes up next
+    assert MISSED_NOTES(cfg, sdir, KEY, h, "reply:pn2/b") == [("mid", "and keep the laugh")]
