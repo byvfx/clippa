@@ -174,8 +174,8 @@ the callback's OSError), so don't chase it again.
   `streams/.serve/status.json`), `bot` (`streams/.bot/status.json`) and `worker` (cuts with QSV on the iGPU).
   Code changes go out with `bash deploy/hub/deploy.sh` from a main checkout (since 11-25 every deploy script refuses from a
   checkout behind origin/main, `--force` overrides, `--any-branch` on the recorder; `--env PATH` deploys from a worktree of main with `C:\clipper`'s env.local); `clippa services status|restart ...`
-  runs docker compose there (`[serve] hub`). **The hub is at 1da5ba9 (deployed 12-09), all of v0.5.0 and
-  the hardening fixes through #538;** the recorder untouched. **The config and
+  runs docker compose there (`[serve] hub`). **The hub is at aeda19e (deployed 12-09), all of v0.5.0 and
+  the hardening fixes through #542;** the recorder untouched. **The config and
   all state are on the NAS:** `//192.168.0.155/docker/clipper` (`/data`) holds `clipper.toml` (the one copy;
   `CLIPPER_CONFIG` on the laptop points at it), `schedule.json`, secrets/, backups/, logs/, faces/, voices/,
   news/, weekly/, archive/, layouts/, people.json, fonts/. The laptop's old copies: `backups/laptop-state-2026-11-05/`.
@@ -251,13 +251,15 @@ the callback's OSError), so don't chase it again.
   The Pi Durable spike (#495, v0.6.0, after #365 step 2) tries Pi Durable as this container's runtime instead of
   OpenCode, and its go/no-go should inform the phone bridge call.
 - **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
-  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 1da5ba9
-  (deployed 12-09 from the Mac: everything through #537 and #538). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
+  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs aeda19e
+  (deployed 12-09 from the Mac: everything through #542). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
   `v06`; Kitsu reply and Clippa chat tried 12-05 (#527, #528, #530 filed; #528 fixed in PR #531: "undo the retake" in chat
   is a retake's Undo, and undoing a retake note says its retake stays; #530 fixed in PR #537: Kitsu's Reply under the
   plan note answers it, the newest answer wins; both checked on v06 by the user 12-09 (a change made, then undone in
   chat); #527 fixed in PR #538: "undo retake v06" / "apply v06" offer only the items they
-  can act on); "Make it a retake"
+  can act on; #540 fixed in PRs #541/#542: a plan that asks a question shows it first with an Answer button
+  (war room, Discord), its Kitsu note starts "It asks:", and a Kitsu "yes"/"no" answers it; not yet tried
+  on a real plan that asks); "Make it a retake"
   (#529), a story trim and a Short's cover are still to try. Its tickets:
   #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; deployed, check it on v06 with
   "start 3 seconds later", ~$0.01 a plan), #514 (PR #519), #510 and #515 (PR #522, closed 12-05),
