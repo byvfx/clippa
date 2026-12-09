@@ -1146,21 +1146,25 @@ def plan_replies(comments: list[dict]) -> list[dict]:
                 continue
             rid = r.get("id") or hashlib.sha1(f"{_when(r)}|{text}".encode()).hexdigest()[:12]
             out.append({"id": f"{REPLY_ID}{c['id']}/{rid}", "text": text, "created_at": _when(r),
-                        "task_status_id": c.get("task_status_id")})
+                        "task_status_id": c.get("task_status_id"), "note_at": _when(c)})
     return out
 
 
 def decision_comment_entry(gazu, task: dict) -> tuple[str, str]:
     """(comment id, text) of decision_comment; ("", "") if there is none. A reply under a
-    retake-plan note counts as a comment made with that note's status (#530)."""
-    found = gazu.task.all_comments_for_task(task)
-    comments = sorted([*found, *plan_replies(found)], key=_when, reverse=True)
-    for c in comments:
+    retake-plan note counts as a comment made with that note's status (#530), when the note came
+    after the last such comment: it answers that one. A reply under an older note is never newer
+    than a note left since (Grok on #537: that note would be passed over for good)."""
+    def theirs(c: dict) -> bool:
         text = (c.get("text") or "").strip()
-        if c.get("task_status_id") == task["task_status_id"] and text \
-                and not text.startswith(NOTE_PREFIXES):
-            return c["id"], text
-    return "", ""
+        return c.get("task_status_id") == task["task_status_id"] and bool(text) \
+            and not text.startswith(NOTE_PREFIXES)
+
+    found = gazu.task.all_comments_for_task(task)
+    last = max((_when(c) for c in found if theirs(c)), default="")
+    replies = [r for r in plan_replies(found) if r["note_at"] > last]
+    c = max((c for c in [*found, *replies] if theirs(c)), key=_when, default=None)
+    return (c["id"], c["text"].strip()) if c else ("", "")
 
 
 def apply_thumbnail_text(stream_dir: Path, cfg: dict, gazu, fmap: dict,

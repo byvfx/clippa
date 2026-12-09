@@ -744,6 +744,12 @@ def test_a_reply_under_a_plan_note_is_the_newest_decision_comment():
     assert cid.startswith("reply:pn/") and text == "cancel"
     comments[1]["task_status_id"] = "OLD"   # the note was left with another status: not this decision's
     assert review.decision_comment_entry(gazu, task) == ("c1", "start 7 seconds later")
+    # Grok on #537: a new retake note after an old plan's note, then a reply under the old one: the
+    # note is what's next, not the stale reply (which would be refused and the note lost)
+    comments[1]["task_status_id"] = "S"
+    comments[1]["replies"] = [{"id": "r9", "text": "apply", "created_at": "2026-12-06T12:00:00"}]
+    comments.append({"id": "new", "text": "cut the intro", "task_status_id": "S", "created_at": "2026-12-06T11:00:00"})
+    assert review.decision_comment_entry(gazu, task) == ("new", "cut the intro")
 
 
 @pytest.fixture
