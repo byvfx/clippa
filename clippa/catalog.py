@@ -330,6 +330,18 @@ def find_item(cfg: dict, text: str, keep: Callable[[dict], bool] | None = None
     return kept(found)
 
 
+def _by_retakes(cfg: dict, test: Callable[[list[dict]], object]) -> Callable[[dict], bool]:
+    """A find_item keep that tests a row's retakes.json list, each stream's file read once: a
+    title search can match hundreds of rows over the share (#527)."""
+    read: dict[str, dict] = {}
+
+    def keep(r: dict) -> bool:
+        if r["stream"] not in read:
+            read[r["stream"]] = jsonstate.read_or(cfg["paths"]["streams"] / r["stream"] / "retakes.json", {}) or {}
+        return bool(test(read[r["stream"]].get(r["key"]) or []))
+    return keep
+
+
 def _which(cfg: dict, text: str, rows: list[dict], verb: str, none: str = "") -> Plan:
     if not rows:
         return Plan("answer", text=none or f"I can't find an item that matches {text!r}.")
@@ -1090,7 +1102,7 @@ def _retake_plan_prepare(cfg: dict, args: dict) -> Plan:
     from .retake import has_edits, waiting
 
     said = args.get("item", "")
-    item, rows = find_item(cfg, said, keep=lambda r: bool(waiting(cfg["paths"]["streams"] / r["stream"], r["key"])))
+    item, rows = find_item(cfg, said, keep=_by_retakes(cfg, lambda hs: any(h.get("result") == "proposed" for h in hs)))
     if not item:
         return _which(cfg, said, rows, "answer the retake plan of",
                       none=f"No item matching {said!r} has a retake plan waiting for an answer.")
@@ -1131,15 +1143,15 @@ def _last_retaken(cfg: dict) -> actions.Item | None:
 
 
 def _retake_undo_prepare(cfg: dict, args: dict) -> Plan:
-    from .retake import undo_plan, undoable
+    from .retake import last_undoable, undo_plan, undoable
 
     if not (args.get("item") or "").strip():   # "undo the retake" (#528): the last one made
         item = _last_retaken(cfg)
         if not item:
             return Plan("answer", text="No retake to undo: only an item's last one, while it isn't on YouTube.")
     else:
-        item, rows = find_item(cfg, args["item"], keep=lambda r: not r.get("uploaded") and bool(
-            undoable(cfg["paths"]["streams"] / r["stream"], r["key"])))
+        has_one = _by_retakes(cfg, last_undoable)
+        item, rows = find_item(cfg, args["item"], keep=lambda r: not r.get("uploaded") and has_one(r))
         if not item:
             return _which(cfg, args["item"], rows, "undo the retake of",
                           none=f"No item matching {args['item']!r} has a retake to undo "

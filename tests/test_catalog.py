@@ -582,7 +582,7 @@ def test_retake_answers_offer_only_the_items_they_can_act_on(cfg, monkeypatch):
     for n in range(1, 9):
         (streams / f"kick-{n}").mkdir(exist_ok=True)
         rows.append(row(ref=f"kick-{n}/v06_w{n}", short=f"kick-{n}/v06", key=f"v06_w{n}", stream=f"kick-{n}",
-                        kind="short", title=f"Short {n}"))
+                        kind="short", title=f"Casino night {n}"))
     monkeypatch.setattr(catalog, "_rows", lambda cfg, stream=None: [r for r in rows if not stream or r["stream"] == stream])
 
     def resolve(cfg, ref, stream=None):
@@ -610,3 +610,7 @@ def test_retake_answers_offer_only_the_items_they_can_act_on(cfg, monkeypatch):
     jsonstate.write(streams / "kick-3" / "retakes.json", {"v06_w3": [plan]})
     card = catalog.prepare(cfg, "retake_plan", {"item": "v06", "answer": "apply"})
     assert card.kind == "card" and card.ref == "kick-3/v06_w3"
+    # named by its title's words, which all eight share: the same
+    card = catalog.prepare(cfg, "retake_plan", {"item": "the casino night one", "answer": "apply"})
+    assert card.kind == "card" and card.ref == "kick-3/v06_w3"
+    assert catalog.prepare(cfg, "retake_undo", {"item": "casino night"}).ref == "kick-8/v06_w8"
