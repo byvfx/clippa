@@ -38,7 +38,8 @@ The plan waits for an answer where the note was left:
 A plan that asks shows its question first ("Clippa asks: the cover or the length?") with
 **Answer** in place of Change it: your answer goes into the conversation and Clippa plans again
 (about $0.02), until a plan has something to make and an Apply. In Kitsu its note starts "It asks:";
-reply with your answer. A plan with edits and a question besides has Apply and Answer (#540).
+reply with your answer. While a plan asks, a reply of "yes" or "no" is its answer, not Apply or Cancel:
+write "apply" or "cancel" for those. A plan with edits and a question besides has Apply and Answer (#540).
 
 The buttons are on the item in the war room ([War room](War-room#review-queue)) and on the plan's
 message in the stream's Discord thread; the war room's retake links that message. On an older
