@@ -262,12 +262,21 @@ function renderStreams() {
 // Retakes is a queue tab: the items with a retake, newest first, each with its last note and result.
 let RETAKEN = new Map();  // ref -> its newest retake (STATE.retakes comes newest first)
 // #534: approving while a retake plan waits would pass it over (the server refuses it too)
-const planWaits = ref => RETAKEN.get(ref)?.result === "proposed";
+// any of its retakes, not only the newest: a music change can queue one after a plan that still waits
+const planWaits = ref => WAITING.has(ref);
 const PLAN_WAITS = "A retake plan is waiting on it: apply or cancel the plan first";
 // still tappable while a plan waits (a disabled button says nothing on a phone): act() says why
 const approveBtn = (ref, title) =>
   `<button class="btn good${planWaits(ref) ? " waits" : ""}" data-act="approve" data-ref="${esc(ref)}" title="${planWaits(ref) ? PLAN_WAITS : title}">${ic("check")}Approve</button>`;
-function retaken() { RETAKEN = new Map(); for (const h of STATE.retakes || []) { const r = `${h.stream}/${h.key}`; if (!RETAKEN.has(r)) RETAKEN.set(r, h); } }
+let WAITING = new Set();  // refs with a retake plan waiting for an answer (#534)
+function retaken() {
+  RETAKEN = new Map(); WAITING = new Set();
+  for (const h of STATE.retakes || []) {
+    const r = `${h.stream}/${h.key}`;
+    if (!RETAKEN.has(r)) RETAKEN.set(r, h);
+    if (h.result === "proposed") WAITING.add(r);
+  }
+}
 function retakeResult(h) {
   if (h.result === "proposed") return retakePlan(h);
   if (h.result === "replan") return `<div class="r-busy">Planning it again…</div>`;
