@@ -174,8 +174,8 @@ the callback's OSError), so don't chase it again.
   `streams/.serve/status.json`), `bot` (`streams/.bot/status.json`) and `worker` (cuts with QSV on the iGPU).
   Code changes go out with `bash deploy/hub/deploy.sh` from a main checkout (since 11-25 every deploy script refuses from a
   checkout behind origin/main, `--force` overrides, `--any-branch` on the recorder; `--env PATH` deploys from a worktree of main with `C:\clipper`'s env.local); `clippa services status|restart ...`
-  runs docker compose there (`[serve] hub`). **The hub is at aeda19e (deployed 12-09), all of v0.5.0 and
-  the hardening fixes through #542;** the recorder untouched. **The config and
+  runs docker compose there (`[serve] hub`). **The hub is at 320dde5 (deployed 12-09), all of v0.5.0 and
+  the hardening fixes through #546;** the recorder untouched. **The config and
   all state are on the NAS:** `//192.168.0.155/docker/clipper` (`/data`) holds `clipper.toml` (the one copy;
   `CLIPPER_CONFIG` on the laptop points at it), `schedule.json`, secrets/, backups/, logs/, faces/, voices/,
   news/, weekly/, archive/, layouts/, people.json, fonts/. The laptop's old copies: `backups/laptop-state-2026-11-05/`.
@@ -220,6 +220,10 @@ the callback's OSError), so don't chase it again.
   `story cut --no-review` (never sent to review, so never uploads), a <30 MB 720p copy to the phone; narrated by
   Eric (`[story] voice_id`). First: kevin-langue-show-drama (Kino show, 5:28). Check lead-ins against the
   dossier (one stated a self-claimed role as fact). The DSP story (11-04) went to Kitsu for review instead.
+  The Kevin Langue story is the hardening pass's test story (`story-kevin-langue-show-drama`, item `s00_kevin-langue-panel-exit`):
+  re-cut on the hub 12-09 after a band-aid (its 7 parts' `dir` pointed at `C:\clipper\archive\...`; rewritten to
+  `/data/archive/...`, backup `story.json.before_nas_paths_2026-12-09` beside it; the real fix is #544). It is in review
+  now: **never approve it**, `[story] publish = "asap"` would make it public at once.
 - **Weekly:** issue 05 (Nov 8-14) built 11-15 in `weekly/2026-11-14/` ($0.78), posted to YouTube as one 10-image post; TikTok and
   the X thread not yet. The faces stage still mislabels (the cover's auto pick was a Disney performer). Issue 06 is Saturday 2026-11-21.
 - **The Udder Truth:** storyboard complete, voice and pipeline chosen; next the newsroom set (Brass Eye refs in
@@ -241,6 +245,10 @@ the callback's OSError), so don't chase it again.
   the stopgap and stays. Serve's own jobs may keep the stopgap models until serve next restarts.
 
 ## Waiting on the user
+- **Kevin Langue retake plan (12-09):** "make the Denny Love segment 30 seconds shorter" planned P07's end 30.1 s
+  earlier, 4:58 instead of 5:28 ($0.017); P07 is only 35 s, so ~5 s of it is left. Its summary was dropped (it said
+  "about 4.5 s remain", a number the check can't read). Apply or Change it in the war room; don't approve the story.
+  Set aside (user, "not now"): a part line saying how much of the part is left, and the summary check accepting it.
 - **Keeping Claude (user, 12-09):** stay on direct Claude models; don't apply the OpenRouter overlay. Top up Anthropic credits
   when wanted (since 11-26); until then the `[llm] fallback` sends refused calls through OpenRouter. Nothing to change after.
 - Draft: the NAS agent container (`deploy/agent`, OpenCode + OpenRouter) beside `clippa-claude`.
@@ -251,16 +259,19 @@ the callback's OSError), so don't chase it again.
   The Pi Durable spike (#495, v0.6.0, after #365 step 2) tries Pi Durable as this container's runtime instead of
   OpenCode, and its go/no-go should inform the phone bridge call.
 - **v0.5.0 is released** (12-02, PR #490, tag on a21987c, the Release built by the workflow; milestone "v0.5.0 Review and
-  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs aeda19e
-  (deployed 12-09 from the Mac: everything through #542). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
+  retakes" closed with #306/#325/#326/#327 closed; #396 closed 12-02 with its leftover in #494). The hub runs 320dde5
+  (deployed 12-09 from the Mac: everything through #546). The hardening pass (#497): step 3 (retakes) done on the war room and Discord on `kick-131151926`
   `v06`; Kitsu reply and Clippa chat tried 12-05 (#527, #528, #530 filed; #528 fixed in PR #531: "undo the retake" in chat
   is a retake's Undo, and undoing a retake note says its retake stays; #530 fixed in PR #537: Kitsu's Reply under the
   plan note answers it, the newest answer wins; both checked on v06 by the user 12-09 (a change made, then undone in
   chat); #527 fixed in PR #538: "undo retake v06" / "apply v06" offer only the items they
   can act on; #540 fixed in PRs #541/#542: a plan that asks a question shows it first with an Answer button
   (war room, Discord), its Kitsu note starts "It asks:", and a Kitsu "yes"/"no" answers it; not yet tried
-  on a real plan that asks); "Make it a retake"
-  (#529), a story trim and a Short's cover are still to try. Its tickets:
+  on a real plan that asks); #529 fixed in PR #543: after a reject that reads like a fix, the war room's toast
+  and item window make Make it a retake stand out (its own button, <kbd>C</kbd>); #545 fixed in PR #546: a story's
+  retake sees the story piece by piece and can shorten or drop one part (`story_parts`, `retake_v5`), and a story
+  trim that would change nothing has no Apply (nine Grok rounds, ~$9). Only a Short's cover is still to try; open
+  from it: #544 (story parts keep an absolute path: a `part_dir` helper). Its tickets:
   #507 (fixed in PR #517: `retake_v4`, a note's seconds taken as asked; deployed, check it on v06 with
   "start 3 seconds later", ~$0.01 a plan), #514 (PR #519), #510 and #515 (PR #522, closed 12-05),
   #509 (PR #523: a link in the review channel to a post in an old stream's thread, `[discord] old_thread_hours`),
