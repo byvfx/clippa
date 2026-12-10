@@ -12,6 +12,11 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-10: A story planned on one machine now cuts on another: each part keeps its folder relative to
+  `[paths] archive` or `[paths] streams`, and an older story's `C:\clipper\...` path is found under
+  this machine's folder instead of failing with "No such file" (#544).
+- 12-10: A retake plan's summary no longer quotes a raw stream time ("Start 3 s later (9169.4 s)");
+  the lines under it already give the time as h:mm:ss (#521).
 - 12-09: A story's retake can shorten or drop one of its parts ("make the Denny Love part shorter"):
   the plan sees the story piece by piece (`retake_v5`). A story trim that would change nothing, an
   end inside a narration card, says so and has no Apply, and its length line comes from the edit
