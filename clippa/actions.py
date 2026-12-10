@@ -4,7 +4,7 @@ Kitsu stays the record of every decision. Each action writes the item's task sta
 (with a comment) or one of its custom columns, then refreshes that item in review.json
 the way `clippa review sync` would, so `clippa schedule` treats it like an edit made
 in Kitsu:
-    approve   status approved
+    approve   status approved; refused while a retake plan waits on the item (#534)
     reject    status rejected; the reason is the comment (kept for scoring examples)
     changes   status retake; the comment says what to change
     reopen    status wfa (waiting for approval), to undo any of the above
@@ -135,9 +135,19 @@ def _touched(item: Item, what: str, who: str) -> None:
         print(f"{item.ref}: couldn't note the action for auto-approval: {e}", file=sys.stderr)
 
 
+def plan_waiting(item: Item) -> bool:
+    """A retake plan waits on the item for Apply, Change it (or Answer) or Cancel (#306)."""
+    from . import retake
+
+    return retake.waiting(item.stream_dir, item.key) is not None
+
+
 def approve(cfg: dict, item: Item, comment: str = "", who: str = "", sync: bool = True) -> dict:
     """sync=False: the decision only, no re-read of the item ({} back); review_auto syncs
-    after it lets go of auto.json's lock."""
+    after it lets go of auto.json's lock. Refused while a retake plan waits on the item (#534):
+    approving would pass it over, and the plan would still wait."""
+    if plan_waiting(item):
+        raise ClipperError(f"{item.ref}: a retake plan is waiting on it; apply or cancel the plan first")
     _touched(item, "approve", who)
     _status(cfg, item, "approved", comment or f"Approved{_by(who)}")
     return refresh(cfg, item) if sync else {}

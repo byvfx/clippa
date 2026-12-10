@@ -207,6 +207,35 @@ def test_a_person_acting_mid_run_wins(cfg, tmp_path, monkeypatch):
     assert review_auto.approve_due(cfg, sd, ["v01_t1"], say=lambda *_: None) == [] and approved == []
 
 
+
+def test_approve_waits_for_a_retake_plan(cfg, tmp_path, monkeypatch):
+    """#534: approving an item while its retake plan waits would pass the plan over: refused on
+    every surface (they all go through actions.approve); approval by silence already leaves an
+    item with a retake to a person ("re-cut after a note")."""
+    from clippa import review, review_check
+
+    sd = fake(cfg, tmp_path)
+    jsonstate.write(sd / "retakes.json", {"v01_t1": [{"comment": "start later", "result": "proposed"}]})
+    item = actions.Item(sd, "v01_t1", {})
+    wrote = []
+    monkeypatch.setattr(actions, "_status", lambda *a: wrote.append(a))
+    with pytest.raises(ClipperError, match="kick-9/v01_t1: a retake plan is waiting on it; apply or cancel"):
+        actions.approve(cfg, item, who="Brandon")
+    assert wrote == [] and not review_auto.load(sd).get("v01_t1", {}).get("out")   # not a person's action yet
+
+    monkeypatch.setattr(review_auto, "for_stream", lambda c, d: cfg)
+    monkeypatch.setattr(review, "sync", lambda *a, **k: {})
+    monkeypatch.setattr(review_check, "run", lambda *a, **k: {})
+    said = []
+    assert review_auto.approve_due(cfg, sd, ["v01_t1"], say=said.append) == [] and wrote == []
+    assert not any("not approved" in x for x in said)   # not due, so never tried and refused
+
+    jsonstate.write(sd / "retakes.json", {"v01_t1": [{"comment": "start later", "result": "cancelled"}]})
+    monkeypatch.setattr(actions, "refresh", lambda *a: {})
+    actions.approve(cfg, item, who="Brandon")   # answered: it goes
+    assert wrote[0][2] == "approved"
+
+
 def test_history_and_the_checkup_finding(cfg, tmp_path):
     from clippa import checkup
 

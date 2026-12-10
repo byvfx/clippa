@@ -453,7 +453,7 @@ function fillModalState(i, fields) {
   if (i.retake_offer && !RTFIX_AT.has(i.ref)) RTFIX_AT.set(i.ref, Date.now());
   const fresh = Date.now() - (RTFIX_AT.get(i.ref) ?? 0) < 2600;
   const acts = (queued ? `<button class="btn nav" data-move="-1" title="Previous (K, or swipe right)" aria-label="Previous">${ic("left")}</button>` : "")
-    + (i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${r}" title="Approve, then the next item (A)">${ic("check")}Approve</button>` : "")
+    + (i.decision !== "approved" ? approveBtn(i.ref, "Approve, then the next item (A)") : "")
     + (REOPENS(i.decision) ? `<button class="btn" data-act="reopen" data-ref="${r}" title="Reopen: back to waiting for review (U)">${ic("reopen")}Reopen</button>` : "")
     // #529: after a reject that reads like a fix, one button says it, in its own look (not the pencil),
     // with an entrance the first time it shows for the item

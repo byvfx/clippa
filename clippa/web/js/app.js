@@ -99,6 +99,7 @@ function keyAct(key, ref) {
   if (!i) return;
   if (key === "a") {
     if (i.decision === "approved") return toast("Already approved.");
+    if (planWaits(ref)) return toast(PLAN_WAITS + ".");
     if (OPEN && !discardOk()) return;  // approving moves on to the next item
     const at = NAV.indexOf(ref), next = NAV[at + 1] || NAV[at - 1];
     act(ref, "approve");
