@@ -601,7 +601,7 @@ def test_a_story_plans_window_summary_and_part_times_are_the_cut_it_makes(defaul
     assert p["window"] == [0.0, 123.0]
     # a trim to 110: the card goes and 5 s of P03, so the video ends 13 s earlier and starts as it did
     for summary, kept in (("End 13 s earlier.", True), ("Start 13 s later.", False), ("End 5 s earlier.", False),
-                          ("Runs 1:50 instead of 2:03; ends 13 seconds sooner.", True)):
+                          ("Runs 1:50 instead of 2:03; ends 13 seconds sooner.", True), ("End 13 s later.", False)):
         p = {**base, "summary": summary, "trim": {"start_s": 0.0, "end_s": 110.0}, "story_parts": None}
         retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
         assert (p["summary"] == summary) is kept, summary
@@ -609,3 +609,16 @@ def test_a_story_plans_window_summary_and_part_times_are_the_cut_it_makes(defaul
     p = {**base, "trim": None, "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
     retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
     assert p["story_parts"][0]["end_s"] >= 112.4
+
+
+def test_a_part_edit_past_the_trim_moves_the_window_too(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 6: a trim to 100 and P03 ending at 90 end the video at 90, not 100."""
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    info = {}
+    story_edit.trim_plan(defaults, sdir, 0.0, 100.0, info=info,
+                         parts=[{"part": "P03", "start_s": None, "end_s": 90.0, "leave_out": False}])
+    assert info["window"] == (0.0, 90.0) and info["end"] == 33.0
+    info = {}   # the last part left out: the window ends on P02 (its lead-in, the card before P03, goes too)
+    story_edit.trim_plan(defaults, sdir, 0.0, 115.0, info=info,
+                         parts=[{"part": "P03", "start_s": None, "end_s": None, "leave_out": True}])
+    assert info["window"] == (0.0, 80.0)

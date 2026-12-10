@@ -810,10 +810,14 @@ def story_summary_agrees(summary: str, info: dict, now: float, after: float) -> 
             kws = [k for k in CLAIM.finditer(clause) if k.start() < m.start()] \
                 or [k for k in CLAIM.finditer(clause) if k.start() > m.end()][:1]
             about = ABOUT[kws[-1].group(1).lower()] if kws else None
+            # Grok on #546: a story's edit only cuts, so a start goes later and an end earlier
+            way = re.search(r"\b(later|earlier|sooner)\b", clause, re.IGNORECASE)
+            wrong = way and about in ("start", "end") and \
+                (way.group(1).lower() == "later") != (about == "start")
             if about in ("after", "now"):
                 ok = abs(n - (after if about == "after" else now)) <= 1.0
             else:
-                ok = any(d >= 0.3 and abs(n - d) <= max(0.75, 0.15 * d) for d in ends.get(about, anything))
+                ok = not wrong and any(d >= 0.3 and abs(n - d) <= max(0.75, 0.15 * d) for d in ends.get(about, anything))
             if not ok:
                 return False
     return True

@@ -691,7 +691,7 @@ def trim_plan(cfg: dict, sdir: Path, a: float, b: float, parts: list[dict] | Non
     mid = copy.deepcopy(data["parts"])   # after the trim, before the part edits
     extra = _part_edits(data, seq, parts or [], why)
     if info is not None:
-        info.update(_ends(seq, by_id, a, b), moves=_moves(mid, data["parts"]))
+        info.update(_ends(seq, data), moves=_moves(mid, data["parts"]))
     words = []
     for i, x in enumerate(seq):
         words += _part_words(x["part"], by_id[x["part"]["id"]], why) if "part" in x else notes.get(i, [])
@@ -701,17 +701,25 @@ def trim_plan(cfg: dict, sdir: Path, a: float, b: float, parts: list[dict] | Non
     return data, words, (seq[-1]["t1"] if seq else 0.0, _length(data, seq))
 
 
-def _ends(seq: list[dict], by_id: dict, a: float, b: float) -> dict:
-    """Where the trimmed video starts and ends on the old one's clock: the first and last
-    piece it keeps, from a or b where the trim cut into a part, else from the piece's own edge."""
+def _ends(seq: list[dict], data: dict) -> dict:
+    """Where the edited video starts and ends on the old one's clock (Grok on #546), from the
+    edit as it ends up, the part edits too: its first and last kept piece, a part from where its
+    own start or end now is, a card whole (a lead-in goes with its part)."""
+    by_id = {q["id"]: q for q in data["parts"]}
+
     def kept(x: dict) -> bool:
-        return by_id[x["part"]["id"]]["use"] if "part" in x else a < x["t1"] - 0.05 and x["t0"] < b - 0.05
+        if "part" in x:
+            return by_id[x["part"]["id"]]["use"]
+        if x["card"] in ("tldr", "close"):
+            return bool(data.get(x["card"]))
+        p = next(q for q in data["parts"] if f"{q['id']}_lead" == x["card"])
+        return p["use"] and bool(p.get("lead_in"))
     keep = [x for x in seq if kept(x)]
     if not keep:
         return {"window": (0.0, 0.0), "start": 0.0, "end": 0.0}
     first, last = keep[0], keep[-1]
-    s = a if "part" in first and a > first["t0"] + 0.3 else first["t0"]
-    e = b if "part" in last and b < last["t1"] - 0.3 else last["t1"]
+    s = first["t0"] + (by_id[first["part"]["id"]]["start"] - first["part"]["start"] if "part" in first else 0.0)
+    e = last["t1"] - (last["part"]["end"] - by_id[last["part"]["id"]]["end"] if "part" in last else 0.0)
     return {"window": (round(s, 3), round(e, 3)), "start": s - seq[0]["t0"], "end": seq[-1]["t1"] - e}
 
 
