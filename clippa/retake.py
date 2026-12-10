@@ -1520,16 +1520,18 @@ def standing_since(sdir: Path, key: str, at: str) -> dict | None:
     return None
 
 
-def undo_cut(sdir: Path, b: dict, cur: tuple[float, float] | None, out: dict) -> list[str]:
+def undo_cut(sdir: Path, b: dict, cur: tuple[float, float] | None, out: dict, p: dict) -> list[str]:
     """An Undo's cut, set in out: the window as it was before the retake, and a story's edit
-    with it; or (#545) only the story's edit, when a part's edit left its length as it was."""
+    with it; or (#545) only the story's edit, when the retake (its plan p) edited it and a
+    part's edit left its length as it was. Not for a retake that never touched the edit
+    (a title or a cover): a hand edit of story.json since stays (Grok on #546)."""
     if b.get("window") and cur and (abs(cur[0] - b["window"][0]) >= 0.3 or abs(cur[1] - b["window"][1]) >= 0.3):
         a0, b0 = b["window"]
         out.update(trim={"start_s": a0, "end_s": b0}, window=[a0, b0])
         if b.get("story"):   # a story: its edit as it was, cut again
             out["story_restore"] = b["story"]
         return [f"The cut back to {a0:.1f}-{b0:.1f} s ({b0 - a0:.0f} s)"]
-    if cur and story_changed(sdir, b):
+    if cur and (p.get("story_parts") or p.get("trim")) and story_changed(sdir, b):
         out.update(trim={"start_s": cur[0], "end_s": cur[1]}, window=list(cur), story_restore=b["story"])
         return ["The story's edit back as it was"]
     return []
@@ -1553,7 +1555,7 @@ def undo_plan(sdir: Path, st: dict, h: dict) -> tuple[dict, list[str]]:
         cur = window(sdir, st)
     except (KeyError, StopIteration, ValueError):
         cur = None
-    words += undo_cut(sdir, b, cur, out)
+    words += undo_cut(sdir, b, cur, out, p)
     if p.get("layout") and b.get("layout") and (b.get("layout_state") or " " not in b["layout"]):
         out["layout"] = b["layout"]   # several scenes: their list (layout_state), not the label
         if b.get("layout_state"):

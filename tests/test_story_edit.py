@@ -517,6 +517,9 @@ def test_undo_of_a_part_edit_puts_the_storys_edit_back_when_its_length_barely_mo
     assert p["story_restore"] == "review/before/s00.r1.story.json" and p["window"] == [0.0, 123.0]
     assert retake.has_edits(p) and "The story's edit back as it was" in words
     assert p["cover_restore"]["file"] == "review/before/c.jpg" and "The cover as it was" in words   # Grok on #546
+    # a title's retake never touched the edit: a hand edit since stays (Grok on #546)
+    p, words = retake.undo_plan(sdir, st, {**h, "plan": {"title": "New"}})
+    assert "story_restore" not in p
     jsonstate.write(sdir / "story.json", kept)   # already as it was: nothing to put back
     p, words = retake.undo_plan(sdir, st, h)
     assert "story_restore" not in p
