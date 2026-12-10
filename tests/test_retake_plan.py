@@ -691,6 +691,7 @@ def test_a_summary_with_seconds_the_trim_does_not_make_is_not_shown(stream, monk
         retake.settle_plan(cfg, sdir, ST, ROW, p)
         shown = "End 2 seconds earlier; the start stays." if "158.0" in ok else ok   # #521: no stream times
         assert p["summary"] == shown and "summary_dropped" not in p
+        assert p.get("summary_model") == (ok if shown != ok else None)   # the model's words, when changed
 
 
 def test_a_replan_that_cuts_where_the_last_plan_did_says_so(stream, monkeypatch):
@@ -755,6 +756,9 @@ def test_a_shown_summary_leaves_out_the_stream_times_it_quotes():
         "Start 3 s later; the end stays where it is."
     assert drop("Start 3 s later; the end stays at 9209.6 s.", cur, win) == "Start 3 s later; the end stays."
     assert drop("Start 3 s later, at 9166.0 s before.", cur, win) == "Start 3 s later before."   # the old time too
+    assert drop("Start at 9169.4 s, 3 s later.", cur, win) == "Start 3 s later."
+    assert drop("Start 3 s later, at 9169.4 s, on his line.", cur, win) == "Start 3 s later, on his line."
+    assert drop("Start at 9169.4 s.", cur, win) == ""   # nothing left to say
     for same in ("Start 3 s later.", "Runs 40 s instead of 43 s.", "Start 3 s later (3 s).", "", "Start at 50 s."):
         assert drop(same, cur, win) == same.strip(), same
 

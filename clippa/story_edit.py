@@ -261,7 +261,8 @@ def moved_dir(stored: str, root: Path, depth: int) -> Path | None:
     windows = "\\" in s or re.match(r"^[A-Za-z]:", s) is not None
     pure = PureWindowsPath(s) if windows else PurePosixPath(s)
     if not pure.is_absolute() and not pure.drive:
-        return root.joinpath(*pure.parts)
+        d = root.joinpath(*pure.parts)
+        return d if d.is_dir() else None
     if Path(s).is_dir():
         return Path(s)
     parts = [x for x in pure.parts if x not in (pure.anchor, "/", "\\")]

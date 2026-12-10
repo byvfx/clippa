@@ -676,23 +676,28 @@ def summary_agrees(summary: str, cur: tuple[float, float], win: tuple[float, flo
     return True
 
 
-STREAM_TIME = re.compile(r"\s*\((?:at\s+)?(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\)"
-                         r"|,?\s+at\s+(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\b", re.IGNORECASE)
+STREAM_TIME = re.compile(r"\s*\((?:at\s+)?(?P<b>\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\)"
+                         r"|(?P<lead>,)?\s+at\s+(?P<a>\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\b(?P<tail>,(?=\s))?",
+                         re.IGNORECASE)
 
 
 def drop_stream_times(summary: str, cur: tuple[float, float], win: tuple[float, float]) -> str:
     """#521: a summary that summary_agrees let through without the stream times it quotes ("Start
     3 s later (9169.4 s)", "the end stays at 9209.6 s"): the lines below give them as h:mm:ss.
     Only a bracketed or "at" number within 1 s of an end's time, new or old, goes; a move or a
-    length stays."""
+    length stays. "" when what is left says nothing ("Start at 9169.4 s." would be "Start.")."""
     times = (*cur, *win)
 
     def cut(m: re.Match) -> str:
-        n = float(m.group(1) or m.group(2))
-        return "" if any(abs(n - t) <= 1.0 for t in times) else m.group(0)
+        n = float(m.group("b") or m.group("a"))
+        if not any(abs(n - t) <= 1.0 for t in times):
+            return m.group(0)
+        return "," if m.group("lead") and m.group("tail") else ""   # "later, at 9169 s, on the laugh"
 
-    out = STREAM_TIME.sub(cut, summary or "")
-    return re.sub(r"\s+([;.,])", r"\1", out).strip()
+    out = re.sub(r"\s+([;.,])", r"\1", STREAM_TIME.sub(cut, summary or "")).strip()
+    if out != (summary or "").strip() and not re.search(r"\d", out) and len(re.findall(r"[A-Za-z]+", out)) < 3:
+        return ""
+    return out
 
 
 def trim_lengths(sdir: Path, st: dict, cur: tuple[float, float],
@@ -765,8 +770,8 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
             lengths, k = trim_lengths(sdir, st, cur, win)
             if not summary_agrees(p.get("summary") or "", cur, win, lengths):   # #507: the words below say what it cuts
                 p["summary_dropped"], p["summary"] = p.get("summary"), ""
-            elif p.get("summary"):
-                p["summary"] = drop_stream_times(p["summary"], cur, win)
+            elif p.get("summary") and (shown := drop_stream_times(p["summary"], cur, win)) != p["summary"]:
+                p["summary_model"], p["summary"] = p["summary"], shown   # the model's words, kept for a look later
             sc = cfg["shorts"]
             asked = float(p["trim"]["end_s"]) - float(p["trim"]["start_s"])
             limits = st["kind"] == "short" and (asked < sc["min_s"] or win[1] - win[0] >= sc["max_s"] - 0.01)

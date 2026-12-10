@@ -136,6 +136,8 @@ def test_a_part_dir_from_another_machine_is_found_under_this_ones_root(cfg, tmp_
     assert pd(cfg, {"dir": str(item)}) == item
     with pytest.raises(ClipperError, match=r"P03: its folder .*yt-zzz.* isn't here, nor under .*\(\[paths\] archive\)"):
         pd(cfg, {"id": "P03", "dir": "C:\\clipper\\archive\\story-x\\yt-zzz"})
+    with pytest.raises(ClipperError, match="P04: its folder 'story-x/yt-gone'"):
+        pd(cfg, {"id": "P04", "dir": "story-x/yt-gone"})   # a relative one is checked too
     assert story_edit.stored_dir(cfg, item, False) == "story-x/yt-aaaaaaaaaaa"
     assert story_edit.stored_dir(cfg, stream, True) == "kick-9"
     assert story_edit.stored_dir(cfg, tmp_path / "other", True) == str(tmp_path / "other")
