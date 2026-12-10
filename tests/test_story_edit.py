@@ -513,3 +513,29 @@ def test_undo_of_a_part_edit_puts_the_storys_edit_back_when_its_length_barely_mo
     jsonstate.write(sdir / "story.json", kept)   # already as it was: nothing to put back
     p, words = retake.undo_plan(sdir, st, h)
     assert "story_restore" not in p
+
+
+def test_a_part_edit_stands_beside_a_trim_that_is_the_cut_as_it_is(defaults, tmp_path, monkeypatch):
+    """Grok on #546: the model keeps the ends it isn't asked about at the current cut."""
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: None)   # within 0.3 s of the cut
+    edit = [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]
+    p = {"summary": "", "trim": {"start_s": 0.0, "end_s": 123.0}, "layout": None, "title": None, "description": None,
+         "hashtags": None, "thumbnail": None, "unsupported": None, "question": None, "story_parts": edit}
+    words = retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["trim"] is None and p["story_parts"] == edit and retake.has_edits(p)
+    assert words[0] == "P03 ends 3.0 s earlier in its video" and not p["unsupported"]
+
+    def short(cfg, sdir, st, trim):
+        raise ClipperError("under 3 s")
+    monkeypatch.setattr(retake, "snap_trim", short)
+    p = {**p, "trim": {"start_s": 0.0, "end_s": 2.0}, "story_parts": edit, "unsupported": None}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["story_parts"] == edit and p["unsupported"] == "Not the trim: under 3 s."
+    data, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                          parts=[{"part": "P03", "start_s": None, "end_s": 114.8, "leave_out": False}])
+    assert "within 0.3 s of where it starts and ends now" in words[0]

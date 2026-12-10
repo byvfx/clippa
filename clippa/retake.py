@@ -804,9 +804,21 @@ def settle_story(cfg: dict, sdir: Path, st: dict, p: dict, cant: list[str]) -> l
 
     try:
         cur = window(sdir, st)
-        win = snap_trim(cfg, sdir, st, p["trim"]) if p.get("trim") else cur
-        if not (cur and win):
+        if not cur:
             raise ValueError("no cut to trim")
+        win = cur
+        if p.get("trim"):
+            try:
+                win = snap_trim(cfg, sdir, st, p["trim"])
+            except (ValueError, ClipperError) as e:
+                if not p.get("story_parts"):
+                    raise
+                cant.append(f"Not the trim: {e or type(e).__name__}.")   # Grok on #546: the part edits stand
+                win = None
+            if win is None:   # the trim is the cut as it is (or refused): the part edits alone
+                if not p.get("story_parts"):
+                    raise ValueError("the trim is the cut as it is")
+                p["trim"], win = None, cur
         data, words, (now, after) = trim_plan(cfg, sdir, *win, parts=p.get("story_parts"))
     except (ValueError, ClipperError, OSError, KeyError, StopIteration, TypeError) as e:
         p.update(trim=None, story_parts=None)

@@ -714,9 +714,11 @@ def _part_edits(data: dict, seq: list[dict], edits: list[dict]) -> list[str]:
         if t is not None and x["t0"] < t < x["t1"] - 0.3:
             p["end"] = round(min(p["end"], start + t - x["t0"]), 2)
             said.append(f"{p['id']} ends {x['t1'] - t:.1f} s earlier in its video")
-        if not said and (s is not None or t is not None):
-            words.append(f"{p['id']}: the times asked for aren't inside it "
-                         f"({x['t0']:.1f}-{x['t1']:.1f} s in the video), so it stays as it is")
+        if not said and (s is not None or t is not None):   # Grok on #546: inside but at an edge isn't "outside"
+            inside = all(v is None or x["t0"] <= v <= x["t1"] for v in (s, t))
+            words.append(f"{p['id']}: " + ("the times asked for are within 0.3 s of where it starts and ends now"
+                                           if inside else "the times asked for aren't inside it")
+                         + f" ({x['t0']:.1f}-{x['t1']:.1f} s in the video), so it stays as it is")
         elif said and p["end"] - p["start"] < 3:
             p["use"] = False
             said = [f"{p['id']} ({p['chapter']}) left out: too little of it is left"]
