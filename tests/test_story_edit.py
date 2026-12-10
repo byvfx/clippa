@@ -580,3 +580,32 @@ def test_a_story_summary_whose_seconds_the_edit_doesnt_make_is_dropped(defaults,
          "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
     retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
     assert p["summary"] == "Shorten P03 by 3 s."
+
+
+def test_a_story_plans_window_summary_and_part_times_are_the_cut_it_makes(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 5: a card an end lands in is kept, so the window (the preview's) ends
+    on it; a summary's number about an end is that end's; a part's new end is at a word gap."""
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
+    (sdir / "words.jsonl").write_text('{"start": 111.2, "end": 112.4, "word": "word"}\n', encoding="utf-8")
+    base = {"layout": None, "title": None, "description": None, "hashtags": None, "thumbnail": None,
+            "unsupported": None, "question": None, "summary": ""}
+    # the trim's end in the closing card, and P02 left out: the cut still ends on the card
+    p = {**base, "trim": {"start_s": 0.0, "end_s": 120.0},
+         "story_parts": [{"part": "P02", "start_s": None, "end_s": None, "leave_out": True}]}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["window"] == [0.0, 123.0]
+    # a trim to 110: the card goes and 5 s of P03, so the video ends 13 s earlier and starts as it did
+    for summary, kept in (("End 13 s earlier.", True), ("Start 13 s later.", False), ("End 5 s earlier.", False),
+                          ("Runs 1:50 instead of 2:03; ends 13 seconds sooner.", True)):
+        p = {**base, "summary": summary, "trim": {"start_s": 0.0, "end_s": 110.0}, "story_parts": None}
+        retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+        assert (p["summary"] == summary) is kept, summary
+    # "3 s shorter" asks for 112.0, inside a word (111.2-112.4): it ends at the nearer gap, after it
+    p = {**base, "trim": None, "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["story_parts"][0]["end_s"] >= 112.4

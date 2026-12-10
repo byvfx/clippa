@@ -795,25 +795,47 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
     return lines
 
 
-def story_summary_agrees(summary: str, old: dict, data: dict, now: float, after: float) -> bool:
+def story_summary_agrees(summary: str, info: dict, now: float, after: float) -> bool:
     """#545: whether each number of seconds in a story plan's summary is something the edit
-    makes: how far a part's start or end moves, a part it leaves out, the length change, or the
-    length before or after (within 0.75 s or 15%)."""
-    was = {q["id"]: q for q in old.get("parts", [])}
-    moves = [now - after]
-    for q in data.get("parts", []):
-        w = was.get(q["id"])
-        if not w:
-            continue
-        if w["use"] and not q["use"]:
-            moves.append(w["end"] - w["start"])
-        moves += [q["start"] - w["start"], w["end"] - q["end"]]
-    moves = [m for m in moves if m >= 0.3]
-    for m in SECONDS.finditer(summary):
-        n = float(m.group(1))
-        if not (any(abs(n - d) <= max(0.75, 0.15 * d) for d in moves) or abs(n - now) <= 1.0 or abs(n - after) <= 1.0):
-            return False
+    makes, read against what it's about, as summary_agrees does (Grok on #546): a start or an
+    end, the seconds the video loses there or a part edit's move of that end; a length, the
+    new one ("runs") or the old ("instead of"); anything else ("shorten P03 by 3 s"), any of
+    those or a part it leaves out. Within 0.75 s or 15%."""
+    mv = info.get("moves") or {}
+    ends = {"start": [info.get("start", 0.0), *mv.get("start", [])], "end": [info.get("end", 0.0), *mv.get("end", [])]}
+    anything = [now - after, *ends["start"], *ends["end"], *mv.get("dropped", [])]
+    for clause in re.split(r"[;]|\.(?!\d)", summary or ""):
+        for m in SECONDS.finditer(clause):
+            n = float(m.group(1))
+            kws = [k for k in CLAIM.finditer(clause) if k.start() < m.start()] \
+                or [k for k in CLAIM.finditer(clause) if k.start() > m.end()][:1]
+            about = ABOUT[kws[-1].group(1).lower()] if kws else None
+            if about in ("after", "now"):
+                ok = abs(n - (after if about == "after" else now)) <= 1.0
+            else:
+                ok = any(d >= 0.3 and abs(n - d) <= max(0.75, 0.15 * d) for d in ends.get(about, anything))
+            if not ok:
+                return False
     return True
+
+
+def snap_parts(cfg: dict, sdir: Path, edits: list[dict]) -> list[dict]:
+    """A story's part edits with each new start or end at the nearest gap between words of the
+    story's own video (its words.jsonl, on the video's clock), never inside a word."""
+    from .transcript import load_words
+
+    try:
+        words = load_words(sdir)
+    except (OSError, ValueError, KeyError):
+        return edits
+    pad, out = cfg["shorts"]["pad_s"], []
+    for e in edits:
+        e = dict(e)
+        for k, start in (("start_s", True), ("end_s", False)):
+            if e.get(k) is not None:
+                e[k] = round(nearest_cut(words, float(e[k]), pad, start, float(e[k])), 3)
+        out.append(e)
+    return out
 
 
 def settle_story(cfg: dict, sdir: Path, st: dict, p: dict, cant: list[str]) -> list[str]:
@@ -840,7 +862,10 @@ def settle_story(cfg: dict, sdir: Path, st: dict, p: dict, cant: list[str]) -> l
                 if not p.get("story_parts"):
                     raise ValueError("the trim is the cut as it is")
                 p["trim"], win = None, cur
-        data, words, (now, after) = trim_plan(cfg, sdir, *win, parts=p.get("story_parts"))
+        if p.get("story_parts"):   # Grok on #546: a part's new end at a gap between words, as a trim's
+            p["story_parts"] = snap_parts(cfg, sdir, p["story_parts"])
+        info: dict = {}
+        data, words, (now, after) = trim_plan(cfg, sdir, *win, parts=p.get("story_parts"), info=info)
     except (ValueError, ClipperError, OSError, KeyError, StopIteration, TypeError) as e:
         p.update(trim=None, story_parts=None)
         cant.append(f"Not the trim: {e or type(e).__name__}.")
@@ -850,8 +875,8 @@ def settle_story(cfg: dict, sdir: Path, st: dict, p: dict, cant: list[str]) -> l
         cant.append("Not the trim: it would change nothing in the story ("
                     + ("; ".join(words) or "the times asked for move nothing") + ").")
         return []
-    p["window"] = list(win)
-    if not story_summary_agrees(p.get("summary") or "", jsonstate.read(sdir / "story.json", {}) or {}, data, now, after):
+    p["window"] = list(info["window"])   # where it really starts and ends: a card an end lands in is kept
+    if not story_summary_agrees(p.get("summary") or "", info, now, after):
         p["summary_dropped"], p["summary"] = p.get("summary"), ""   # Grok on #546: as summary_agrees does
     out = list(words)
     if abs(after - now) >= 0.5:

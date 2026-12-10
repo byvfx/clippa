@@ -657,10 +657,14 @@ def trim_edit(cfg: dict, sdir: Path, a: float, b: float, parts: list[dict] | Non
     return trim_plan(cfg, sdir, a, b, parts)[:2]
 
 
-def trim_plan(cfg: dict, sdir: Path, a: float, b: float,
-              parts: list[dict] | None = None) -> tuple[dict, list[str], tuple[float, float]]:
+def trim_plan(cfg: dict, sdir: Path, a: float, b: float, parts: list[dict] | None = None,
+              info: dict | None = None) -> tuple[dict, list[str], tuple[float, float]]:
     """trim_edit, and the video's length (seconds) now and after the edit. Each part's line is
-    written from where it ends up (Grok on #546): a trim and a part edit can both move one end."""
+    written from where it ends up (Grok on #546): a trim and a part edit can both move one end.
+    info, when given, gets (Grok on #546) "window": where the cut really starts and ends on the
+    old video's clock (a card an end lands in is kept, so the end is the card's), "start" and
+    "end": the seconds the video loses at each end, and "moves": what the part edits do beyond
+    the trim (each part's start and end moves, and the length of each part they leave out)."""
     old = jsonstate.read(sdir / "story.json", {}) or {}
     data = copy.deepcopy(old)
     if not data.get("parts"):
@@ -684,7 +688,10 @@ def trim_plan(cfg: dict, sdir: Path, a: float, b: float,
                 p["use"], why[p["id"]] = False, ": too little of it is left"
         elif a > x["t0"] + 0.3 or b < x["t1"] - 0.3:
             notes[i] = [f"The {'start' if a > x['t0'] + 0.3 else 'end'} lands in a card ({x['card']}): it stays whole"]
+    mid = copy.deepcopy(data["parts"])   # after the trim, before the part edits
     extra = _part_edits(data, seq, parts or [], why)
+    if info is not None:
+        info.update(_ends(seq, by_id, a, b), moves=_moves(mid, data["parts"]))
     words = []
     for i, x in enumerate(seq):
         words += _part_words(x["part"], by_id[x["part"]["id"]], why) if "part" in x else notes.get(i, [])
@@ -692,6 +699,33 @@ def trim_plan(cfg: dict, sdir: Path, a: float, b: float,
     if not any(p["use"] for p in data["parts"]):
         raise ClipperError("the trim would leave no part of the story")
     return data, words, (seq[-1]["t1"] if seq else 0.0, _length(data, seq))
+
+
+def _ends(seq: list[dict], by_id: dict, a: float, b: float) -> dict:
+    """Where the trimmed video starts and ends on the old one's clock: the first and last
+    piece it keeps, from a or b where the trim cut into a part, else from the piece's own edge."""
+    def kept(x: dict) -> bool:
+        return by_id[x["part"]["id"]]["use"] if "part" in x else a < x["t1"] - 0.05 and x["t0"] < b - 0.05
+    keep = [x for x in seq if kept(x)]
+    if not keep:
+        return {"window": (0.0, 0.0), "start": 0.0, "end": 0.0}
+    first, last = keep[0], keep[-1]
+    s = a if "part" in first and a > first["t0"] + 0.3 else first["t0"]
+    e = b if "part" in last and b < last["t1"] - 0.3 else last["t1"]
+    return {"window": (round(s, 3), round(e, 3)), "start": s - seq[0]["t0"], "end": seq[-1]["t1"] - e}
+
+
+def _moves(mid: list[dict], parts: list[dict]) -> dict:
+    """What the part edits did after the trim: seconds each part's start and end moved, and
+    the length of each part they left out."""
+    out = {"start": [], "end": [], "dropped": []}
+    for w, q in zip(mid, parts, strict=True):
+        if w["use"] and not q["use"]:
+            out["dropped"].append(w["end"] - w["start"])
+        elif q["use"]:
+            out["start"].append(q["start"] - w["start"])
+            out["end"].append(w["end"] - q["end"])
+    return {k: [round(v, 2) for v in vs if v >= 0.3] for k, vs in out.items()}
 
 
 def _part_words(was: dict, p: dict, why: dict) -> list[str]:

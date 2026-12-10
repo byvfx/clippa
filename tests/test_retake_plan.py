@@ -394,8 +394,10 @@ def test_a_story_trim_is_planned_as_its_edit_and_made_by_cutting_it_again(defaul
                                                            "end_s": 120.0}], "compilations": []})
     monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
     jsonstate.write(sdir / "story.json", {"parts": [{"id": "P01", "start": 0.0, "end": 30.0, "use": True}]})
-    monkeypatch.setattr(story_edit, "trim_plan", lambda cfg, sdir, a, b, parts=None: (
-        {"parts": []}, ["P01 starts 10.0 s later in its video"], (120.0, 110.0)))
+    def trim_plan(cfg, sdir, a, b, parts=None, info=None):
+        info.update(window=(a, b), start=a, end=0.0, moves={})
+        return {"parts": []}, ["P01 starts 10.0 s later in its video"], (120.0, 110.0)
+    monkeypatch.setattr(story_edit, "trim_plan", trim_plan)
     monkeypatch.setattr(story_edit, "trim_edit", lambda cfg, sdir, a, b, parts=None: ({"parts": []}, []))
     p = {**PLAN, "trim": {"start_s": 25.0, "end_s": 120.0}}
     words = retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
