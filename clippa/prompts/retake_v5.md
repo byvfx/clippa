@@ -49,9 +49,10 @@ Edits you can make (leave everything else null):
   back of a head, a bad frame, wrong person, ugly crop), with guidance saying what the new
   one needs, in the reviewer's terms. text: new thumbnail words (2-4 words) only when the
   note gives them or asks for different words; otherwise null. {short_thumbnail}
-- unsupported: what the note asks for that none of the edits above can do (cutting out
-  a middle part, music, zooms, effects, re-scoring the stream), in one sentence addressed to
-  the reviewer; null when everything was handled.
+- unsupported: what the note asks for that none of the edits above can do (cutting a
+  stretch out of the middle of a clip, music, zooms, effects, re-scoring the stream; in a
+  story, a whole part can be left out with story_parts), in one sentence addressed to the
+  reviewer; null when everything was handled.
 - question: when the note could mean two different things that lead to different edits
   (is "single issue" about the cover or the length? which "him"?), ask the reviewer in one
   short sentence, naming the choices, and leave every edit null. A question costs nothing

@@ -652,3 +652,16 @@ def test_a_snapped_part_end_stays_inside_the_part(defaults, tmp_path, monkeypatc
     assert 113.9 <= out[0]["end_s"] <= 114.2
     _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0, parts=out)
     assert words[0].startswith("P03 ends ")
+
+
+def test_a_part_left_out_names_its_lead_in_only_when_it_has_one(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 9."""
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    drop = [{"part": "P02", "start_s": None, "end_s": None, "leave_out": True}]
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0, parts=drop)
+    assert words == ["P02 (Ch 2) left out, with its lead-in card"]
+    data = jsonstate.read(sdir / "story.json", {})
+    data["parts"][1]["lead_in"] = ""   # no card before P02
+    jsonstate.write(sdir / "story.json", data)
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 118.0, parts=drop)
+    assert "P02 (Ch 2) left out" in words and not any("lead-in" in w for w in words if w.startswith("P02"))

@@ -764,8 +764,9 @@ def _part_edits(data: dict, seq: list[dict], edits: list[dict], why: dict) -> li
         p = next(q for q in data["parts"] if q["id"] == x["part"]["id"])
         if not p["use"]:
             continue   # the trim left it out already
-        if e.get("leave_out"):
-            p["use"], why[p["id"]] = False, ", with its lead-in card"
+        if e.get("leave_out"):   # its lead-in named only when the video has one (Grok on #546)
+            card = any(y.get("card") == f"{p['id']}_lead" for y in seq)
+            p["use"], why[p["id"]] = False, ", with its lead-in card" if card else ""
             continue
         start, moved = x["part"]["start"], False
         s, t = e.get("start_s"), e.get("end_s")
