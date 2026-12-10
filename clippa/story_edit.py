@@ -260,7 +260,7 @@ def moved_dir(stored: str, root: Path, depth: int) -> Path | None:
         return None
     windows = "\\" in s or re.match(r"^[A-Za-z]:", s) is not None
     pure = PureWindowsPath(s) if windows else PurePosixPath(s)
-    if not pure.is_absolute() and not pure.drive:
+    if not pure.root and not pure.drive:   # relative; a rooted \data\... (a NAS path on Windows) is looked for below
         d = root.joinpath(*pure.parts)
         return d if d.is_dir() else None
     if Path(s).is_dir():

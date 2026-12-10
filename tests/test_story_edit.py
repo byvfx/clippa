@@ -131,6 +131,7 @@ def test_a_part_dir_from_another_machine_is_found_under_this_ones_root(cfg, tmp_
     assert pd(cfg, {"dir": "/mnt/old/archive/story-x/yt-aaaaaaaaaaa"}) == item
     assert pd(cfg, {"dir": "D:\\elsewhere\\story-x\\yt-aaaaaaaaaaa"}) == item   # by its last two parts
     assert pd(cfg, {"dir": "C:\\clipper\\streams\\kick-9", "ours": True}) == stream
+    assert pd(cfg, {"dir": "\\data\\streams\\kick-9", "ours": True}) == stream   # Copilot on #548: a NAS path on Windows
     assert pd(cfg, {"dir": "story-x/yt-aaaaaaaaaaa"}) == item   # the form new stories keep
     assert pd(cfg, {"dir": "kick-9", "ours": True}) == stream
     assert pd(cfg, {"dir": str(item)}) == item

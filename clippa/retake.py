@@ -685,19 +685,24 @@ def drop_stream_times(summary: str, cur: tuple[float, float], win: tuple[float, 
     """#521: a summary that summary_agrees let through without the stream times it quotes ("Start
     3 s later (9169.4 s)", "the end stays at 9209.6 s"): the lines below give them as h:mm:ss.
     Only a bracketed or "at" number within 1 s of an end's time, new or old, goes; a move or a
-    length stays. "" when what is left says nothing ("Start at 9169.4 s." would be "Start.")."""
+    length stays. "" when only an end's name is left ("Start at 9169.4 s." would be "Start.")."""
     times = (*cur, *win)
+
+    text = summary or ""
 
     def cut(m: re.Match) -> str:
         n = float(m.group("b") or m.group("a"))
+        clause = re.split(r"[;]|\.(?!\d)", text[:m.start()])[-1]
+        kws = list(CLAIM.finditer(clause))
+        if kws and ABOUT[kws[-1].group(1).lower()] in ("after", "now"):   # a length ("Runs (40 s)"), kept
+            return m.group(0)
         if not any(abs(n - t) <= 1.0 for t in times):
             return m.group(0)
         return "," if m.group("lead") and m.group("tail") else ""   # "later, at 9169 s, on the laugh"
 
-    out = re.sub(r"\s+([;.,])", r"\1", STREAM_TIME.sub(cut, summary or "")).strip()
-    if out != (summary or "").strip() and not re.search(r"\d", out) and len(re.findall(r"[A-Za-z]+", out)) < 3:
-        return ""
-    return out
+    out = re.sub(r"\s+([;.,])", r"\1", STREAM_TIME.sub(cut, text)).strip()
+    said = [w for w in re.findall(r"[A-Za-z]+", CLAIM.sub("", out)) if w.lower() not in ("the", "a", "it", "its")]
+    return out if said or out == text.strip() else ""   # "Start." says nothing; "Start later." does
 
 
 def trim_lengths(sdir: Path, st: dict, cur: tuple[float, float],

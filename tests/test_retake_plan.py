@@ -759,6 +759,9 @@ def test_a_shown_summary_leaves_out_the_stream_times_it_quotes():
     assert drop("Start at 9169.4 s, 3 s later.", cur, win) == "Start 3 s later."
     assert drop("Start 3 s later, at 9169.4 s, on his line.", cur, win) == "Start 3 s later, on his line."
     assert drop("Start at 9169.4 s.", cur, win) == ""   # nothing left to say
+    assert drop("Start later (9169.4 s).", cur, win) == "Start later."   # Copilot on #548
+    assert drop("End stays at 9209.6 s.", cur, win) == "End stays."
+    assert drop("Runs (40 s) instead of 43 s.", (0.0, 43.0), (0.0, 40.0)) == "Runs (40 s) instead of 43 s."   # a length
     for same in ("Start 3 s later.", "Runs 40 s instead of 43 s.", "Start 3 s later (3 s).", "", "Start at 50 s."):
         assert drop(same, cur, win) == same.strip(), same
 
