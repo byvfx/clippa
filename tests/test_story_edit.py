@@ -492,3 +492,24 @@ def test_a_storys_planner_sees_its_pieces(defaults, tmp_path, monkeypatch):
     assert lines[1] == "  0.0-10.0 s card tldr (the short version)"
     assert "  85.0-115.0 s part P03: 'Ch 3', c" in lines and lines[-1] == "  115.0-123.0 s card close (where it stands)"
     assert retake.story_lines(defaults, tmp_path / "none") == []
+
+
+def test_undo_of_a_part_edit_puts_the_storys_edit_back_when_its_length_barely_moved(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    (sdir / "review" / "before").mkdir(parents=True)
+    kept = jsonstate.read(sdir / "story.json", {})
+    jsonstate.write(sdir / "review" / "before" / "s00.r1.story.json", kept)
+    edited = {**kept, "parts": [{**kept["parts"][0], "start": 100.2}, *kept["parts"][1:]]}
+    jsonstate.write(sdir / "story.json", edited)   # 0.2 s off P01: the window as it was
+    h = {"comment_id": "n1", "summary": "P01 starts later", "plan": {"story_parts": [{"part": "P01"}]},
+         "before": {"window": [0.0, 123.0], "story": "review/before/s00.r1.story.json"}}
+    p, words = retake.undo_plan(sdir, st, h)
+    assert p["story_restore"] == "review/before/s00.r1.story.json" and p["window"] == [0.0, 123.0]
+    assert retake.has_edits(p) and "The story's edit back as it was" in words
+    jsonstate.write(sdir / "story.json", kept)   # already as it was: nothing to put back
+    p, words = retake.undo_plan(sdir, st, h)
+    assert "story_restore" not in p
