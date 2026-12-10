@@ -622,3 +622,19 @@ def test_a_part_edit_past_the_trim_moves_the_window_too(defaults, tmp_path, monk
     story_edit.trim_plan(defaults, sdir, 0.0, 115.0, info=info,
                          parts=[{"part": "P03", "start_s": None, "end_s": None, "leave_out": True}])
     assert info["window"] == (0.0, 80.0)
+
+
+def test_an_end_in_a_lead_in_card_says_the_card_goes_with_its_part(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 7: P03's lead-in (80-85) is shown only with P03, which starts after 82."""
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    info = {}
+    data, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 82.0, info=info)
+    assert "The end lands in P03's lead-in card, which goes with P03" in words
+    assert not data["parts"][2]["use"] and info["window"] == (0.0, 80.0)
+
+
+def test_a_two_ended_story_summary_reads_each_numbers_own_way(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    info = {"start": 6.0, "end": 3.0, "moves": {}}
+    assert retake.story_summary_agrees("Start 6 s later and end 3 s earlier.", info, 123.0, 114.0)
+    assert not retake.story_summary_agrees("Start 6 s earlier and end 3 s earlier.", info, 123.0, 114.0)

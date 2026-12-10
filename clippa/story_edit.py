@@ -686,6 +686,9 @@ def trim_plan(cfg: dict, sdir: Path, a: float, b: float, parts: list[dict] | Non
                 p["end"] = round(start + b - x["t0"], 2)
             if (a > x["t0"] + 0.3 or b < x["t1"] - 0.3) and p["end"] - p["start"] < 3:
                 p["use"], why[p["id"]] = False, ": too little of it is left"
+        elif b < x["t1"] - 0.3 and x["card"] not in ("tldr", "close"):   # Grok on #546: a lead-in
+            pid = x["card"].removesuffix("_lead")   # is only shown with its part, which starts after the end
+            notes[i] = [f"The end lands in {pid}'s lead-in card, which goes with {pid}"]
         elif a > x["t0"] + 0.3 or b < x["t1"] - 0.3:
             notes[i] = [f"The {'start' if a > x['t0'] + 0.3 else 'end'} lands in a card ({x['card']}): it stays whole"]
     mid = copy.deepcopy(data["parts"])   # after the trim, before the part edits

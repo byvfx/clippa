@@ -805,13 +805,17 @@ def story_summary_agrees(summary: str, info: dict, now: float, after: float) -> 
     ends = {"start": [info.get("start", 0.0), *mv.get("start", [])], "end": [info.get("end", 0.0), *mv.get("end", [])]}
     anything = [now - after, *ends["start"], *ends["end"], *mv.get("dropped", [])]
     for clause in re.split(r"[;]|\.(?!\d)", summary or ""):
-        for m in SECONDS.finditer(clause):
+        nums = list(SECONDS.finditer(clause))
+        for i, m in enumerate(nums):
             n = float(m.group(1))
             kws = [k for k in CLAIM.finditer(clause) if k.start() < m.start()] \
                 or [k for k in CLAIM.finditer(clause) if k.start() > m.end()][:1]
             about = ABOUT[kws[-1].group(1).lower()] if kws else None
-            # Grok on #546: a story's edit only cuts, so a start goes later and an end earlier
-            way = re.search(r"\b(later|earlier|sooner)\b", clause, re.IGNORECASE)
+            # Grok on #546: a story's edit only cuts, so a start goes later and an end earlier; the
+            # way said after this number (before the next), else before it, is this one's
+            stop = nums[i + 1].start() if i + 1 < len(nums) else len(clause)
+            way = re.search(r"\b(later|earlier|sooner)\b", clause[m.end():stop], re.IGNORECASE) \
+                or re.search(r"\b(later|earlier|sooner)\b", clause[(nums[i - 1].end() if i else 0):m.start()], re.IGNORECASE)
             wrong = way and about in ("start", "end") and \
                 (way.group(1).lower() == "later") != (about == "start")
             if about in ("after", "now"):
