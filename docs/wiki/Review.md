@@ -25,7 +25,8 @@ and what it can't do. A number of seconds in a note or a reply is taken as asked
 later" moves the start 3 s, to the nearest gap between words, and the end you didn't mention stays
 exactly where it was. A note without a number ("cut the setup") starts on a whole line. A plan
 again after **Change it** that cuts where the last one did says "The same cut as the last plan",
-and the model's one-line summary is left out when its numbers aren't the cut's (#507).
+and the model's one-line summary is left out when its numbers aren't the cut's (#507); a stream time
+it quotes ("(9169.4 s)") is taken out, since the lines below give it as h:mm:ss (#521).
 When a note could mean two things (the cover or the length?) the plan asks instead of guessing.
 The plan waits for an answer where the note was left:
 

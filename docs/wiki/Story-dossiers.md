@@ -34,7 +34,9 @@ each part around its quote (`[story] lead_s` / `tail_s` / `max_clip_s`, at sente
 part that repeats an earlier one's words (a re-upload, your stream playing the video), merges
 overlaps and stops at `[story] max_minutes`; what it left out stays in `story.json` with
 `use: false` and a note. `story plan --force` plans again; the old edit is kept as
-`story.<time>.json`. Edit `story.json` by hand (use, order, start/end, chapter, the lower
+`story.<time>.json`. Each part's `dir` is its transcript's folder relative to `[paths] archive`
+(or `[paths] streams` for one of your own streams), so a story planned on one machine cuts on another;
+an older story's absolute path is found under this machine's folder. Edit `story.json` by hand (use, order, start/end, chapter, the lower
 third's channel, title), then `story cut` renders it: each part from your source video on the
 share or a yt-dlp section of the original, re-encoded with the channel and date on a lower third
 and bleeped (the `[receipts]` renderer), joined into one segment of the stream `story-<slug>`

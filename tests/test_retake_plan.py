@@ -689,7 +689,9 @@ def test_a_summary_with_seconds_the_trim_does_not_make_is_not_shown(stream, monk
                "End 2.6 s earlier on the laugh."):   # a rounded move isn't a contradiction
         p = dict(PLAN, summary=ok, trim={"start_s": 100.0, "end_s": 158.0})
         retake.settle_plan(cfg, sdir, ST, ROW, p)
-        assert p["summary"] == ok and "summary_dropped" not in p
+        shown = "End 2 seconds earlier; the start stays." if "158.0" in ok else ok   # #521: no stream times
+        assert p["summary"] == shown and "summary_dropped" not in p
+        assert p.get("summary_model") == (ok if shown != ok else None)   # the model's words, when changed
 
 
 def test_a_replan_that_cuts_where_the_last_plan_did_says_so(stream, monkeypatch):
@@ -743,6 +745,25 @@ def test_a_summary_number_must_be_true_of_what_it_names():
                "Start later, on his question.", "Start 6.5 s later at 106.0 s.", "Start on the running joke, 6 s later.",
                "6 s later off the start."):
         assert retake.summary_agrees(ok, cur, win), ok
+
+
+
+def test_a_shown_summary_leaves_out_the_stream_times_it_quotes():
+    """#521: the lines below give the stream time as h:mm:ss; the summary needn't."""
+    cur, win = (9166.449, 9209.557), (9169.390, 9209.557)
+    drop = retake.drop_stream_times
+    assert drop("Start 3 s later (9169.4 s); the end stays where it is.", cur, win) == \
+        "Start 3 s later; the end stays where it is."
+    assert drop("Start 3 s later; the end stays at 9209.6 s.", cur, win) == "Start 3 s later; the end stays."
+    assert drop("Start 3 s later, at 9166.0 s before.", cur, win) == "Start 3 s later before."   # the old time too
+    assert drop("Start at 9169.4 s, 3 s later.", cur, win) == "Start 3 s later."
+    assert drop("Start 3 s later, at 9169.4 s, on his line.", cur, win) == "Start 3 s later, on his line."
+    assert drop("Start at 9169.4 s.", cur, win) == ""   # nothing left to say
+    assert drop("Start later (9169.4 s).", cur, win) == "Start later."   # Copilot on #548
+    assert drop("End stays at 9209.6 s.", cur, win) == "End stays."
+    assert drop("Runs (40 s) instead of 43 s.", (0.0, 43.0), (0.0, 40.0)) == "Runs (40 s) instead of 43 s."   # a length
+    for same in ("Start 3 s later.", "Runs 40 s instead of 43 s.", "Start 3 s later (3 s).", "", "Start at 50 s."):
+        assert drop(same, cur, win) == same.strip(), same
 
 
 # ---------- #530: Kitsu's Reply under the plan's note ----------
