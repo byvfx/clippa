@@ -12,6 +12,9 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-09: War room: a reject whose reason reads like a fix offers **Make it a retake** in its toast, and
+  the item window's button has its own amber look and a short entrance, in place of the Retake note
+  pencil it looked like; <kbd>C</kbd> starts it from the reason (#529).
 - 12-09: A retake plan that asks a question shows it first ("Clippa asks: …") with an **Answer**
   button in place of Change it, in the war room and on Discord (its form says "Your answer"); the
   Kitsu note starts "It asks:" and asks for your answer. Clippa plans again with it (#540). A Kitsu

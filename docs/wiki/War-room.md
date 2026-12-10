@@ -108,7 +108,8 @@ its card and in the open item, with the replies so far: **Apply**, **Change it**
 should do instead) and **Cancel**. A plan that asks a question shows it in a box above the plan, with
 **Answer** (it prompts with the question) in place of Change it ([Review](Review#retake-plans)), and a trim's before/after video
 under it. An item's last retake has **Undo** (it puts back what the retake changed, as a new
-revision), and a rejected item whose reason reads like a fix has **Make it a retake** in its window.
+revision), and a rejected item whose reason reads like a fix has **Make it a retake** in its window, in amber in
+place of the Retake note pencil, and the reject's toast offers it too.
 A rejected item has **Reopen** beside Approve, to send it back to waiting.
 **Hold** keeps an item out of the schedule; on a held item the same button reads **Release**, in the
 hold's color, and on a phone a release asks first.
