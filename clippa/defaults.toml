@@ -845,7 +845,7 @@ confirm = true                 # #306: a note makes a plan that waits for Apply 
                                # Kitsu reply); false makes it straight away
 model = "claude-sonnet-5-5"
 effort = "medium"
-prompt_version = "v4"          # clippa/prompts/retake_<v>.md; v4 (#507): a number of seconds is exact
+prompt_version = "v5"          # clippa/prompts/retake_<v>.md; v4 (#507): a number of seconds is exact; v5 (#545): a story's parts
 context_s = 90                 # transcript this far around the cut points
 max_per_run = 10               # retakes handled per run
 preview_s = 6                  # #306: a trim plan's preview, this long before and after each end it

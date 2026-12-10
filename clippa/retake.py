@@ -112,7 +112,7 @@ def waiting(sdir: Path, key: str) -> dict | None:
 
 def has_edits(p: dict) -> bool:
     th = p.get("thumbnail") or {}
-    return bool(p.get("trim") or p.get("layout") or p.get("title") or p.get("description")
+    return bool(p.get("trim") or p.get("story_parts") or p.get("layout") or p.get("title") or p.get("description")
                 or p.get("hashtags") or p.get("music") or th.get("redo") or th.get("text")
                 or p.get("clear"))
 
@@ -264,6 +264,11 @@ SCHEMA_BASE = {
         "question": {"type": ["string", "null"]},   # #306 (retake_v3): asked instead of a guess
     },
 }
+STORY_PARTS = {"anyOf": [{"type": "null"}, {   # #545 (retake_v5): a story's single parts
+    "type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["part", "start_s", "end_s", "leave_out"],
+        "properties": {"part": {"type": "string"}, "start_s": {"type": ["number", "null"]},
+                       "end_s": {"type": ["number", "null"]}, "leave_out": {"type": "boolean"}}}}]}
 
 
 def comp_row(data: dict, st: dict) -> dict:
@@ -348,6 +353,8 @@ def context(cfg: dict, sdir: Path, key: str, st: dict, row: dict) -> str:
                              f"{s['start_s']:.1f}-{s['end_s']:.1f} s {s['title']!r}" for s in segs))
         else:
             lines.append(f"Current cut: {a:.1f} to {b:.1f} s ({b - a:.0f} s long)")
+        if is_story(sdir):
+            lines += story_lines(cfg, sdir)
         pauses = (jsonstate.read(sdir / "shorts.json", {}).get(short_key(st), {}).get("pauses_cut")
                   if st["kind"] == "short" else None)
         if pauses:  # [edit] tighten: the video runs shorter than its stream times say
@@ -477,6 +484,10 @@ def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str,
     if st["kind"] == "short":
         schema["properties"]["layout"] = {"anyOf": [{"type": "null"}, {
             "type": "string", "enum": list(layouts_of(cfg["shorts"]))}]}
+    story = is_story(sdir)
+    if story:   # #545: a part of it shortened or left out, not only the video's own ends
+        schema["properties"]["story_parts"] = STORY_PARTS
+        schema["required"].append("story_parts")
     claude = Claude(cfg)
     user = "\n".join([context(cfg, sdir, key, st, row), *pinned_lines(sdir, st, note, sdir / "review" / f"{key}.mp4")]) \
         + f"\n\nReviewer's retake note:\n{note}"
@@ -497,6 +508,8 @@ def plan(cfg: dict, sdir: Path, key: str, st: dict, row: dict, note: str,
                "unsupported": f"The model declined this note ({meta.get('refusal')})."}
     if st["kind"] != "short":
         out["layout"] = None
+    if not story:
+        out.pop("story_parts", None)
     if st["kind"] == "short" and not short_covers(cfg):
         out["thumbnail"] = None
     return out, claude.cost
@@ -705,13 +718,20 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
     p.pop("window", None)
     if row.get("uploaded"):
         gone = [w for k, w in (("trim", "the cut"), ("layout", "the layout"), ("thumbnail", "the cover"),
-                               ("description", "the description"), ("hashtags", "the hashtags")) if p.get(k)]
+                               ("description", "the description"), ("hashtags", "the hashtags"))
+                if p.get(k) or (k == "trim" and p.get("story_parts"))]   # #545: a story's parts are its cut
         if gone:
             p.update(trim=None, layout=None, thumbnail=None, description=None, hashtags=None)
+            if "story_parts" in p:
+                p["story_parts"] = None
             cant.append(f"It's on YouTube already, so {' and '.join(gone)} can't change there "
                         "(only its title can); a new upload would be a new video.")
     lines = []
-    if p.get("trim"):
+    if st["kind"] == "segment" and is_story(sdir):
+        p.setdefault("story_parts", None)
+        if p.get("trim") or p.get("story_parts"):   # #545: an edit of story.json, said as it will be
+            lines += settle_story(cfg, sdir, st, p, cant)
+    elif p.get("trim"):
         try:
             win = snap_trim(cfg, sdir, st, p["trim"])
             if win and st["kind"] == "compilation":
@@ -721,25 +741,15 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
         except (ValueError, ClipperError, KeyError, StopIteration) as e:   # its pick or segment gone too
             win, others, cur = None, [], None
             cant.append(f"Not the trim: {e or type(e).__name__}.")
-        story = None
-        if win and cur and is_story(sdir):   # #306: the trim is an edit of story.json
-            from .story_edit import trim_edit
-            try:
-                story = trim_edit(cfg, sdir, *win)[1]
-            except (ClipperError, OSError, ValueError, KeyError) as e:
-                win = None
-                cant.append(f"Not the trim: {e or type(e).__name__}.")
         if win and cur:
             p["window"] = list(win)
-            lengths, k = trim_lengths(sdir, st, cur, win) if story is None else (None, None)   # a story: its own edit
+            lengths, k = trim_lengths(sdir, st, cur, win)
             if not summary_agrees(p.get("summary") or "", cur, win, lengths):   # #507: the words below say what it cuts
                 p["summary_dropped"], p["summary"] = p.get("summary"), ""
             sc = cfg["shorts"]
             asked = float(p["trim"]["end_s"]) - float(p["trim"]["start_s"])
             limits = st["kind"] == "short" and (asked < sc["min_s"] or win[1] - win[0] >= sc["max_s"] - 0.01)
             lines += trim_words(cur, win, p["trim"], lengths, k, limits=limits)
-            if story is not None:
-                lines += [*story, "The story is cut again from its parts (one from another site is downloaded again)"]
             if others:
                 lines.append(f"{', '.join(others)} keep{'s' if len(others) == 1 else ''} {'its' if len(others) == 1 else 'their'} "
                              "cut (a compilation changes only when it's retaken itself)")
@@ -783,6 +793,127 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
     if (p.get("question") or "").strip():
         lines.append(f"Question: {p['question'].strip()}")
     return lines
+
+
+def story_summary_agrees(summary: str, info: dict, now: float, after: float) -> bool:
+    """#545: whether each number of seconds in a story plan's summary is something the edit
+    makes, read against what it's about, as summary_agrees does (Grok on #546): a start or an
+    end, the seconds the video loses there or a part edit's move of that end; a length, the
+    new one ("runs") or the old ("instead of"); anything else ("shorten P03 by 3 s"), any of
+    those or a part it leaves out. Within 0.75 s or 15%."""
+    mv = info.get("moves") or {}
+    ends = {"start": [info.get("start", 0.0), *mv.get("start", [])], "end": [info.get("end", 0.0), *mv.get("end", [])]}
+    anything = [now - after, *ends["start"], *ends["end"], *mv.get("dropped", [])]
+    for clause in re.split(r"[;]|\.(?!\d)", summary or ""):
+        nums = list(SECONDS.finditer(clause))
+        for i, m in enumerate(nums):
+            n = float(m.group(1))
+            kws = [k for k in CLAIM.finditer(clause) if k.start() < m.start()] \
+                or [k for k in CLAIM.finditer(clause) if k.start() > m.end()][:1]
+            about = ABOUT[kws[-1].group(1).lower()] if kws else None
+            # Grok on #546: a story's edit only cuts, so a start goes later and an end earlier; the
+            # way said after this number (before the next), else before it, is this one's
+            stop = nums[i + 1].start() if i + 1 < len(nums) else len(clause)
+            way = re.search(r"\b(later|earlier|sooner)\b", clause[m.end():stop], re.IGNORECASE) \
+                or re.search(r"\b(later|earlier|sooner)\b", clause[(nums[i - 1].end() if i else 0):m.start()], re.IGNORECASE)
+            wrong = way and about in ("start", "end") and \
+                (way.group(1).lower() == "later") != (about == "start")
+            if about in ("after", "now"):
+                ok = abs(n - (after if about == "after" else now)) <= 1.0
+            else:
+                ok = not wrong and any(d >= 0.3 and abs(n - d) <= max(0.75, 0.15 * d) for d in ends.get(about, anything))
+            if not ok:
+                return False
+    return True
+
+
+def snap_parts(cfg: dict, sdir: Path, edits: list[dict]) -> list[dict]:
+    """A story's part edits with each new start or end at the nearest gap between words of the
+    story's own video (its words.jsonl, on the video's clock), never inside a word. A gap that
+    falls within 0.3 s of the part's own edge, where the edit is refused, gives way to the one on
+    the other side of the word, inside the part (Grok on #546)."""
+    from . import story_edit
+    from .transcript import load_words
+
+    try:
+        words = load_words(sdir)
+        span = {x["part"]["id"]: (x["t0"], x["t1"]) for x in
+                story_edit.pieces(cfg, sdir, jsonstate.read(sdir / "story.json", {}) or {}) if "part" in x}
+    except (OSError, ValueError, KeyError, ClipperError):
+        return edits
+    pad, out = cfg["shorts"]["pad_s"], []
+    for e in edits:
+        e = dict(e)
+        t0, t1 = span.get(e.get("part"), (None, None))
+        for k, start in (("start_s", True), ("end_s", False)):
+            if e.get(k) is None:
+                continue
+            t = float(e[k])
+            v = nearest_cut(words, t, pad, start, t)
+            if t0 is not None and (v <= t0 + 0.3 if start else v >= t1 - 0.3):
+                v = inward_gap(words, t, pad, start, v)
+            e[k] = round(v, 3)
+        out.append(e)
+    return out
+
+
+def inward_gap(words: list[dict], t: float, pad: float, start: bool, fallback: float) -> float:
+    """The gap on the inner side of the word t is in: after it for a start (the part begins on
+    the next word), before it for an end (the part ends on the word before)."""
+    k = next((i for i, w in enumerate(words) if w["start"] < t < w["end"]), None)
+    if k is None:
+        return fallback
+    if start:
+        nxt = words[k + 1]["start"] if k + 1 < len(words) else None
+        return words[k]["end"] + pad if nxt is None else max(words[k]["end"], min(words[k]["end"] + pad, (words[k]["end"] + nxt) / 2))
+    prev = words[k - 1]["end"] if k > 0 else None
+    return words[k]["start"] - pad if prev is None else min(words[k]["start"], max(words[k]["start"] - pad, (prev + words[k]["start"]) / 2))
+
+
+def settle_story(cfg: dict, sdir: Path, st: dict, p: dict, cant: list[str]) -> list[str]:
+    """#545: a story's trim and part edits as story_edit.trim_plan makes them: its lines, the
+    new length from the edit itself, and no edit at all when it would change nothing (an end
+    that lands in a card, which is kept whole), said in cant, so there's no Apply."""
+    from .story_edit import trim_plan
+    from .timefmt import length
+
+    try:
+        cur = window(sdir, st)
+        if not cur:
+            raise ValueError("no cut to trim")
+        win = cur
+        if p.get("trim"):
+            try:
+                win = snap_trim(cfg, sdir, st, p["trim"])
+            except (ValueError, ClipperError) as e:
+                if not p.get("story_parts"):
+                    raise
+                cant.append(f"Not the trim: {e or type(e).__name__}.")   # Grok on #546: the part edits stand
+                win = None
+            if win is None:   # the trim is the cut as it is (or refused): the part edits alone
+                if not p.get("story_parts"):
+                    raise ValueError("the trim is the cut as it is")
+                p["trim"], win = None, cur
+        if p.get("story_parts"):   # Grok on #546: a part's new end at a gap between words, as a trim's
+            p["story_parts"] = snap_parts(cfg, sdir, p["story_parts"])
+        info: dict = {}
+        data, words, (now, after) = trim_plan(cfg, sdir, *win, parts=p.get("story_parts"), info=info)
+    except (ValueError, ClipperError, OSError, KeyError, StopIteration, TypeError) as e:
+        p.update(trim=None, story_parts=None)
+        cant.append(f"Not the trim: {e or type(e).__name__}.")
+        return []
+    if data == jsonstate.read(sdir / "story.json", {}):
+        p.update(trim=None, story_parts=None)
+        cant.append("Not the trim: it would change nothing in the story ("
+                    + ("; ".join(words) or "the times asked for move nothing") + ").")
+        return []
+    p["window"] = list(info["window"])   # where it really starts and ends: a card an end lands in is kept
+    if not story_summary_agrees(p.get("summary") or "", info, now, after):
+        p["summary_dropped"], p["summary"] = p.get("summary"), ""   # Grok on #546: as summary_agrees does
+    out = list(words)
+    if abs(after - now) >= 0.5:
+        out.append(f"Runs {length(after)} instead of {length(now)}")
+    return [*out, "The story is cut again from its parts (one from another site is downloaded again)"]
 
 
 def preview_pieces(cur: tuple[float, float], win: tuple[float, float], s: float) -> list[tuple[float, str]]:
@@ -859,6 +990,28 @@ def is_story(sdir: Path) -> bool:
     return (jsonstate.read_or(sdir / "meta.json", {}) or {}).get("kind") == "story"
 
 
+def story_lines(cfg: dict, sdir: Path) -> list[str]:
+    """#545: the story's video piece by piece on its own clock, so a note about one part
+    ("make the Denny Love part shorter") can be planned as an edit of that part."""
+    from . import story_edit
+
+    try:
+        seq = story_edit.pieces(cfg, sdir, jsonstate.read(sdir / "story.json", {}) or {})
+    except (ClipperError, OSError, KeyError, ValueError):
+        return []
+    names = {"tldr": "the short version", "close": "where it stands"}
+    out = ["Story pieces, on the video's clock (cards are narration, kept whole):"]
+    for x in seq:
+        if "part" in x:
+            q = x["part"]
+            out.append(f"  {x['t0']:.1f}-{x['t1']:.1f} s part {q['id']}: {q.get('chapter') or ''!r}, "
+                       f"{q.get('channel') or '?'}{', ' + q['date'] if q.get('date') else ''}")
+        else:
+            out.append(f"  {x['t0']:.1f}-{x['t1']:.1f} s card {x['card']}"
+                       + (f" ({names[x['card']]})" if x["card"] in names else " (lead-in)"))
+    return out
+
+
 def trim_story(cfg: dict, sdir: Path, st: dict, a: float, b: float, p: dict) -> None:
     """#306: a story's video trimmed: story.json edited (story_edit.trim_edit; an Undo puts the
     kept one back) and the story cut again, its draft's chapters from the new cut."""
@@ -869,7 +1022,7 @@ def trim_story(cfg: dict, sdir: Path, st: dict, a: float, b: float, p: dict) -> 
         if not data:
             raise ClipperError(f"the edit before the retake is gone ({p['story_restore']})")
     else:
-        data, _ = story_edit.trim_edit(cfg, sdir, a, b)
+        data, _ = story_edit.trim_edit(cfg, sdir, a, b, parts=p.get("story_parts"))
     story_edit.apply_trim(cfg, sdir, data)
     seg = next(x for x in jsonstate.read(sdir / "segments.json", {})["segments"] if x["id"] == st["id"])
     side = jsonstate.read_or((sdir / "segments" / seg["file"]).with_suffix(".json"), {}) or {}
@@ -1257,8 +1410,8 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
                                    layout=bool(p.get("layout") or p.get("layout_restore")))
         except OSError as e:   # the share refused a copy: cut again, as before
             print(f"  {sdir.name}/{key}: couldn't put the kept cut back ({e}); cutting again", flush=True)
-    if p.get("trim"):
-        win = tuple(p["window"]) if p.get("window") else snap_trim(cfg, sdir, st, p["trim"])
+    if p.get("trim") or p.get("story_parts"):   # #545: a story's parts alone keep its window
+        win = tuple(p["window"]) if p.get("window") else snap_trim(cfg, sdir, st, p["trim"]) if p.get("trim") else None
         if win:
             old = old or window(sdir, st)
             a, b = win
@@ -1277,8 +1430,8 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
             videos.append(key)
             if st["kind"] != "short":
                 thumb_ids.append(thumb_asset_id(st))
-            done.append(f"cut {old[0]:.1f}-{old[1]:.1f} s -> {a:.1f}-{b:.1f} s "
-                        f"({b - a:.0f} s)")
+            done.append("the story cut again from its new edit" if st["kind"] == "segment" and is_story(sdir)
+                        else f"cut {old[0]:.1f}-{old[1]:.1f} s -> {a:.1f}-{b:.1f} s ({b - a:.0f} s)")
     if restored:
         done.append(restored)
         videos.append(key)
@@ -1424,6 +1577,30 @@ def standing_since(sdir: Path, key: str, at: str) -> dict | None:
     return None
 
 
+def undo_cut(sdir: Path, b: dict, cur: tuple[float, float] | None, out: dict, p: dict) -> list[str]:
+    """An Undo's cut, set in out: the window as it was before the retake, and a story's edit
+    with it; or (#545) only the story's edit, when the retake (its plan p) edited it and a
+    part's edit left its length as it was. Not for a retake that never touched the edit
+    (a title or a cover): a hand edit of story.json since stays (Grok on #546)."""
+    if b.get("window") and cur and (abs(cur[0] - b["window"][0]) >= 0.3 or abs(cur[1] - b["window"][1]) >= 0.3):
+        a0, b0 = b["window"]
+        out.update(trim={"start_s": a0, "end_s": b0}, window=[a0, b0])
+        if b.get("story"):   # a story: its edit as it was, cut again
+            out["story_restore"] = b["story"]
+        return [f"The cut back to {a0:.1f}-{b0:.1f} s ({b0 - a0:.0f} s)"]
+    if cur and (p.get("story_parts") or p.get("trim")) and story_changed(sdir, b):
+        out.update(trim={"start_s": cur[0], "end_s": cur[1]}, window=list(cur), story_restore=b["story"])
+        return ["The story's edit back as it was"]
+    return []
+
+
+def story_changed(sdir: Path, b: dict) -> bool:
+    """#545: the story's edit differs from the one kept before the retake: a part's edit can
+    leave its length (its window) as it was, and an Undo still puts the edit back."""
+    return bool(b.get("story")) and is_story(sdir) and (
+        (jsonstate.read_or(sdir / b["story"], {}) or {}) != (jsonstate.read_or(sdir / "story.json", {}) or {}))
+
+
 def undo_plan(sdir: Path, st: dict, h: dict) -> tuple[dict, list[str]]:
     """The plan that puts back what retake h changed, from its "before", and its words."""
     p, b = h.get("plan") or {}, h["before"]
@@ -1435,12 +1612,7 @@ def undo_plan(sdir: Path, st: dict, h: dict) -> tuple[dict, list[str]]:
         cur = window(sdir, st)
     except (KeyError, StopIteration, ValueError):
         cur = None
-    if b.get("window") and cur and (abs(cur[0] - b["window"][0]) >= 0.3 or abs(cur[1] - b["window"][1]) >= 0.3):
-        a0, b0 = b["window"]
-        out.update(trim={"start_s": a0, "end_s": b0}, window=[a0, b0])
-        words.append(f"The cut back to {a0:.1f}-{b0:.1f} s ({b0 - a0:.0f} s)")
-        if b.get("story"):   # a story: its edit as it was, cut again
-            out["story_restore"] = b["story"]
+    words += undo_cut(sdir, b, cur, out, p)
     if p.get("layout") and b.get("layout") and (b.get("layout_state") or " " not in b["layout"]):
         out["layout"] = b["layout"]   # several scenes: their list (layout_state), not the label
         if b.get("layout_state"):
@@ -1467,7 +1639,8 @@ def undo_plan(sdir: Path, st: dict, h: dict) -> tuple[dict, list[str]]:
             out["thumbnail"] = {"redo": False, "guidance": "", "text": old, "clip": ct["clip"]}
             words.append(f"Cover words back to {old}")
         return out, words
-    if (th.get("redo") or p.get("trim")) and b.get("thumb") and b.get("cover"):
+    # a story's part edit is a re-cut too, and re-picks its cover (Grok on #546)
+    if (th.get("redo") or p.get("trim") or p.get("story_parts")) and b.get("thumb") and b.get("cover"):
         out["cover_restore"] = {**b["thumb"], "file": b["cover"]}
         words.append("The cover as it was")
     if th.get("text") and b.get("thumb_text"):
@@ -1844,7 +2017,8 @@ def missed_notes(cfg: dict, sdir: Path, key: str, h: dict, comment_id: str) -> l
 def same_cut(words: list[str], p: dict, before: dict) -> list[str]:
     """#507: a replan that cuts exactly where the last plan did says so, after the trim's
     lines, rather than reading like the correction was taken in."""
-    if not p.get("window") or p["window"] != before.get("window"):
+    if not p.get("window") or p["window"] != before.get("window") \
+            or p.get("story_parts") != before.get("story_parts"):   # #545: a story's part edits too
         return words
     at = next((i + 1 for i, w in enumerate(words) if w.startswith("Runs ")), len(words))
     return [*words[:at], "The same cut as the last plan", *words[at:]]

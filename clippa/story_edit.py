@@ -648,36 +648,161 @@ def _drop(data: dict, x: dict) -> str:
     return f"{p['id']}'s lead-in card left out"
 
 
-def trim_edit(cfg: dict, sdir: Path, a: float, b: float) -> tuple[dict, list[str]]:
+def trim_edit(cfg: dict, sdir: Path, a: float, b: float, parts: list[dict] | None = None) -> tuple[dict, list[str]]:
     """story.json for the story's video trimmed to a-b (seconds into it), and the changes in
     words: what falls outside is left out, the part an end lands in starts or ends there (in its
-    own video), and a card an end lands in stays whole. Not written: apply_trim does."""
-    data = copy.deepcopy(jsonstate.read(sdir / "story.json", {}) or {})
+    own video), and a card an end lands in stays whole. parts (#545): edits of single parts,
+    {part, start_s, end_s, leave_out}, their times on the video's clock inside that part.
+    Not written: apply_trim does."""
+    return trim_plan(cfg, sdir, a, b, parts)[:2]
+
+
+def trim_plan(cfg: dict, sdir: Path, a: float, b: float, parts: list[dict] | None = None,
+              info: dict | None = None) -> tuple[dict, list[str], tuple[float, float]]:
+    """trim_edit, and the video's length (seconds) now and after the edit. Each part's line is
+    written from where it ends up (Grok on #546): a trim and a part edit can both move one end.
+    info, when given, gets (Grok on #546) "window": where the cut really starts and ends on the
+    old video's clock (a card an end lands in is kept, so the end is the card's), "start" and
+    "end": the seconds the video loses at each end, and "moves": what the part edits do beyond
+    the trim (each part's start and end moves, and the length of each part they leave out)."""
+    old = jsonstate.read(sdir / "story.json", {}) or {}
+    data = copy.deepcopy(old)
     if not data.get("parts"):
         raise ClipperError(f"{sdir.name}: no story.json")
-    seq = pieces(cfg, sdir, data)
-    words = []
-    for x in seq:
+    seq = pieces(cfg, sdir, old)   # the edit as it is: its parts stay unchanged while data's move
+    by_id = {q["id"]: q for q in data["parts"]}
+    notes, why = {}, {}   # a card's words by its place; why a part was left out
+    for i, x in enumerate(seq):
         if x["t1"] <= a + 0.05 or x["t0"] >= b - 0.05:
-            words.append(_drop(data, x))
+            if "part" in x:
+                by_id[x["part"]["id"]]["use"] = False
+            else:
+                notes[i] = [_drop(data, x)]
         elif "part" in x:
-            p = next(q for q in data["parts"] if q["id"] == x["part"]["id"])
-            start, said = p["start"], []
+            p, start = by_id[x["part"]["id"]], x["part"]["start"]
             if a > x["t0"] + 0.3:
                 p["start"] = round(start + a - x["t0"], 2)
-                said.append(f"{p['id']} starts {a - x['t0']:.1f} s later in its video")
             if b < x["t1"] - 0.3:
                 p["end"] = round(start + b - x["t0"], 2)
-                said.append(f"{p['id']} ends {x['t1'] - b:.1f} s earlier in its video")
-            if said and p["end"] - p["start"] < 3:
-                p["use"] = False
-                said = [f"{p['id']} ({p['chapter']}) left out: too little of it is left"]
-            words += said
+            if (a > x["t0"] + 0.3 or b < x["t1"] - 0.3) and p["end"] - p["start"] < 3:
+                p["use"], why[p["id"]] = False, ": too little of it is left"
+        elif b < x["t1"] - 0.3 and x["card"] not in ("tldr", "close"):   # Grok on #546: a lead-in
+            pid = x["card"].removesuffix("_lead")   # is only shown with its part, which starts after the end
+            notes[i] = [f"The end lands in {pid}'s lead-in card, which goes with {pid}"]
         elif a > x["t0"] + 0.3 or b < x["t1"] - 0.3:
-            words.append(f"The {'start' if a > x['t0'] + 0.3 else 'end'} lands in a card ({x['card']}): it stays whole")
+            notes[i] = [f"The {'start' if a > x['t0'] + 0.3 else 'end'} lands in a card ({x['card']}): it stays whole"]
+    mid = copy.deepcopy(data["parts"])   # after the trim, before the part edits
+    extra = _part_edits(data, seq, parts or [], why)
+    if info is not None:
+        info.update(_ends(seq, data), moves=_moves(mid, data["parts"]))
+    words = []
+    for i, x in enumerate(seq):
+        words += _part_words(x["part"], by_id[x["part"]["id"]], why) if "part" in x else notes.get(i, [])
+    words += extra
     if not any(p["use"] for p in data["parts"]):
         raise ClipperError("the trim would leave no part of the story")
-    return data, words
+    return data, words, (seq[-1]["t1"] if seq else 0.0, _length(data, seq))
+
+
+def _ends(seq: list[dict], data: dict) -> dict:
+    """Where the edited video starts and ends on the old one's clock (Grok on #546), from the
+    edit as it ends up, the part edits too: its first and last kept piece, a part from where its
+    own start or end now is, a card whole (a lead-in goes with its part)."""
+    by_id = {q["id"]: q for q in data["parts"]}
+
+    def kept(x: dict) -> bool:
+        if "part" in x:
+            return by_id[x["part"]["id"]]["use"]
+        if x["card"] in ("tldr", "close"):
+            return bool(data.get(x["card"]))
+        p = next(q for q in data["parts"] if f"{q['id']}_lead" == x["card"])
+        return p["use"] and bool(p.get("lead_in"))
+    keep = [x for x in seq if kept(x)]
+    if not keep:
+        return {"window": (0.0, 0.0), "start": 0.0, "end": 0.0}
+    first, last = keep[0], keep[-1]
+    s = first["t0"] + (by_id[first["part"]["id"]]["start"] - first["part"]["start"] if "part" in first else 0.0)
+    e = last["t1"] - (last["part"]["end"] - by_id[last["part"]["id"]]["end"] if "part" in last else 0.0)
+    return {"window": (round(s, 3), round(e, 3)), "start": s - seq[0]["t0"], "end": seq[-1]["t1"] - e}
+
+
+def _moves(mid: list[dict], parts: list[dict]) -> dict:
+    """What the part edits did after the trim: seconds each part's start and end moved, and
+    the length of each part they left out."""
+    out = {"start": [], "end": [], "dropped": []}
+    for w, q in zip(mid, parts, strict=True):
+        if w["use"] and not q["use"]:
+            out["dropped"].append(w["end"] - w["start"])
+        elif q["use"]:
+            out["start"].append(q["start"] - w["start"])
+            out["end"].append(w["end"] - q["end"])
+    return {k: [round(v, 2) for v in vs if v >= 0.3] for k, vs in out.items()}
+
+
+def _part_words(was: dict, p: dict, why: dict) -> list[str]:
+    """A part's change in words, from where it was and where it ends up."""
+    if was["use"] and not p["use"]:
+        return [f"{p['id']} ({p['chapter']}) left out{why.get(p['id'], '')}"]
+    out = []
+    if p["start"] - was["start"] >= 0.05:
+        out.append(f"{p['id']} starts {p['start'] - was['start']:.1f} s later in its video")
+    if was["end"] - p["end"] >= 0.05:
+        out.append(f"{p['id']} ends {was['end'] - p['end']:.1f} s earlier in its video")
+    return out
+
+
+def _part_edits(data: dict, seq: list[dict], edits: list[dict], why: dict) -> list[str]:
+    """#545: a part shortened at either end, or left out (its lead-in card with it), by the
+    plan's story_parts, set in data; the times are on the video's clock, inside that part.
+    Its words are the part's own (_part_words); these are only what couldn't be done."""
+    words = []
+    for e in edits:
+        x = next((y for y in seq if "part" in y and y["part"]["id"] == e.get("part")), None)
+        if x is None:
+            words.append(f"No part {e.get('part')} in the story: nothing changed for it")
+            continue
+        p = next(q for q in data["parts"] if q["id"] == x["part"]["id"])
+        if not p["use"]:
+            continue   # the trim left it out already
+        if e.get("leave_out"):   # its lead-in named only when the video has one (Grok on #546)
+            card = any(y.get("card") == f"{p['id']}_lead" for y in seq)
+            p["use"], why[p["id"]] = False, ", with its lead-in card" if card else ""
+            continue
+        start, moved = x["part"]["start"], False
+        s, t = e.get("start_s"), e.get("end_s")
+        for which, v, ok in (("start", s, s is not None and x["t0"] + 0.3 < s < x["t1"]),
+                             ("end", t, t is not None and x["t0"] < t < x["t1"] - 0.3)):
+            if v is None:
+                continue
+            if ok:
+                cut = start + v - x["t0"]
+                p[which], moved = round(max(p["start"], cut) if which == "start" else min(p["end"], cut), 2), True
+            else:   # each end said on its own (Grok on #546): one that moved doesn't hide one that can't
+                where = ("within 0.3 s of where it " + ("starts" if which == "start" else "ends") + " now"
+                         if x["t0"] <= v <= x["t1"] else "not inside it")
+                words.append(f"{p['id']}: the new {which} asked for, {v:.1f} s, is {where} "
+                             f"({x['t0']:.1f}-{x['t1']:.1f} s in the video), so its {which} stays")
+        if moved and p["end"] - p["start"] < 3:
+            p["use"], why[p["id"]] = False, ": too little of it is left"
+    return words
+
+
+def _length(data: dict, seq: list[dict]) -> float:
+    """The video's length after an edit: each piece it keeps, a part shortened by what its
+    start and end moved (cards whole); a lead-in card goes with its part."""
+    total = 0.0
+    by_id = {q["id"]: q for q in data["parts"]}
+    for x in seq:
+        if "part" in x:
+            p, was = by_id[x["part"]["id"]], x["part"]
+            if p["use"]:
+                total += (x["t1"] - x["t0"]) - (p["start"] - was["start"]) - (was["end"] - p["end"])
+        elif x["card"] in ("tldr", "close"):
+            total += (x["t1"] - x["t0"]) if data.get(x["card"]) else 0.0
+        else:
+            p = next(q for q in data["parts"] if f"{q['id']}_lead" == x["card"])
+            total += (x["t1"] - x["t0"]) if p["use"] and p.get("lead_in") else 0.0
+    return total
 
 
 def apply_trim(cfg: dict, sdir: Path, data: dict) -> None:

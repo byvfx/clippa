@@ -73,7 +73,10 @@ parts, not the stream between them.
 A **story** ([Story dossiers](Story-dossiers)) is trimmed through its edit: the plan says which
 cards and parts the new start and end leave out and how far the part an end lands in moves in its
 own video (a card is kept whole), and Apply writes `story.json` (the old one kept beside it) and
-cuts the story again. A **Short's cover**, once Shorts' covers go up (`[youtube]
+cuts the story again. The planner sees the story piece by piece, so a note about one part ("make
+the Denny Love part shorter", "drop the JD part") shortens or leaves out that part alone, its
+lead-in card with it when it goes, and the cards around it stay. A plan that would change nothing
+(an end that lands in a card) says so and has no Apply (#545). A **Short's cover**, once Shorts' covers go up (`[youtube]
 short_thumbnails` with enquirer covers), is drawn from its clip's: a plan for it says the clip's
 cover changes too.
 

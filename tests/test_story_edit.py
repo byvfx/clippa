@@ -433,3 +433,235 @@ def test_a_short_part_the_trim_doesnt_touch_stays_and_its_words_too(defaults, tm
     story_edit.part_file(sdir / "work", data["parts"][1], lufs).write_bytes(b"x")   # rendered: 5 s here
     out, words = story_edit.trim_edit(defaults, sdir, 25.0, 200.0)
     assert out["parts"][1]["use"] and words[-1] == "P01 starts 10.0 s later in its video"
+
+
+# ---------- #545: a story's single parts, and a trim that changes nothing ----------
+
+def test_a_part_is_shortened_or_left_out_alone(defaults, tmp_path, monkeypatch):
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    # tldr 0-10, P01 lead 10-15, P01 15-45, P02 lead 45-50, P02 50-80, P03 lead 80-85, P03 85-115, close 115-123
+    data, words, (now, after) = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                                     parts=[{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}])
+    p1, p2, p3 = data["parts"]
+    assert (p3["start"], p3["end"]) == (300.0, 327.0) and data["close"] == "where"   # the card after it stays
+    assert words == ["P03 ends 3.0 s earlier in its video"] and (now, after) == (123.0, 120.0)
+    data, words, (_, after) = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                                   parts=[{"part": "P02", "start_s": None, "end_s": None, "leave_out": True}])
+    assert not data["parts"][1]["use"] and words == ["P02 (Ch 2) left out, with its lead-in card"] and after == 88.0
+    data, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                          parts=[{"part": "P02", "start_s": 20.0, "end_s": None, "leave_out": False}])
+    assert data == jsonstate.read(sdir / "story.json", {}) and "is not inside it" in words[0]
+    # one end moves, the other can't: both said (Grok on #546)
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                       parts=[{"part": "P03", "start_s": 100.0, "end_s": 125.0, "leave_out": False}])
+    assert "P03 starts 15.0 s later in its video" in words
+    assert "P03: the new end asked for, 125.0 s, is not inside it (85.0-115.0 s in the video), so its end stays" in words
+
+
+def test_a_story_plan_that_changes_nothing_has_no_apply(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
+    base = {"summary": "", "trim": None, "layout": None, "title": None, "description": None, "hashtags": None,
+            "thumbnail": None, "unsupported": None, "question": None}
+    # the Kevin Langue plan: "end 3 s sooner" of a part, planned as the video's end, inside the closing card
+    p = {**base, "trim": {"start_s": 0.0, "end_s": 120.0}}
+    words = retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["trim"] is None and not retake.has_edits(p) and "window" not in p
+    assert words == ["Can't do: Not the trim: it would change nothing in the story "
+                     "(The end lands in a card (close): it stays whole)."]
+    # the same note as a part edit: P03 ends 3 s earlier, the closing card stays
+    p = {**base, "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
+    words = retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert retake.has_edits(p) and p["window"] == [0.0, 123.0]
+    assert words == ["P03 ends 3.0 s earlier in its video", "Runs 2:00 instead of 2:03",
+                     "The story is cut again from its parts (one from another site is downloaded again)"]
+    cut = []
+    monkeypatch.setattr(story_edit, "apply_trim", lambda cfg, sdir, data: cut.append(data))
+    monkeypatch.setattr(retake, "rewrite_draft", lambda cfg, path, ch: None)
+    retake.trim_story(defaults, sdir, st, 0.0, 123.0, p)
+    assert cut[0]["parts"][2]["end"] == 327.0
+    # on YouTube already: a story's parts are its cut, and can't change there
+    p = {**base, "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": True}, p)
+    assert p["story_parts"] is None and "the cut can't change there" in p["unsupported"]
+
+
+def test_a_storys_planner_sees_its_pieces(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    lines = retake.story_lines(defaults, sdir)
+    assert lines[1] == "  0.0-10.0 s card tldr (the short version)"
+    assert "  85.0-115.0 s part P03: 'Ch 3', c" in lines and lines[-1] == "  115.0-123.0 s card close (where it stands)"
+    assert retake.story_lines(defaults, tmp_path / "none") == []
+
+
+def test_undo_of_a_part_edit_puts_the_storys_edit_back_when_its_length_barely_moved(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    (sdir / "review" / "before").mkdir(parents=True)
+    kept = jsonstate.read(sdir / "story.json", {})
+    jsonstate.write(sdir / "review" / "before" / "s00.r1.story.json", kept)
+    edited = {**kept, "parts": [{**kept["parts"][0], "start": 100.2}, *kept["parts"][1:]]}
+    jsonstate.write(sdir / "story.json", edited)   # 0.2 s off P01: the window as it was
+    h = {"comment_id": "n1", "summary": "P01 starts later", "plan": {"story_parts": [{"part": "P01"}]},
+         "before": {"window": [0.0, 123.0], "story": "review/before/s00.r1.story.json",
+                    "thumb": {"key": "segments/s00_x", "entry": {"text": "HAND PICKED"}}, "cover": "review/before/c.jpg"}}
+    p, words = retake.undo_plan(sdir, st, h)
+    assert p["story_restore"] == "review/before/s00.r1.story.json" and p["window"] == [0.0, 123.0]
+    assert retake.has_edits(p) and "The story's edit back as it was" in words
+    assert p["cover_restore"]["file"] == "review/before/c.jpg" and "The cover as it was" in words   # Grok on #546
+    # a title's retake never touched the edit: a hand edit since stays (Grok on #546)
+    p, words = retake.undo_plan(sdir, st, {**h, "plan": {"title": "New"}})
+    assert "story_restore" not in p
+    jsonstate.write(sdir / "story.json", kept)   # already as it was: nothing to put back
+    p, words = retake.undo_plan(sdir, st, h)
+    assert "story_restore" not in p
+
+
+def test_a_part_edit_stands_beside_a_trim_that_is_the_cut_as_it_is(defaults, tmp_path, monkeypatch):
+    """Grok on #546: the model keeps the ends it isn't asked about at the current cut."""
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: None)   # within 0.3 s of the cut
+    edit = [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]
+    p = {"summary": "", "trim": {"start_s": 0.0, "end_s": 123.0}, "layout": None, "title": None, "description": None,
+         "hashtags": None, "thumbnail": None, "unsupported": None, "question": None, "story_parts": edit}
+    words = retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["trim"] is None and p["story_parts"] == edit and retake.has_edits(p)
+    assert words[0] == "P03 ends 3.0 s earlier in its video" and not p["unsupported"]
+
+    def short(cfg, sdir, st, trim):
+        raise ClipperError("under 3 s")
+    monkeypatch.setattr(retake, "snap_trim", short)
+    p = {**p, "trim": {"start_s": 0.0, "end_s": 2.0}, "story_parts": edit, "unsupported": None}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["story_parts"] == edit and p["unsupported"] == "Not the trim: under 3 s."
+    data, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                          parts=[{"part": "P03", "start_s": None, "end_s": 114.8, "leave_out": False}])
+    assert "within 0.3 s of where it ends now" in words[0]
+
+
+def test_a_trim_and_a_part_edit_on_one_end_say_where_it_ends_up(defaults, tmp_path, monkeypatch):
+    """Grok on #546: one line for the part, from its end as cut, whichever moved it further."""
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    # P03 85-115 in the video, 300-330 in its own: a trim to 100 and a part edit to 90
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 100.0,
+                                       parts=[{"part": "P03", "start_s": None, "end_s": 90.0, "leave_out": False}])
+    assert "P03 ends 25.0 s earlier in its video" in words and "P03 ends 15.0 s earlier in its video" not in words
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 100.0,
+                                       parts=[{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}])
+    assert "P03 ends 15.0 s earlier in its video" in words and "P03 ends 3.0 s earlier in its video" not in words
+
+
+def test_a_story_summary_whose_seconds_the_edit_doesnt_make_is_dropped(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
+    base = {"layout": None, "title": None, "description": None, "hashtags": None, "thumbnail": None,
+            "unsupported": None, "question": None, "story_parts": None}
+    # a trim to 110 drops the closing card and 5 s of P03: 13 s shorter, not 3
+    p = {**base, "summary": "End 3 s earlier.", "trim": {"start_s": 0.0, "end_s": 110.0}}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["summary"] == "" and p["summary_dropped"] == "End 3 s earlier."
+    p = {**base, "summary": "Shorten P03 by 3 s.", "trim": None,
+         "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["summary"] == "Shorten P03 by 3 s."
+
+
+def test_a_story_plans_window_summary_and_part_times_are_the_cut_it_makes(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 5: a card an end lands in is kept, so the window (the preview's) ends
+    on it; a summary's number about an end is that end's; a part's new end is at a word gap."""
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
+    (sdir / "words.jsonl").write_text('{"start": 111.2, "end": 112.4, "word": "word"}\n', encoding="utf-8")
+    base = {"layout": None, "title": None, "description": None, "hashtags": None, "thumbnail": None,
+            "unsupported": None, "question": None, "summary": ""}
+    # the trim's end in the closing card, and P02 left out: the cut still ends on the card
+    p = {**base, "trim": {"start_s": 0.0, "end_s": 120.0},
+         "story_parts": [{"part": "P02", "start_s": None, "end_s": None, "leave_out": True}]}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["window"] == [0.0, 123.0]
+    # a trim to 110: the card goes and 5 s of P03, so the video ends 13 s earlier and starts as it did
+    for summary, kept in (("End 13 s earlier.", True), ("Start 13 s later.", False), ("End 5 s earlier.", False),
+                          ("Runs 1:50 instead of 2:03; ends 13 seconds sooner.", True), ("End 13 s later.", False)):
+        p = {**base, "summary": summary, "trim": {"start_s": 0.0, "end_s": 110.0}, "story_parts": None}
+        retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+        assert (p["summary"] == summary) is kept, summary
+    # "3 s shorter" asks for 112.0, inside a word (111.2-112.4): it ends at the nearer gap, after it
+    p = {**base, "trim": None, "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["story_parts"][0]["end_s"] >= 112.4
+
+
+def test_a_part_edit_past_the_trim_moves_the_window_too(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 6: a trim to 100 and P03 ending at 90 end the video at 90, not 100."""
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    info = {}
+    story_edit.trim_plan(defaults, sdir, 0.0, 100.0, info=info,
+                         parts=[{"part": "P03", "start_s": None, "end_s": 90.0, "leave_out": False}])
+    assert info["window"] == (0.0, 90.0) and info["end"] == 33.0
+    info = {}   # the last part left out: the window ends on P02 (its lead-in, the card before P03, goes too)
+    story_edit.trim_plan(defaults, sdir, 0.0, 115.0, info=info,
+                         parts=[{"part": "P03", "start_s": None, "end_s": None, "leave_out": True}])
+    assert info["window"] == (0.0, 80.0)
+
+
+def test_an_end_in_a_lead_in_card_says_the_card_goes_with_its_part(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 7: P03's lead-in (80-85) is shown only with P03, which starts after 82."""
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    info = {}
+    data, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 82.0, info=info)
+    assert "The end lands in P03's lead-in card, which goes with P03" in words
+    assert not data["parts"][2]["use"] and info["window"] == (0.0, 80.0)
+
+
+def test_a_two_ended_story_summary_reads_each_numbers_own_way(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    info = {"start": 6.0, "end": 3.0, "moves": {}}
+    assert retake.story_summary_agrees("Start 6 s later and end 3 s earlier.", info, 123.0, 114.0)
+    assert not retake.story_summary_agrees("Start 6 s earlier and end 3 s earlier.", info, 123.0, 114.0)
+
+
+def test_a_snapped_part_end_stays_inside_the_part(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 8: P03 ends at 115; 114.5 is in a word (114.2-114.8) whose nearer gap,
+    114.9, is too close to the part's end to cut: the gap before the word is used."""
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    (sdir / "words.jsonl").write_text("".join(
+        f'{{"start": {a}, "end": {b}, "word": "w"}}\n' for a, b in ((113.5, 113.9), (114.2, 114.8), (115.0, 115.4))),
+        encoding="utf-8")
+    out = retake.snap_parts(defaults, sdir, [{"part": "P03", "start_s": None, "end_s": 114.5, "leave_out": False}])
+    assert 113.9 <= out[0]["end_s"] <= 114.2
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0, parts=out)
+    assert words[0].startswith("P03 ends ")
+
+
+def test_a_part_left_out_names_its_lead_in_only_when_it_has_one(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 9."""
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    drop = [{"part": "P02", "start_s": None, "end_s": None, "leave_out": True}]
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0, parts=drop)
+    assert words == ["P02 (Ch 2) left out, with its lead-in card"]
+    data = jsonstate.read(sdir / "story.json", {})
+    data["parts"][1]["lead_in"] = ""   # no card before P02
+    jsonstate.write(sdir / "story.json", data)
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 118.0, parts=drop)
+    assert "P02 (Ch 2) left out" in words and not any("lead-in" in w for w in words if w.startswith("P02"))
