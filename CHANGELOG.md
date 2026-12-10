@@ -12,6 +12,10 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-09: A story's retake can shorten or drop one of its parts ("make the Denny Love part shorter"):
+  the plan sees the story piece by piece (`retake_v5`). A story trim that would change nothing, an
+  end inside a narration card, says so and has no Apply, and its length line comes from the edit
+  itself (#545).
 - 12-09: War room: a reject whose reason reads like a fix offers **Make it a retake** in its toast, and
   the item window's button has its own amber look and a short entrance, in place of the Retake note
   pencil it looked like; <kbd>C</kbd> starts it from the reason (#529).

@@ -433,3 +433,62 @@ def test_a_short_part_the_trim_doesnt_touch_stays_and_its_words_too(defaults, tm
     story_edit.part_file(sdir / "work", data["parts"][1], lufs).write_bytes(b"x")   # rendered: 5 s here
     out, words = story_edit.trim_edit(defaults, sdir, 25.0, 200.0)
     assert out["parts"][1]["use"] and words[-1] == "P01 starts 10.0 s later in its video"
+
+
+# ---------- #545: a story's single parts, and a trim that changes nothing ----------
+
+def test_a_part_is_shortened_or_left_out_alone(defaults, tmp_path, monkeypatch):
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    # tldr 0-10, P01 lead 10-15, P01 15-45, P02 lead 45-50, P02 50-80, P03 lead 80-85, P03 85-115, close 115-123
+    data, words, (now, after) = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                                     parts=[{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}])
+    p1, p2, p3 = data["parts"]
+    assert (p3["start"], p3["end"]) == (300.0, 327.0) and data["close"] == "where"   # the card after it stays
+    assert words == ["P03 ends 3.0 s earlier in its video"] and (now, after) == (123.0, 120.0)
+    data, words, (_, after) = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                                   parts=[{"part": "P02", "start_s": None, "end_s": None, "leave_out": True}])
+    assert not data["parts"][1]["use"] and words == ["P02 (Ch 2) left out, with its lead-in card"] and after == 88.0
+    data, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                          parts=[{"part": "P02", "start_s": 20.0, "end_s": None, "leave_out": False}])
+    assert data == jsonstate.read(sdir / "story.json", {}) and "aren't inside it" in words[0]
+
+
+def test_a_story_plan_that_changes_nothing_has_no_apply(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
+    base = {"summary": "", "trim": None, "layout": None, "title": None, "description": None, "hashtags": None,
+            "thumbnail": None, "unsupported": None, "question": None}
+    # the Kevin Langue plan: "end 3 s sooner" of a part, planned as the video's end, inside the closing card
+    p = {**base, "trim": {"start_s": 0.0, "end_s": 120.0}}
+    words = retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["trim"] is None and not retake.has_edits(p) and "window" not in p
+    assert words == ["Can't do: Not the trim: it would change nothing in the story "
+                     "(The end lands in a card (close): it stays whole)."]
+    # the same note as a part edit: P03 ends 3 s earlier, the closing card stays
+    p = {**base, "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
+    words = retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert retake.has_edits(p) and p["window"] == [0.0, 123.0]
+    assert words == ["P03 ends 3.0 s earlier in its video", "Runs 2:00 instead of 2:03",
+                     "The story is cut again from its parts (one from another site is downloaded again)"]
+    cut = []
+    monkeypatch.setattr(story_edit, "apply_trim", lambda cfg, sdir, data: cut.append(data))
+    monkeypatch.setattr(retake, "rewrite_draft", lambda cfg, path, ch: None)
+    retake.trim_story(defaults, sdir, st, 0.0, 123.0, p)
+    assert cut[0]["parts"][2]["end"] == 327.0
+    # on YouTube already: a story's parts are its cut, and can't change there
+    p = {**base, "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": True}, p)
+    assert p["story_parts"] is None and "the cut can't change there" in p["unsupported"]
+
+
+def test_a_storys_planner_sees_its_pieces(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    lines = retake.story_lines(defaults, sdir)
+    assert lines[1] == "  0.0-10.0 s card tldr (the short version)"
+    assert "  85.0-115.0 s part P03: 'Ch 3', c" in lines and lines[-1] == "  115.0-123.0 s card close (where it stands)"
+    assert retake.story_lines(defaults, tmp_path / "none") == []
