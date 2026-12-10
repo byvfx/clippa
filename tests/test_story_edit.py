@@ -106,6 +106,8 @@ def test_plan_bounds_parts_and_drops_a_repeat(cfg, planned):
     assert (p1["use"], p2["use"], p3["use"]) == (True, False, True)
     assert p2["note"] == "repeats P01 (DSP Meltdown)" and p2["channel"] == "Channel 404"
     assert p1["start"] < 100 and p1["end"] > 112 and p1["found"]   # the quote, 100-112 s, and room
+    d = story.story_dir(cfg, planned)
+    assert (p1["dir"], p2["dir"]) == (f"{d.name}/yt-aaaaaaaaaaa", "kick-9")   # #544: relative to its root
     sdir = story_edit.stream_dir(cfg, planned)
     m = jsonstate.load(sdir / "meta.json")
     assert (m["kind"], m["channel"], m["show"]) == ("story", "kinocasinogaming", "kino")
@@ -114,6 +116,40 @@ def test_plan_bounds_parts_and_drops_a_repeat(cfg, planned):
     assert story_edit.plan(cfg, planned, claude=EditLLM(["M03"]))["parts"][0]["moments"] == ["M01"]
     story_edit.plan(cfg, planned, force=True, claude=EditLLM(["M03"]))
     assert len(list(sdir.glob("story.*.json"))) == 1
+
+
+
+def test_a_part_dir_from_another_machine_is_found_under_this_ones_root(cfg, tmp_path):
+    """#544: a story made on the Windows laptop keeps C:\\clipper\\archive\\...; on the NAS it is
+    under [paths] archive (or streams, for one of our own streams)."""
+    item = tmp_path / "archive" / "story-x" / "yt-aaaaaaaaaaa"
+    stream = tmp_path / "streams" / "kick-9"
+    item.mkdir(parents=True)
+    stream.mkdir(parents=True)
+    pd = story_edit.part_dir
+    assert pd(cfg, {"dir": "C:\\clipper\\archive\\story-x\\yt-aaaaaaaaaaa"}) == item
+    assert pd(cfg, {"dir": "/mnt/old/archive/story-x/yt-aaaaaaaaaaa"}) == item
+    assert pd(cfg, {"dir": "D:\\elsewhere\\story-x\\yt-aaaaaaaaaaa"}) == item   # by its last two parts
+    assert pd(cfg, {"dir": "C:\\clipper\\streams\\kick-9", "ours": True}) == stream
+    assert pd(cfg, {"dir": "story-x/yt-aaaaaaaaaaa"}) == item   # the form new stories keep
+    assert pd(cfg, {"dir": "kick-9", "ours": True}) == stream
+    assert pd(cfg, {"dir": str(item)}) == item
+    with pytest.raises(ClipperError, match=r"P03: its folder .*yt-zzz.* isn't here, nor under .*\(\[paths\] archive\)"):
+        pd(cfg, {"id": "P03", "dir": "C:\\clipper\\archive\\story-x\\yt-zzz"})
+    assert story_edit.stored_dir(cfg, item, False) == "story-x/yt-aaaaaaaaaaa"
+    assert story_edit.stored_dir(cfg, stream, True) == "kick-9"
+    assert story_edit.stored_dir(cfg, tmp_path / "other", True) == str(tmp_path / "other")
+
+
+def test_plan_finds_our_stream_when_the_catalog_kept_another_machines_path(cfg, planned):
+    """#544: the catalog's dir for one of our streams was written on the laptop."""
+    d = story.story_dir(cfg, planned)
+    cat = jsonstate.load(d / "catalog.json")
+    cat["kick-9"]["dir"] = "C:\\clipper\\streams\\kick-9"
+    save_catalog(d, cat)
+    cfg["story"]["show"] = "kino"
+    data = story_edit.plan(cfg, planned, claude=EditLLM(["M02"]))
+    assert data["parts"][0]["dir"] == "kick-9" and data["parts"][0]["found"]
 
 
 def test_shape_merges_overlaps_and_stops_at_the_length():

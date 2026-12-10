@@ -45,7 +45,7 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import jsonstate, media, ytdl
 from .archive import item_dir, load_catalog, subject_dir
@@ -217,10 +217,11 @@ def plan(cfg: dict, slug: str, force: bool = False, claude=None) -> dict:
             print(f"  skip {x['moment']}: not a moment id")
             continue
         it = item_of(m)
-        idir = item_dir(subject_dir(cfg, m["subject"]), it)
+        idir = part_dir(cfg, {"id": m["id"], "ours": m["ours"],   # a stream's dir may be another machine's
+                              "dir": str(item_dir(subject_dir(cfg, m["subject"]), it))})
         a, z, found = clip_bounds(idir, m["t"], m["quote"], sc)
         parts.append({"id": f"P{len(parts) + 1:02d}", "use": True, "moments": [m["id"]], "chapter": x["chapter"],
-                      "subject": m["subject"], "item": m["item"], "dir": str(idir), "source": m["source"],
+                      "subject": m["subject"], "item": m["item"], "dir": stored_dir(cfg, idir, m["ours"]), "source": m["source"],
                       "url": it.get("m3u8") or m["url"], "page": m["page"] or m["url"], "ours": m["ours"],
                       "channel": label(shc, m), "date": m["date"], "title": m["title"], "role": m["role"],
                       "start": a, "end": z, "found": found, "quote": m["quote"],
@@ -242,6 +243,60 @@ def plan(cfg: dict, slug: str, force: bool = False, claude=None) -> dict:
     print_plan(data)
     print(f"{sdir / 'story.json'}; ${claude.cost:.3f}. Edit it, then: clippa story cut {slug}")
     return data
+
+
+def _root(cfg: dict, ours: bool) -> tuple[str, Path]:
+    key = "streams" if ours else "archive"
+    return key, Path(cfg["paths"][key])
+
+
+def moved_dir(stored: str, root: Path, depth: int) -> Path | None:
+    """#544: a folder stored as `stored` (relative to root, or absolute on any machine, a
+    Windows one included) as it is here, or None. An absolute path that isn't here is looked
+    for under root: by what follows root's own name in it (`archive`, `streams`), else by
+    its last `depth` parts (a story's archive item is <subject>/<item>, a stream <id>)."""
+    s = str(stored)
+    if not s:
+        return None
+    windows = "\\" in s or re.match(r"^[A-Za-z]:", s) is not None
+    pure = PureWindowsPath(s) if windows else PurePosixPath(s)
+    if not pure.is_absolute() and not pure.drive:
+        return root.joinpath(*pure.parts)
+    if Path(s).is_dir():
+        return Path(s)
+    parts = [x for x in pure.parts if x not in (pure.anchor, "/", "\\")]
+    tries = []
+    if root.name in parts:
+        tries.append(parts[len(parts) - parts[::-1].index(root.name):])
+    tries.append(parts[-depth:])
+    for tail in tries:
+        if tail and (root.joinpath(*tail)).is_dir():
+            return root.joinpath(*tail)
+    return None
+
+
+def part_dir(cfg: dict, p: dict) -> Path:
+    """Where a story part's transcript (and, for one of our streams, its source) is on this
+    machine (#544): `dir` is relative to [paths] streams for our own stream, else to [paths]
+    archive; a story made before that keeps an absolute path, maybe another machine's."""
+    key, root = _root(cfg, bool(p.get("ours")))
+    d = moved_dir(p.get("dir") or "", root, 1 if p.get("ours") else 2)
+    if d is None:
+        raise ClipperError(f"{p.get('id') or 'a part'}: its folder {p.get('dir')!r} isn't here, "
+                           f"nor under {root} ([paths] {key})")
+    return d
+
+
+def stored_dir(cfg: dict, d: Path, ours: bool) -> str:
+    """A part's folder as story.json keeps it (#544): relative to its root, so a story made on
+    one machine cuts on another; absolute when it lies outside the root."""
+    root = _root(cfg, ours)[1]
+    for a, b in ((d, root), (d.resolve(), root.resolve())):
+        try:
+            return a.relative_to(b).as_posix()
+        except ValueError:
+            continue
+    return str(d)
 
 
 def label(shc: dict, m: dict) -> str:
@@ -326,10 +381,10 @@ def fetch(cfg: dict, p: dict, dst: Path) -> str:
     return seen.read_text(encoding="utf-8").strip() if seen.exists() else ""
 
 
-def part_words(p: dict, at: float, seg0: int) -> tuple[list[dict], int]:
+def part_words(cfg: dict, p: dict, at: float, seg0: int) -> tuple[list[dict], int]:
     """The part's words moved onto the video's timeline (at = where it starts there), each
     transcript segment renumbered after seg0 so lines never run across two parts."""
-    lines = (Path(p["dir"]) / "words.jsonl").read_text(encoding="utf-8").splitlines()
+    lines = (part_dir(cfg, p) / "words.jsonl").read_text(encoding="utf-8").splitlines()
     out, segs = [], {}
     for w in map(json.loads, lines):
         if w["start"] < p["start"] or w["end"] > p["end"]:
@@ -549,11 +604,12 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
                     jsonstate.write(sdir / "story.json", data)
             dst = part_file(work, p, lufs)
             if force or not dst.exists():
+                pdir = part_dir(cfg, p)
                 if p["ours"]:  # our own stream: its source video on the share, read from start
-                    bleeps[dst.name] = clip(cfg, Path(p["dir"]), p, media.source_file(Path(p["dir"])), fonts,
+                    bleeps[dst.name] = clip(cfg, pdir, p, media.source_file(pdir), fonts,
                                             bug, bleeper, dst, label="", seek=True)
                 else:
-                    bleeps[dst.name] = clip(cfg, Path(p["dir"]), p, src, fonts, bug, bleeper, dst, label="")
+                    bleeps[dst.name] = clip(cfg, pdir, p, src, fonts, bug, bleeper, dst, label="")
                 jsonstate.write(work / "bleeps.json", bleeps)
             rendered.append(dst)
         join(rendered, work / "concat.txt", final)
@@ -574,7 +630,7 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
             starts.append(t)
             if not (n and seq[n - 1].get("card") == f"{p['id']}_lead"):
                 marks.append((p, t))
-            w, seg0 = part_words(p, t, seg0)
+            w, seg0 = part_words(cfg, p, t, seg0)
             words += w
         t += dur
     (sdir / "words.jsonl").write_text("".join(json.dumps(w) + "\n" for w in words), encoding="utf-8")
