@@ -36,7 +36,7 @@ The plan waits for an answer where the note was left:
 - **Cancel** drops it; nothing changes, and the item stays in retake until you decide it.
 
 While a plan waits, the item can't be approved: approving would pass the plan over and leave it
-waiting. Apply or cancel the plan first. This holds in the war room (its Approve is greyed out),
+waiting. Apply or cancel the plan first. This holds in the war room (its Approve is dimmed, and a tap says why),
 on Discord, in Clippa chat and with `clippa review approve`. Kitsu itself doesn't know about the plan:
 setting the status to approved there still goes through (#534).
 

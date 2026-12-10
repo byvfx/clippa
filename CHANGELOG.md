@@ -13,7 +13,7 @@ Developing#releases.
 ### 2026-12
 
 - 12-10: An item can't be approved while a retake plan waits on it: approving used to pass the plan
-  over and leave it waiting. Apply or cancel the plan first. The war room greys out Approve and says why,
+  over and leave it waiting. Apply or cancel the plan first. The war room dims Approve, and a tap says why;
   and its plan button now reads **Apply retake** so it isn't mistaken for the item's Approve (#534).
 - 12-09: A story's retake can shorten or drop one of its parts ("make the Denny Love part shorter"):
   the plan sees the story piece by piece (`retake_v5`). A story trim that would change nothing, an

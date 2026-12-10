@@ -264,9 +264,9 @@ let RETAKEN = new Map();  // ref -> its newest retake (STATE.retakes comes newes
 // #534: approving while a retake plan waits would pass it over (the server refuses it too)
 const planWaits = ref => RETAKEN.get(ref)?.result === "proposed";
 const PLAN_WAITS = "A retake plan is waiting on it: apply or cancel the plan first";
-const approveBtn = (ref, title) => planWaits(ref)
-  ? `<button class="btn good" disabled title="${PLAN_WAITS}">${ic("check")}Approve</button>`
-  : `<button class="btn good" data-act="approve" data-ref="${esc(ref)}" title="${title}">${ic("check")}Approve</button>`;
+// still tappable while a plan waits (a disabled button says nothing on a phone): act() says why
+const approveBtn = (ref, title) =>
+  `<button class="btn good${planWaits(ref) ? " waits" : ""}" data-act="approve" data-ref="${esc(ref)}" title="${planWaits(ref) ? PLAN_WAITS : title}">${ic("check")}Approve</button>`;
 function retaken() { RETAKEN = new Map(); for (const h of STATE.retakes || []) { const r = `${h.stream}/${h.key}`; if (!RETAKEN.has(r)) RETAKEN.set(r, h); } }
 function retakeResult(h) {
   if (h.result === "proposed") return retakePlan(h);

@@ -4,6 +4,7 @@
 
 const SENDING = new Set();  // a double tap sends once; a different action or note still goes
 async function act(ref, action, extra = {}) {  // true when done, false when it failed, null for a double tap
+  if (action === "approve" && planWaits(ref)) { toast(PLAN_WAITS + "."); return false; }  // #534: every Approve, compare's too
   const send = JSON.stringify([ref, action, extra]);
   if (SENDING.has(send)) return null;
   SENDING.add(send); BUSY.add(ref); renderQueue();

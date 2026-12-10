@@ -105,7 +105,7 @@ what it did (the Retakes panel before 2026-11-18). A retake note's item leaves t
 and its plan arrives here a minute or so later: the toast says so, with a **Retakes** button, and the
 tab carries a count of the plans waiting for your answer. A retake plan waiting for an answer shows on
 its card and in the open item, with the replies so far: **Apply retake**, **Change it** (asks what it
-should do instead) and **Cancel**. The item's own **Approve** is greyed out until the plan is answered ([Review](Review#retake-plans)). A plan that asks a question shows it in a box above the plan, with
+should do instead) and **Cancel**. The item's own **Approve** is dimmed until the plan is answered, and a tap on it says why ([Review](Review#retake-plans)). A plan that asks a question shows it in a box above the plan, with
 **Answer** (it prompts with the question) in place of Change it ([Review](Review#retake-plans)), and a trim's before/after video
 under it. An item's last retake has **Undo** (it puts back what the retake changed, as a new
 revision), and a rejected item whose reason reads like a fix has **Make it a retake** in its window, in amber in
