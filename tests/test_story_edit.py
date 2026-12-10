@@ -638,3 +638,17 @@ def test_a_two_ended_story_summary_reads_each_numbers_own_way(defaults, tmp_path
     info = {"start": 6.0, "end": 3.0, "moves": {}}
     assert retake.story_summary_agrees("Start 6 s later and end 3 s earlier.", info, 123.0, 114.0)
     assert not retake.story_summary_agrees("Start 6 s earlier and end 3 s earlier.", info, 123.0, 114.0)
+
+
+def test_a_snapped_part_end_stays_inside_the_part(defaults, tmp_path, monkeypatch):
+    """Grok on #546, round 8: P03 ends at 115; 114.5 is in a word (114.2-114.8) whose nearer gap,
+    114.9, is too close to the part's end to cut: the gap before the word is used."""
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    (sdir / "words.jsonl").write_text("".join(
+        f'{{"start": {a}, "end": {b}, "word": "w"}}\n' for a, b in ((113.5, 113.9), (114.2, 114.8), (115.0, 115.4))),
+        encoding="utf-8")
+    out = retake.snap_parts(defaults, sdir, [{"part": "P03", "start_s": None, "end_s": 114.5, "leave_out": False}])
+    assert 113.9 <= out[0]["end_s"] <= 114.2
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0, parts=out)
+    assert words[0].startswith("P03 ends ")

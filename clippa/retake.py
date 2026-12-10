@@ -829,21 +829,45 @@ def story_summary_agrees(summary: str, info: dict, now: float, after: float) -> 
 
 def snap_parts(cfg: dict, sdir: Path, edits: list[dict]) -> list[dict]:
     """A story's part edits with each new start or end at the nearest gap between words of the
-    story's own video (its words.jsonl, on the video's clock), never inside a word."""
+    story's own video (its words.jsonl, on the video's clock), never inside a word. A gap that
+    falls within 0.3 s of the part's own edge, where the edit is refused, gives way to the one on
+    the other side of the word, inside the part (Grok on #546)."""
+    from . import story_edit
     from .transcript import load_words
 
     try:
         words = load_words(sdir)
-    except (OSError, ValueError, KeyError):
+        span = {x["part"]["id"]: (x["t0"], x["t1"]) for x in
+                story_edit.pieces(cfg, sdir, jsonstate.read(sdir / "story.json", {}) or {}) if "part" in x}
+    except (OSError, ValueError, KeyError, ClipperError):
         return edits
     pad, out = cfg["shorts"]["pad_s"], []
     for e in edits:
         e = dict(e)
+        t0, t1 = span.get(e.get("part"), (None, None))
         for k, start in (("start_s", True), ("end_s", False)):
-            if e.get(k) is not None:
-                e[k] = round(nearest_cut(words, float(e[k]), pad, start, float(e[k])), 3)
+            if e.get(k) is None:
+                continue
+            t = float(e[k])
+            v = nearest_cut(words, t, pad, start, t)
+            if t0 is not None and (v <= t0 + 0.3 if start else v >= t1 - 0.3):
+                v = inward_gap(words, t, pad, start, v)
+            e[k] = round(v, 3)
         out.append(e)
     return out
+
+
+def inward_gap(words: list[dict], t: float, pad: float, start: bool, fallback: float) -> float:
+    """The gap on the inner side of the word t is in: after it for a start (the part begins on
+    the next word), before it for an end (the part ends on the word before)."""
+    k = next((i for i, w in enumerate(words) if w["start"] < t < w["end"]), None)
+    if k is None:
+        return fallback
+    if start:
+        nxt = words[k + 1]["start"] if k + 1 < len(words) else None
+        return words[k]["end"] + pad if nxt is None else max(words[k]["end"], min(words[k]["end"] + pad, (words[k]["end"] + nxt) / 2))
+    prev = words[k - 1]["end"] if k > 0 else None
+    return words[k]["start"] - pad if prev is None else min(words[k]["start"], max(words[k]["start"] - pad, (prev + words[k]["start"]) / 2))
 
 
 def settle_story(cfg: dict, sdir: Path, st: dict, p: dict, cant: list[str]) -> list[str]:
