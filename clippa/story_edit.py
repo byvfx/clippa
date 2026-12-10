@@ -724,16 +724,19 @@ def _part_edits(data: dict, seq: list[dict], edits: list[dict], why: dict) -> li
             continue
         start, moved = x["part"]["start"], False
         s, t = e.get("start_s"), e.get("end_s")
-        if s is not None and x["t0"] + 0.3 < s < x["t1"]:
-            p["start"], moved = round(max(p["start"], start + s - x["t0"]), 2), True
-        if t is not None and x["t0"] < t < x["t1"] - 0.3:
-            p["end"], moved = round(min(p["end"], start + t - x["t0"]), 2), True
-        if not moved and (s is not None or t is not None):   # Grok on #546: inside but at an edge isn't "outside"
-            inside = all(v is None or x["t0"] <= v <= x["t1"] for v in (s, t))
-            words.append(f"{p['id']}: " + ("the times asked for are within 0.3 s of where it starts and ends now"
-                                           if inside else "the times asked for aren't inside it")
-                         + f" ({x['t0']:.1f}-{x['t1']:.1f} s in the video), so it stays as it is")
-        elif moved and p["end"] - p["start"] < 3:
+        for which, v, ok in (("start", s, s is not None and x["t0"] + 0.3 < s < x["t1"]),
+                             ("end", t, t is not None and x["t0"] < t < x["t1"] - 0.3)):
+            if v is None:
+                continue
+            if ok:
+                cut = start + v - x["t0"]
+                p[which], moved = round(max(p["start"], cut) if which == "start" else min(p["end"], cut), 2), True
+            else:   # each end said on its own (Grok on #546): one that moved doesn't hide one that can't
+                where = ("within 0.3 s of where it " + ("starts" if which == "start" else "ends") + " now"
+                         if x["t0"] <= v <= x["t1"] else "not inside it")
+                words.append(f"{p['id']}: the new {which} asked for, {v:.1f} s, is {where} "
+                             f"({x['t0']:.1f}-{x['t1']:.1f} s in the video), so its {which} stays")
+        if moved and p["end"] - p["start"] < 3:
             p["use"], why[p["id"]] = False, ": too little of it is left"
     return words
 

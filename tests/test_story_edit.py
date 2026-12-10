@@ -450,7 +450,12 @@ def test_a_part_is_shortened_or_left_out_alone(defaults, tmp_path, monkeypatch):
     assert not data["parts"][1]["use"] and words == ["P02 (Ch 2) left out, with its lead-in card"] and after == 88.0
     data, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
                                           parts=[{"part": "P02", "start_s": 20.0, "end_s": None, "leave_out": False}])
-    assert data == jsonstate.read(sdir / "story.json", {}) and "aren't inside it" in words[0]
+    assert data == jsonstate.read(sdir / "story.json", {}) and "is not inside it" in words[0]
+    # one end moves, the other can't: both said (Grok on #546)
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
+                                       parts=[{"part": "P03", "start_s": 100.0, "end_s": 125.0, "leave_out": False}])
+    assert "P03 starts 15.0 s later in its video" in words
+    assert "P03: the new end asked for, 125.0 s, is not inside it (85.0-115.0 s in the video), so its end stays" in words
 
 
 def test_a_story_plan_that_changes_nothing_has_no_apply(defaults, tmp_path, monkeypatch):
@@ -506,10 +511,12 @@ def test_undo_of_a_part_edit_puts_the_storys_edit_back_when_its_length_barely_mo
     edited = {**kept, "parts": [{**kept["parts"][0], "start": 100.2}, *kept["parts"][1:]]}
     jsonstate.write(sdir / "story.json", edited)   # 0.2 s off P01: the window as it was
     h = {"comment_id": "n1", "summary": "P01 starts later", "plan": {"story_parts": [{"part": "P01"}]},
-         "before": {"window": [0.0, 123.0], "story": "review/before/s00.r1.story.json"}}
+         "before": {"window": [0.0, 123.0], "story": "review/before/s00.r1.story.json",
+                    "thumb": {"key": "segments/s00_x", "entry": {"text": "HAND PICKED"}}, "cover": "review/before/c.jpg"}}
     p, words = retake.undo_plan(sdir, st, h)
     assert p["story_restore"] == "review/before/s00.r1.story.json" and p["window"] == [0.0, 123.0]
     assert retake.has_edits(p) and "The story's edit back as it was" in words
+    assert p["cover_restore"]["file"] == "review/before/c.jpg" and "The cover as it was" in words   # Grok on #546
     jsonstate.write(sdir / "story.json", kept)   # already as it was: nothing to put back
     p, words = retake.undo_plan(sdir, st, h)
     assert "story_restore" not in p
@@ -538,7 +545,7 @@ def test_a_part_edit_stands_beside_a_trim_that_is_the_cut_as_it_is(defaults, tmp
     assert p["story_parts"] == edit and p["unsupported"] == "Not the trim: under 3 s."
     data, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
                                           parts=[{"part": "P03", "start_s": None, "end_s": 114.8, "leave_out": False}])
-    assert "within 0.3 s of where it starts and ends now" in words[0]
+    assert "within 0.3 s of where it ends now" in words[0]
 
 
 def test_a_trim_and_a_part_edit_on_one_end_say_where_it_ends_up(defaults, tmp_path, monkeypatch):

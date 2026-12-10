@@ -1580,7 +1580,8 @@ def undo_plan(sdir: Path, st: dict, h: dict) -> tuple[dict, list[str]]:
             out["thumbnail"] = {"redo": False, "guidance": "", "text": old, "clip": ct["clip"]}
             words.append(f"Cover words back to {old}")
         return out, words
-    if (th.get("redo") or p.get("trim")) and b.get("thumb") and b.get("cover"):
+    # a story's part edit is a re-cut too, and re-picks its cover (Grok on #546)
+    if (th.get("redo") or p.get("trim") or p.get("story_parts")) and b.get("thumb") and b.get("cover"):
         out["cover_restore"] = {**b["thumb"], "file": b["cover"]}
         words.append("The cover as it was")
     if th.get("text") and b.get("thumb_text"):
