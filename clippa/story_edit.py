@@ -659,40 +659,57 @@ def trim_edit(cfg: dict, sdir: Path, a: float, b: float, parts: list[dict] | Non
 
 def trim_plan(cfg: dict, sdir: Path, a: float, b: float,
               parts: list[dict] | None = None) -> tuple[dict, list[str], tuple[float, float]]:
-    """trim_edit, and the video's length (seconds) now and after the edit."""
+    """trim_edit, and the video's length (seconds) now and after the edit. Each part's line is
+    written from where it ends up (Grok on #546): a trim and a part edit can both move one end."""
     old = jsonstate.read(sdir / "story.json", {}) or {}
     data = copy.deepcopy(old)
     if not data.get("parts"):
         raise ClipperError(f"{sdir.name}: no story.json")
     seq = pieces(cfg, sdir, old)   # the edit as it is: its parts stay unchanged while data's move
-    words = []
-    for x in seq:
+    by_id = {q["id"]: q for q in data["parts"]}
+    notes, why = {}, {}   # a card's words by its place; why a part was left out
+    for i, x in enumerate(seq):
         if x["t1"] <= a + 0.05 or x["t0"] >= b - 0.05:
-            words.append(_drop(data, x))
+            if "part" in x:
+                by_id[x["part"]["id"]]["use"] = False
+            else:
+                notes[i] = [_drop(data, x)]
         elif "part" in x:
-            p = next(q for q in data["parts"] if q["id"] == x["part"]["id"])
-            start, said = p["start"], []
+            p, start = by_id[x["part"]["id"]], x["part"]["start"]
             if a > x["t0"] + 0.3:
                 p["start"] = round(start + a - x["t0"], 2)
-                said.append(f"{p['id']} starts {a - x['t0']:.1f} s later in its video")
             if b < x["t1"] - 0.3:
                 p["end"] = round(start + b - x["t0"], 2)
-                said.append(f"{p['id']} ends {x['t1'] - b:.1f} s earlier in its video")
-            if said and p["end"] - p["start"] < 3:
-                p["use"] = False
-                said = [f"{p['id']} ({p['chapter']}) left out: too little of it is left"]
-            words += said
+            if (a > x["t0"] + 0.3 or b < x["t1"] - 0.3) and p["end"] - p["start"] < 3:
+                p["use"], why[p["id"]] = False, ": too little of it is left"
         elif a > x["t0"] + 0.3 or b < x["t1"] - 0.3:
-            words.append(f"The {'start' if a > x['t0'] + 0.3 else 'end'} lands in a card ({x['card']}): it stays whole")
-    words += _part_edits(data, seq, parts or [])
+            notes[i] = [f"The {'start' if a > x['t0'] + 0.3 else 'end'} lands in a card ({x['card']}): it stays whole"]
+    extra = _part_edits(data, seq, parts or [], why)
+    words = []
+    for i, x in enumerate(seq):
+        words += _part_words(x["part"], by_id[x["part"]["id"]], why) if "part" in x else notes.get(i, [])
+    words += extra
     if not any(p["use"] for p in data["parts"]):
         raise ClipperError("the trim would leave no part of the story")
     return data, words, (seq[-1]["t1"] if seq else 0.0, _length(data, seq))
 
 
-def _part_edits(data: dict, seq: list[dict], edits: list[dict]) -> list[str]:
+def _part_words(was: dict, p: dict, why: dict) -> list[str]:
+    """A part's change in words, from where it was and where it ends up."""
+    if was["use"] and not p["use"]:
+        return [f"{p['id']} ({p['chapter']}) left out{why.get(p['id'], '')}"]
+    out = []
+    if p["start"] - was["start"] >= 0.05:
+        out.append(f"{p['id']} starts {p['start'] - was['start']:.1f} s later in its video")
+    if was["end"] - p["end"] >= 0.05:
+        out.append(f"{p['id']} ends {was['end'] - p['end']:.1f} s earlier in its video")
+    return out
+
+
+def _part_edits(data: dict, seq: list[dict], edits: list[dict], why: dict) -> list[str]:
     """#545: a part shortened at either end, or left out (its lead-in card with it), by the
-    plan's story_parts; the times are on the video's clock, inside that part."""
+    plan's story_parts, set in data; the times are on the video's clock, inside that part.
+    Its words are the part's own (_part_words); these are only what couldn't be done."""
     words = []
     for e in edits:
         x = next((y for y in seq if "part" in y and y["part"]["id"] == e.get("part")), None)
@@ -703,26 +720,21 @@ def _part_edits(data: dict, seq: list[dict], edits: list[dict]) -> list[str]:
         if not p["use"]:
             continue   # the trim left it out already
         if e.get("leave_out"):
-            p["use"] = False
-            words.append(f"{p['id']} ({p['chapter']}) left out, with its lead-in card")
+            p["use"], why[p["id"]] = False, ", with its lead-in card"
             continue
-        start, said = x["part"]["start"], []
+        start, moved = x["part"]["start"], False
         s, t = e.get("start_s"), e.get("end_s")
         if s is not None and x["t0"] + 0.3 < s < x["t1"]:
-            p["start"] = round(max(p["start"], start + s - x["t0"]), 2)
-            said.append(f"{p['id']} starts {s - x['t0']:.1f} s later in its video")
+            p["start"], moved = round(max(p["start"], start + s - x["t0"]), 2), True
         if t is not None and x["t0"] < t < x["t1"] - 0.3:
-            p["end"] = round(min(p["end"], start + t - x["t0"]), 2)
-            said.append(f"{p['id']} ends {x['t1'] - t:.1f} s earlier in its video")
-        if not said and (s is not None or t is not None):   # Grok on #546: inside but at an edge isn't "outside"
+            p["end"], moved = round(min(p["end"], start + t - x["t0"]), 2), True
+        if not moved and (s is not None or t is not None):   # Grok on #546: inside but at an edge isn't "outside"
             inside = all(v is None or x["t0"] <= v <= x["t1"] for v in (s, t))
             words.append(f"{p['id']}: " + ("the times asked for are within 0.3 s of where it starts and ends now"
                                            if inside else "the times asked for aren't inside it")
                          + f" ({x['t0']:.1f}-{x['t1']:.1f} s in the video), so it stays as it is")
-        elif said and p["end"] - p["start"] < 3:
-            p["use"] = False
-            said = [f"{p['id']} ({p['chapter']}) left out: too little of it is left"]
-        words += said
+        elif moved and p["end"] - p["start"] < 3:
+            p["use"], why[p["id"]] = False, ": too little of it is left"
     return words
 
 

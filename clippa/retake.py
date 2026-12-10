@@ -795,6 +795,27 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
     return lines
 
 
+def story_summary_agrees(summary: str, old: dict, data: dict, now: float, after: float) -> bool:
+    """#545: whether each number of seconds in a story plan's summary is something the edit
+    makes: how far a part's start or end moves, a part it leaves out, the length change, or the
+    length before or after (within 0.75 s or 15%)."""
+    was = {q["id"]: q for q in old.get("parts", [])}
+    moves = [now - after]
+    for q in data.get("parts", []):
+        w = was.get(q["id"])
+        if not w:
+            continue
+        if w["use"] and not q["use"]:
+            moves.append(w["end"] - w["start"])
+        moves += [q["start"] - w["start"], w["end"] - q["end"]]
+    moves = [m for m in moves if m >= 0.3]
+    for m in SECONDS.finditer(summary):
+        n = float(m.group(1))
+        if not (any(abs(n - d) <= max(0.75, 0.15 * d) for d in moves) or abs(n - now) <= 1.0 or abs(n - after) <= 1.0):
+            return False
+    return True
+
+
 def settle_story(cfg: dict, sdir: Path, st: dict, p: dict, cant: list[str]) -> list[str]:
     """#545: a story's trim and part edits as story_edit.trim_plan makes them: its lines, the
     new length from the edit itself, and no edit at all when it would change nothing (an end
@@ -830,6 +851,8 @@ def settle_story(cfg: dict, sdir: Path, st: dict, p: dict, cant: list[str]) -> l
                     + ("; ".join(words) or "the times asked for move nothing") + ").")
         return []
     p["window"] = list(win)
+    if not story_summary_agrees(p.get("summary") or "", jsonstate.read(sdir / "story.json", {}) or {}, data, now, after):
+        p["summary_dropped"], p["summary"] = p.get("summary"), ""   # Grok on #546: as summary_agrees does
     out = list(words)
     if abs(after - now) >= 0.5:
         out.append(f"Runs {length(after)} instead of {length(now)}")

@@ -539,3 +539,34 @@ def test_a_part_edit_stands_beside_a_trim_that_is_the_cut_as_it_is(defaults, tmp
     data, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 123.0,
                                           parts=[{"part": "P03", "start_s": None, "end_s": 114.8, "leave_out": False}])
     assert "within 0.3 s of where it starts and ends now" in words[0]
+
+
+def test_a_trim_and_a_part_edit_on_one_end_say_where_it_ends_up(defaults, tmp_path, monkeypatch):
+    """Grok on #546: one line for the part, from its end as cut, whichever moved it further."""
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    # P03 85-115 in the video, 300-330 in its own: a trim to 100 and a part edit to 90
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 100.0,
+                                       parts=[{"part": "P03", "start_s": None, "end_s": 90.0, "leave_out": False}])
+    assert "P03 ends 25.0 s earlier in its video" in words and "P03 ends 15.0 s earlier in its video" not in words
+    _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 100.0,
+                                       parts=[{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}])
+    assert "P03 ends 15.0 s earlier in its video" in words and "P03 ends 3.0 s earlier in its video" not in words
+
+
+def test_a_story_summary_whose_seconds_the_edit_doesnt_make_is_dropped(defaults, tmp_path, monkeypatch):
+    from clippa import retake
+    sdir = trimmed_story(tmp_path, defaults, monkeypatch)
+    st = {"kind": "segment", "id": "s00", "file": "segments/s00_x.mp4"}
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s00", "file": "s00_x.mp4", "start_s": 0.0,
+                                                           "end_s": 123.0}], "compilations": []})
+    monkeypatch.setattr(retake, "snap_trim", lambda cfg, sdir, st, trim: (trim["start_s"], trim["end_s"]))
+    base = {"layout": None, "title": None, "description": None, "hashtags": None, "thumbnail": None,
+            "unsupported": None, "question": None, "story_parts": None}
+    # a trim to 110 drops the closing card and 5 s of P03: 13 s shorter, not 3
+    p = {**base, "summary": "End 3 s earlier.", "trim": {"start_s": 0.0, "end_s": 110.0}}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["summary"] == "" and p["summary_dropped"] == "End 3 s earlier."
+    p = {**base, "summary": "Shorten P03 by 3 s.", "trim": None,
+         "story_parts": [{"part": "P03", "start_s": None, "end_s": 112.0, "leave_out": False}]}
+    retake.settle_plan(defaults, sdir, st, {"uploaded": False}, p)
+    assert p["summary"] == "Shorten P03 by 3 s."
