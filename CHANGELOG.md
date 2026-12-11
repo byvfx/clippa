@@ -12,6 +12,9 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-10: An item can't be approved while a retake plan waits on it: approving used to pass the plan
+  over and leave it waiting. Apply or cancel the plan first. The war room dims Approve, and a tap says why,
+  and its plan button now reads **Apply retake** so it isn't mistaken for the item's Approve (#534).
 - 12-10: A story planned on one machine now cuts on another: each part keeps its folder relative to
   `[paths] archive` or `[paths] streams`, and an older story's `C:\clipper\...` path is found under
   this machine's folder instead of failing with "No such file" (#544).

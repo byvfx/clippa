@@ -261,7 +261,22 @@ function renderStreams() {
 
 // Retakes is a queue tab: the items with a retake, newest first, each with its last note and result.
 let RETAKEN = new Map();  // ref -> its newest retake (STATE.retakes comes newest first)
-function retaken() { RETAKEN = new Map(); for (const h of STATE.retakes || []) { const r = `${h.stream}/${h.key}`; if (!RETAKEN.has(r)) RETAKEN.set(r, h); } }
+// #534: approving while a retake plan waits would pass it over (the server refuses it too)
+// any of its retakes, not only the newest: a music change can queue one after a plan that still waits
+const planWaits = ref => WAITING.has(ref);
+const PLAN_WAITS = "A retake plan is waiting on it: apply or cancel the plan first";
+// still tappable while a plan waits (a disabled button says nothing on a phone): act() says why
+const approveBtn = (ref, title) =>
+  `<button class="btn good${planWaits(ref) ? " waits" : ""}" data-act="approve" data-ref="${esc(ref)}" title="${planWaits(ref) ? PLAN_WAITS : title}">${ic("check")}Approve</button>`;
+let WAITING = new Set();  // refs with a retake plan waiting for an answer (#534)
+function retaken() {
+  RETAKEN = new Map(); WAITING = new Set();
+  for (const h of STATE.retakes || []) {
+    const r = `${h.stream}/${h.key}`;
+    if (!RETAKEN.has(r)) RETAKEN.set(r, h);
+    if (h.result === "proposed") WAITING.add(r);
+  }
+}
 function retakeResult(h) {
   if (h.result === "proposed") return retakePlan(h);
   if (h.result === "replan") return `<div class="r-busy">Planning it again…</div>`;
@@ -290,7 +305,7 @@ function retakePlan(h) {
     ${h.preview_url ? `<video class="rprev" src="${esc(h.preview_url)}" controls preload="none" playsinline title="Each end the trim moves, before and after"></video>` : ""}
     ${h.error ? `<div class="r-error">${ic("close")}${esc(h.error)}</div>` : ""}
     ${discordLink(h, "This plan on Discord")}
-    <div class="row">${h.can_apply ? `<button class="btn good" data-rt="apply" data-ref="${ref}" title="Make this plan; the item goes back for review">${ic("check")}Apply</button>` : ""}
+    <div class="row">${h.can_apply ? `<button class="btn good" data-rt="apply" data-ref="${ref}" title="Make this plan; the item goes back for review">${ic("check")}Apply retake</button>` : ""}
       ${q ? `<button class="btn warn" data-rt="change" data-q="${esc(q)}" data-ref="${ref}" title="Answer its question; it plans again with your answer (a model call)">${ic("said")}Answer</button>`
         : `<button class="btn" data-rt="change" data-ref="${ref}" title="Say what it should do instead; it plans again (a model call)">${ic("edit")}Change it</button>`}
       <button class="btn bad" data-rt="cancel" data-ref="${ref}" title="Drop the plan; nothing changes">${ic("close")}Cancel</button></div></div>`;
@@ -504,7 +519,7 @@ function card(i) {
     </div>
     <div class="acts">
       <label class="pickl" title="Select (shift-click: a range)"><input type="checkbox" aria-label="Select" data-pick="${esc(i.ref)}" ${PICK.has(i.ref) ? "checked" : ""}></label>
-      ${i.decision !== "approved" ? `<button class="btn good" data-act="approve" data-ref="${esc(i.ref)}" title="Approve (A)">${ic("check")}Approve</button>` : ""}${REOPENS(i.decision) ? `<button class="btn" data-act="reopen" data-ref="${esc(i.ref)}" title="Reopen: back to waiting for review (U)">${ic("reopen")}Reopen</button>` : ""}
+      ${i.decision !== "approved" ? approveBtn(i.ref, "Approve (A)") : ""}${REOPENS(i.decision) ? `<button class="btn" data-act="reopen" data-ref="${esc(i.ref)}" title="Reopen: back to waiting for review (U)">${ic("reopen")}Reopen</button>` : ""}
       <button class="btn warn" data-act="changes" data-ref="${esc(i.ref)}" title="A retake note (C)">${ic("edit")}Changes</button>
       <button class="btn bad" data-act="reject" data-ref="${esc(i.ref)}" title="Reject (R)" aria-label="Reject">${ic("close")}</button>
     </div></div>`;

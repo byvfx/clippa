@@ -129,6 +129,7 @@ kbd { font: 500 10.5px var(--mono); padding: 1px 5px; border-radius: 4px; border
 .btn:hover { border-color: var(--btn-hover); background: var(--raise); }
 .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 .btn.good { background: var(--good-bg); border-color: var(--good-line); color: var(--good-ink); }
+.btn.good.waits { opacity: .5; }   /* #534: a retake plan waits; a tap says why */
 .btn.bad { background: var(--bad-bg); border-color: var(--bad-line); color: var(--bad-ink); }
 .btn.warn { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-ink); }
 .btn:disabled { opacity: .5; cursor: default; }
