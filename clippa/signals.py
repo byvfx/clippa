@@ -48,7 +48,8 @@ def load_chat(stream_dir: Path, meta: dict, n: int) -> tuple[list[dict], np.ndar
     for f in files:
         if f is not full:
             a = int(f.stem) - t0
-            covered[max(0, int(a)):min(n, math.ceil(a + CHAT_CHUNK_S))] = True
+            if a + CHAT_CHUNK_S > 0:   # a part wholly before the start covers nothing (not [0:-k])
+                covered[max(0, int(a)):min(n, math.ceil(a + CHAT_CHUNK_S))] = True
         for line in f.read_text(encoding="utf-8").splitlines():
             m = json.loads(line)
             if f is not full or "t" not in m:

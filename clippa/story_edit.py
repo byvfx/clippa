@@ -172,7 +172,9 @@ def plan(cfg: dict, slug: str, force: bool = False, claude=None) -> dict:
         return cats[m["subject"]].get(m["item"]) or {"id": m["item"]}
 
     # a source struck in dossier.json is out of the edit too: its moments aren't offered
-    struck = {x["key"] for x in dj.get("sources", []) if x.get("struck") and x.get("key")}
+    # (and one struck before, no longer listed: dossier.json's own `struck` list keeps it)
+    listed = {x["key"]: bool(x.get("struck")) for x in dj.get("sources", []) if x.get("key")}
+    struck = {k for k, v in listed.items() if v} | {k for k in dj.get("struck", []) if k not in listed}
     kept = [m for m in moments if item_of(m).get("key") not in struck]
     if len(kept) < len(moments):
         print(f"  {len(moments) - len(kept)} moments left out: their source is struck in dossier.json")
@@ -580,7 +582,10 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
     final = sdir / "segments" / f"s00_{file_slug(slug)}.mp4"   # one name, whatever the topic
     retire(sdir, final.stem)
     old = jsonstate.read(final.with_suffix(".json"), {}) or {}
-    same = final.exists() and old.get("signature") == sig and not force
+    # every piece still on disk too: a part renamed by hand (its id is in its file's name, not
+    # the signature) has no render under its new name, so the cut is made again
+    pieces = [work / f"{x['card']}.mp4" if "card" in x else part_file(work, x["part"], lufs) for x in seq]
+    same = final.exists() and old.get("signature") == sig and not force and all(f.exists() for f in pieces)
     bleeps = jsonstate.read(work / "bleeps.json", {}) or {}   # by part render, kept or new
     if same:
         print(f"{final.name}: the edit is unchanged, video kept (--force re-cuts)")
