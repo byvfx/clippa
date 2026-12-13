@@ -793,7 +793,9 @@ def start_job(cfg: dict, card: dict) -> tuple[str, bool]:
             return f"A {card['tool']} job is running already; ask again when it's done.", False
         job = {"id": _id("j"), "tool": card["tool"], "argv": argv, "card": card["id"],
                "started_at": now_iso(), "state": "running", "host": socket.gethostname(), "boot": BOOT}
-        chat["jobs"] = [*chat["jobs"][-30:], job]
+        # the last 30, and any older one still running: its end must find it to report
+        chat["jobs"] = [*(j for j in chat["jobs"][:-30] if j.get("state") == "running"),
+                        *chat["jobs"][-30:], job]
     th = threading.Thread(target=_run_job, args=(cfg, job, [*clipper_cmd(cfg), *argv]),
                           name=f"chat-{job['id']}", daemon=True)
     _JOBS[job["id"]] = th
@@ -864,11 +866,12 @@ def state(cfg: dict, since: str = "") -> dict:
     """The page's poll: the messages after `since`. A topic gone quiet ends here, so its cards
     turn grey without a message being sent."""
     if not _CHECKED["lost"]:
-        _CHECKED["lost"] = True
         try:
             lost_jobs(cfg)
+            _CHECKED["lost"] = True   # only once it worked: a share hiccup tries again next poll
         except (OSError, TimeoutError) as e:
             log.warning(f"chat: lost jobs not checked ({e})")
+
     chat = load(cfg)
     t = current_topic(chat)
     if t and quiet(chat, t, cfg["chat"]["quiet_hours"], datetime.now(UTC)):

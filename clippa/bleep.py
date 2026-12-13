@@ -26,6 +26,15 @@ class Bleeper:
         pats = list(bc["patterns"]) + (list(bc.get("profanity_patterns") or [])
                                        if bc.get("profanity") else [])
         self.rx = re.compile("|".join(f"(?:{p})" for p in pats), re.IGNORECASE) if pats else None
+        self.patterns = pats
+
+    @property
+    def policy(self) -> dict | None:
+        """What a cut's audio depends on (None when off): a pick cut under another one is redone."""
+        if not self.on:
+            return None
+        return {"mode": self.mode, "pad_s": self.pad, "tone_hz": self.freq, "tone_level": self.level,
+                "patterns": self.patterns}
 
     @property
     def on(self) -> bool:

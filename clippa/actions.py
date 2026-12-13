@@ -42,7 +42,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import jsonstate, review, review_check
-from .config import base, for_stream, stream_dir
+from .config import base, for_stream, show_args, stream_dir
 from .errors import ClipperError
 from .schedule import truthy
 from .states import Decision
@@ -99,10 +99,11 @@ def resolve(cfg: dict, ref: str, stream: str | None = None) -> Item:
 
 def _comment(gazu, item: Item, status_short: str | None, text: str) -> dict:
     """The comment, as Kitsu made it."""
+    status = gazu.task.get_task_status_by_short_name(status_short) if status_short else None
+    # read the task last: a column-only note keeps the status Kitsu has right now (Kitsu wants
+    # one on every comment), not one read a call earlier that a reviewer may have changed since
     task = gazu.task.get_task(item.state["task_id"])
-    status = (gazu.task.get_task_status_by_short_name(status_short) if status_short
-              else gazu.task.get_task_status(task["task_status_id"]))
-    return gazu.task.add_comment(task, status, text)
+    return gazu.task.add_comment(task, status or {"id": task["task_status_id"]}, text)
 
 
 def _set_columns(gazu, cfg: dict, item: Item, values: dict[str, str]) -> None:
@@ -505,7 +506,10 @@ def _asked_resplit(sdir: Path, sid: str, who: str) -> dict | None:
             again = False
         if again:
             return old
-        data[sid] = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "who": who}
+        # to the microsecond, as the mtime it is compared with: a press within a second after
+        # `clippa segments` rewrote the file would otherwise count as one from before it
+        data[sid] = {"at": datetime.now(UTC).isoformat(), "who": who}
+
     return None
 
 
@@ -624,7 +628,7 @@ def clipper_cmd(cfg: dict) -> list[str]:
     cmd = [sys.executable, "-m", "clippa.cli"]
     if base(cfg).get("_file"):
         cmd += ["--config", str(base(cfg)["_file"])]
-    return cmd
+    return cmd + show_args(cfg)   # a --show pin carries over, as cut's and the worker's do
 
 
 # ---------- reading ----------
@@ -830,7 +834,7 @@ def status(cfg: dict, sync: bool = False, links: bool = True, now: datetime | No
         streams.append(stream_counts(cfg, d, links=links, now=now))
     data = jsonstate.read(cfg["paths"]["schedule"], {}) or {}
     tz = ZoneInfo(cfg["schedule"]["timezone"])
-    now = datetime.now(tz)
+    now = (now or datetime.now(UTC)).astimezone(tz)   # a caller's now (a test) for the schedule too
     upcoming = [e for e in data.get("entries", [])
                 if now <= datetime.fromisoformat(e["publish_at"]) <= now + timedelta(days=7)]
     return {"streams": streams, "generated_at": data.get("generated_at"),

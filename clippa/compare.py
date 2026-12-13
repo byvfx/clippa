@@ -293,6 +293,11 @@ def compare_score(sdir: Path, cfg: dict, model: str, which: str = "a", budget: f
     windows, missing = score_windows(sdir, cfg, base_version, base_a) if "a" in which else ([], [])
     if missing:
         notes.append(f"{len(missing)} window(s) not rebuilt, left out: {', '.join(missing[:8])}")
+        # left out of the scoring on both sides too: the candidate never saw them, so a baseline
+        # pick or a review decision there would count against it
+        base_picks = [p for p in base_picks if p["id"] not in set(missing)]
+        hand = hand | set(missing)   # (out of the review totals below)
+
     base_kept = [r for r in base_a if r["status"] == "kept"]
     cached = sdir / f"summary_{base_version}.json"
     summary_model = "" if cached.exists() else base_a_model

@@ -256,10 +256,21 @@ def backfill(cfg: dict, dry_run: bool = False) -> int:
         ts = datetime.fromtimestamp(p.stat().st_mtime, UTC).isoformat(timespec="seconds")
         if bid in have or ts >= live:
             continue
-        print(f"  {ts[:10]} {stage:<9} {stream or sid:<28} ${usd:.2f}")
-        if dry_run or record(path, {"id": bid, "ts": ts, "kind": "llm", "provider": "anthropic", "model": "",
-                                    "stage": stage, "stream": stream, "usd": round(usd, 4),
-                                    "estimated": True, "backfill": True}):
+        if dry_run:
+            print(f"  {ts[:10]} {stage:<9} {stream or sid:<28} ${usd:.2f}")
             added += 1
+            continue
+        from . import jsonstate
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with jsonstate.locked(path):   # re-read under the ledger's lock: a second backfill at once
+            if any(r.get("id") == bid for r in read(path)):   # may have written this one
+                continue
+            print(f"  {ts[:10]} {stage:<9} {stream or sid:<28} ${usd:.2f}")
+            if record(path, {"id": bid, "ts": ts, "kind": "llm", "provider": "anthropic", "model": "",
+                             "stage": stage, "stream": stream, "usd": round(usd, 4),
+                             "estimated": True, "backfill": True}):
+                added += 1
+
     print(f"{added} earlier costs {'would be ' if dry_run else ''}added to {path}")
     return added
