@@ -621,3 +621,85 @@ def test_a_failed_story_render_keeps_the_old_video(story, monkeypatch):   # #9
         story_edit.cut(cfg, slug, force=True, review=False)
     work = story_edit.stream_dir(cfg, slug) / "work"
     assert all(f.read_bytes() == b"part" for f in work.glob("P0*.mp4") if ".rendering" not in f.name)
+
+
+# ---------- receipts ----------
+
+@pytest.fixture
+def receipts_find(defaults, tmp_path, monkeypatch):
+    """receipts.find with the model, the archive and the transcript faked: (run, answers)."""
+    from clippa import archive_index, llm, prompts, receipts, transcript
+
+    sdir = tmp_path / "kick-1"
+    sdir.mkdir()
+    jsonstate.write(sdir / "segments.json", {"segments": [{"id": "s01", "title": "T", "start_s": 0, "end_s": 60}]})
+    defaults["receipts"].update(subject="jer", maybe=False, per_story=2)
+    got = {"out": None, "hits": {}}
+    monkeypatch.setattr(receipts, "for_stream", lambda c, d: c)
+    monkeypatch.setattr(receipts, "subject_dir", lambda cfg, s: tmp_path / "archive")
+    monkeypatch.setattr(receipts, "clip_bounds", lambda idir, start, quote, rc: (start, start + 20, True))
+    monkeypatch.setattr(transcript, "load_words", lambda d: [])
+    monkeypatch.setattr(prompts, "Prompts", lambda cfg: SimpleNamespace(vars={}, get=lambda name: name))
+    monkeypatch.setattr(llm, "Claude", lambda cfg: SimpleNamespace(cost=0.0, json_call=lambda *a, **k: (got["out"], {})))
+    monkeypatch.setattr(llm, "preflight", lambda c, m: None)
+    monkeypatch.setattr(archive_index, "quiet_http", lambda: None)
+    monkeypatch.setattr(archive_index, "answer", lambda cfg, subj, q, *a: got["hits"][q])
+    return lambda: receipts.find(sdir, defaults, only=["s01"]), got, sdir
+
+
+def test_a_refused_receipts_search_leaves_the_edit_alone(receipts_find):   # #86
+    run, got, sdir = receipts_find
+    (sdir / "receipts").mkdir()
+    jsonstate.write(sdir / "receipts" / "receipts.json", {"hand": "edited"})
+    with pytest.raises(ClipperError, match="refused"):
+        run()
+    assert jsonstate.load(sdir / "receipts" / "receipts.json") == {"hand": "edited"}
+    assert [p.name for p in (sdir / "receipts").iterdir()] == ["receipts.json"]
+
+
+def test_a_weak_hit_leaves_its_moment_to_a_later_story(receipts_find):   # #87
+    run, got, sdir = receipts_find
+    hit = {"item": "yt-a", "start": 100.0, "date": "2020-01-01", "channel": "c", "title": "t",
+           "url": "https://www.youtube.com/watch?v=a", "source": "youtube", "quote": "q", "why": "w"}
+    got["out"] = {"stories": [{"story": s, "question": s, "now": "n", "before": "", "segments": ["s01"]}
+                              for s in ("one", "two")]}
+    got["hits"] = {"one": [{**hit, "fit": "weak"}], "two": [{**hit, "fit": "strong"}]}
+    run()
+    stories = jsonstate.load(sdir / "receipts" / "receipts.json")["stories"]
+    assert [r["use"] for r in stories[0]["receipts"]] == [False]
+    assert [r["use"] for r in stories[1]["receipts"]] == [True]
+
+
+def receipt_data(start=120.0):
+    return {"subject": "jer", "show": "Kino", "title": "jer receipts: one", "description": "Intro.",
+            "stories": [{"id": "r1", "use": True, "story": "one", "now": "now",
+                         "receipts": [{"id": "r1a", "use": True, "date": "2020-01-01", "channel": "c", "title": "t",
+                                       "url": "https://www.youtube.com/watch?v=a", "source": "youtube",
+                                       "start": start, "end": start + 20, "link": "https://www.youtube.com/watch?v=a&t=20s"}]}]}
+
+
+def test_a_receipt_link_follows_a_hand_trim():   # #88
+    from clippa import receipts
+
+    assert "watch?v=a&t=120s" in receipts.describe(receipt_data(), [])
+
+
+def test_the_upload_describes_receipts_json_as_it_is_now(defaults, tmp_path, monkeypatch):   # #89, #90
+    from clippa import receipts, youtube
+
+    sdir = tmp_path / "kick-1"
+    (sdir / "receipts").mkdir(parents=True)
+    (sdir / "receipts" / "receipts.mp4").write_bytes(b"v")
+    (sdir / "receipts" / "description.txt").write_text("title\n\nOld words.", encoding="utf-8")
+    data = {**receipt_data(), "description": "New words, the hosts said.",
+            "cut_at": "2000-01-01T00:00:00+00:00", "chapters": [[0.0, "one"]]}
+    receipts.save(sdir, data)
+    sent = {}
+    monkeypatch.setattr(receipts, "for_stream", lambda c, d: c)
+    monkeypatch.setattr(youtube, "service", lambda paths: None)
+    monkeypatch.setattr(youtube, "upload_video", lambda svc, f, body, notify: sent.update(body) or "vid")
+    lines = []
+    monkeypatch.setattr("builtins.print", lambda *a, **k: lines.append(" ".join(map(str, a))))
+    receipts.upload(sdir, defaults)
+    assert sent["snippet"]["description"].startswith("New words")
+    assert any("say host(s)" in x for x in lines)
