@@ -20,10 +20,16 @@ for a in "$@"; do
     esac
 done
 if [ -z "$WEEK$DEEP" ]; then
-    [ "$(date +%u)" = "${AUDIT_WEEKDAY-7}" ] && WEEK=1
-    [ "$(date +%-d)" = "${AUDIT_MONTHDAY-1}" ] && DEEP=1
+    # The day entrypoint.sh saw before the checkup (AUDIT_ON_*), not after it: a checkup that
+    # runs past midnight mustn't move the audit off its day.
+    [ "${AUDIT_ON_WEEKDAY:-$(date +%u)}" = "${AUDIT_WEEKDAY-7}" ] && WEEK=1
+    [ "${AUDIT_ON_MONTHDAY:-$(date +%-d)}" = "${AUDIT_MONTHDAY-1}" ] && DEEP=1
 fi
 [ -n "$WEEK$DEEP" ] || exit 0
+# The checkup's lock, waited for: the worktree below is checkup.sh's, and the /tmp/audit-* files
+# are this run's alone (a hand run during the scheduled one waits its turn).
+exec 9>/tmp/checkup.lock
+flock 9
 
 REF=${CHECKUP_REF:-main}
 WT=${CHECKUP_WORKTREE:-$HOME/checkup-src}
@@ -35,6 +41,7 @@ dm() {  # the DM: stdin
 
 if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
     git -C /app worktree prune
+    git -C /app fetch -q origin "$REF" || true   # a CHECKUP_REF new since /app's last fetch has no origin/ ref yet
     git -C /app worktree add -q --detach "$WT" "origin/$REF" || { echo "can't make $WT" >&2; exit 1; }
 fi
 git -C "$WT" fetch -q origin "$REF" && git -C "$WT" checkout -q --detach FETCH_HEAD \

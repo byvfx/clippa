@@ -17,7 +17,8 @@ fi
 if [ ! -d /app/.git ]; then
     REPO=${CLIPPA_REPO:-${CLIPPER_REPO:-}}
     [ -n "$REPO" ] || { echo "CLIPPA_REPO is empty: set it in deploy/agent/env.local" >&2; exit 1; }
-    echo "cloning $REPO into /app"
+    # shown without any user:token@ a URL may carry
+    echo "cloning $(printf '%s' "$REPO" | sed -E 's#^([a-z+]+://)[^/@]*@#\1#') into /app"
     GIT_TERMINAL_PROMPT=0 git clone "$REPO" /app \
         || { echo "clone failed: a private repo needs GH_TOKEN in deploy/agent/env.local" >&2; exit 1; }
 fi
@@ -49,11 +50,18 @@ if [ -z "${CHECKUP_AT:-}" ]; then
 fi
 
 echo "clippa-agent checkup at $CHECKUP_AT"
+case "$CHECKUP_AT" in
+    [0-9]:[0-5][0-9]|[01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;;
+    *) echo "CHECKUP_AT=$CHECKUP_AT isn't HH:MM: idle" >&2; while :; do sleep 3600; done ;;
+esac
 while :; do
     now=$(date +%s)
-    next=$(date -d "today $CHECKUP_AT" +%s) || { echo "CHECKUP_AT=$CHECKUP_AT isn't HH:MM: idle" >&2; while :; do sleep 3600; done; }
-    [ "$next" -gt "$now" ] || next=$(date -d "tomorrow $CHECKUP_AT" +%s)
+    # A time the clock skips that night (the spring DST change) doesn't parse: try again in an hour
+    next=$(date -d "today $CHECKUP_AT" +%s) || { sleep 3600; continue; }
+    [ "$next" -gt "$now" ] || next=$(date -d "tomorrow $CHECKUP_AT" +%s) || { sleep 3600; continue; }
     sleep $((next - now))
+    wd=$(date +%u) md=$(date +%-d)   # the audit's day is the checkup's start, whenever it ends
     clippa-checkup >>/tmp/checkup.log 2>&1 || echo "checkup failed, see /tmp/checkup.log" >&2
-    clippa-audit >>/tmp/audit.log 2>&1 || echo "audit failed, see /tmp/audit.log" >&2
+    AUDIT_ON_WEEKDAY=$wd AUDIT_ON_MONTHDAY=$md clippa-audit >>/tmp/audit.log 2>&1 \
+        || echo "audit failed, see /tmp/audit.log" >&2
 done

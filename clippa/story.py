@@ -599,7 +599,10 @@ def dossier(cfg: dict, b: dict, d: Path, claude, budget: Budget, prompts) -> dic
     moments = (jsonstate.read(d / "moments.json", {}) or {}).get("moments", [])
     srcs = sources(trail, sc["dossier_sources"])
     old = jsonstate.read(d / "dossier.json", {}) or {}
-    struck = {s["key"] for s in old.get("sources", []) if s.get("struck")}
+    # kept as their own list too: a struck source pushed out of the top dossier_sources by one
+    # rerun stays struck when a later one lists it again (unstriking a listed one still works)
+    listed = {s["key"]: bool(s.get("struck")) for s in old.get("sources", []) if s.get("key")}
+    struck = {k for k in old.get("struck", []) if k not in listed} | {k for k, v in listed.items() if v}
     for s in srcs:
         s["struck"] = s["key"] in struck
     # transcribed, not only picked: a failed download stays in the catalog (--from find goes on without it)
@@ -630,7 +633,7 @@ def dossier(cfg: dict, b: dict, d: Path, claude, budget: Budget, prompts) -> dic
     data = {"slug": b["slug"], "brief": b["brief"], "since": b["since"], "before": b["before"],
             "people": [p["name"] for p in b["people"]], "made_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "model": sc["dossier_model"], "notes": old.get("notes", ""), "dossier": out,
-            "moments": moments, "sources": srcs}
+            "moments": moments, "sources": srcs, "struck": sorted(struck)}
     jsonstate.write(d / "dossier.json", data)
     (d / "dossier.md").write_text(render(data), encoding="utf-8")
     print(f"dossier: {d / 'dossier.md'}")

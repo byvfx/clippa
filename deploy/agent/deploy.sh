@@ -50,9 +50,11 @@ if [ ! -f "$ENV_LOCAL" ]; then
 fi
 source "$HERE/../keys.sh"
 check_keys "$ENV_LOCAL"   # by name, never a value; DEPLOY_KEYS=sync|keep (deploy/keys.sh)
-# KEY's value in env.local, without the quotes a dotenv value may have (KEY="value")
+# KEY's value in env.local, without the quotes a dotenv value may have (KEY="value") or a
+# comment after it (KEY="value"  # why; KEY=value  # why)
 setting() {
-    grep "^$1=" "$ENV_LOCAL" | tail -1 | cut -d= -f2- | sed -E "s/^\"(.*)\"\$/\1/; s/^'(.*)'\$/\1/" || true
+    grep "^$1=" "$ENV_LOCAL" | tail -1 | cut -d= -f2- | sed -E "/^[\"']/! s/[[:space:]]+#.*\$//;
+        s/^\"([^\"]*)\"[[:space:]]*(#.*)?\$/\1/; s/^'([^']*)'[[:space:]]*(#.*)?\$/\1/" || true
 }
 DATA=$(setting CLIPPA_DATA); DATA=${DATA:-$(setting CLIPPER_DATA)}; DATA=${DATA:-/volume1/docker/clipper}
 ADIR=$(setting AGENT_DIR); ADIR=${ADIR:-/volume1/docker/clippa-agent}

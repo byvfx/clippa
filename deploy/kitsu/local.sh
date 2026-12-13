@@ -19,6 +19,13 @@ REF=8e9c393d170ac515afb947b6068e6221dc854c16   # pinned, the same as deploy.sh; 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ENV_LOCAL=$HERE/env.local
 
+# No env.local but a stack already here: its env file is copied back, never a new set of
+# secrets that would lock Zou out of its own database.
+if [ ! -f "$ENV_LOCAL" ] && [ -f "$DIR/env.clipper" ]; then
+    (umask 077; cp "$DIR/env.clipper" "$ENV_LOCAL")
+    chmod 600 "$ENV_LOCAL"
+    echo "copied $DIR/env.clipper to $ENV_LOCAL (the running stack's secrets)"
+fi
 if [ ! -f "$ENV_LOCAL" ]; then
     rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-32}"; }
     sed -e "s/@DB_PASSWORD@/$(rnd)/" -e "s/@INDEXER_KEY@/$(rnd)/" -e "s/@SECRET_KEY@/$(rnd 48)/" \

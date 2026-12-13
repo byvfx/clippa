@@ -285,7 +285,8 @@ def toml_set(path: Path, section: str, key: str, value) -> None:
     """Set [section] key = value in a TOML file, keeping its comments and layout."""
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     new = f"{key} = {toml_value(value)}"
-    start = next((i for i, ln in enumerate(lines) if ln.strip() == f"[{section}]"), None)
+    head = re.compile(rf"\s*\[\s*{re.escape(section)}\s*\]\s*(#.*)?$")   # a comment after it too
+    start = next((i for i, ln in enumerate(lines) if head.match(ln)), None)
     if start is None:
         if lines and lines[-1].strip():
             lines.append("")
@@ -776,10 +777,21 @@ def step_keys(cfg: dict, st: dict, ask: Ask) -> None:  # noqa: C901
             say(msg or "Discord: the bot's token. Developer Portal -> your app -> Bot -> Reset Token.")
             value = ask.secret("Discord bot token")
             if value:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(value + "\n", encoding="utf-8")
-                good, msg = check_key("discord", cfg)
-                say(f"{msg}. Saved in {path}." if good else f"saved in {path}, but: {msg}")
+                save_discord_token(cfg, path, value)
+
+
+def save_discord_token(cfg: dict, path: Path, value: str) -> None:
+    """Checked beside the old file before it replaces it: a mistyped token (or Discord out of
+    reach) leaves an existing file as it was, the new one in <file>.new."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(path.name + ".new")
+    new.write_text(value + "\n", encoding="utf-8")
+    good, msg = check_key("discord", {**cfg, "paths": {**cfg["paths"], "discord_token": new}})
+    if good or not path.exists():
+        new.replace(path)
+        say(f"{msg}. Saved in {path}." if good else f"saved in {path}, but: {msg}")
+    else:
+        say(f"not saved: {msg}. {path} is unchanged; the token you typed is in {new}")
 
 
 def step_check(cfg: dict, st: dict, ask: Ask, offline: bool = False) -> int:
@@ -787,6 +799,12 @@ def step_check(cfg: dict, st: dict, ask: Ask, offline: bool = False) -> int:
     say(f"clippa doctor --role {role}{' --offline' if offline else ''}")
     say()
     code = doctor.main(cfg, offline=offline, role=role)
+    # the roles step is marked done before the bootstrap's sync installs its packages, and
+    # doctor checks only some extras: a rerun without that sync is caught here
+    if bad := [r for r in checks_for(cfg, st, "roles") if r[0] == "FAIL"]:
+        say()
+        doctor.report(bad)
+        code = code or 1
     say()
     if code:
         say("Fix the FAIL lines (each says how), then `clippa setup --check` or the step again.")

@@ -631,8 +631,9 @@ def write(stream_dir: Path, tc: dict, segments: list[dict], dur: float, t0: floa
                 "seg": si,
             })
     missing = fill_missing_times(words)
-    jsonstate.write_text(stream_dir / "words.jsonl",
-                         "".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words))
+    with jsonstate.locked(stream_dir / "words.jsonl"):   # speakers.apply rewrites it under this lock
+        jsonstate.write_text(stream_dir / "words.jsonl",
+                             "".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words))
 
     total = time.time() - t0
     print(f"{len(segments)} segments, {len(words)} words ({missing} interpolated); "

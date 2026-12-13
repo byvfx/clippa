@@ -54,16 +54,22 @@ def load_schedule(cfg: dict) -> dict:
     return jsonstate.load(path)
 
 
-def save_platform(cfg: dict, updates: dict[str, dict | None], platform: str = "rumble") -> None:
+def save_platform(cfg: dict, updates: dict[str, dict | None], platform: str = "rumble",
+                  keep_uploaded: bool = False) -> None:
     """Write entries' records for a platform (rumble, tiktok) into schedule.json, re-read just
     before writing so a concurrent `clippa schedule` or `clippa upload` isn't overwritten.
-    None clears."""
+    None clears. keep_uploaded: a record marked uploaded meanwhile (a `--done` run while this
+    one prepared) isn't put back to an older status."""
     path: Path = cfg["paths"]["schedule"]
     with jsonstate.update(path) as sched:
         for e in sched["entries"] + sched.get("unscheduled", []):
             if e["key"] in updates:
                 plats = e.setdefault("platforms", {})
-                if updates[e["key"]] is None:
+                new = updates[e["key"]]
+                if (keep_uploaded and (plats.get(platform) or {}).get("status") == "uploaded"
+                        and (new or {}).get("status") != "uploaded"):
+                    continue
+                if new is None:
                     plats.pop(platform, None)
                 else:
                     plats[platform] = updates[e["key"]]
@@ -106,10 +112,14 @@ def text_for(e: dict, cfg: dict) -> dict:
     draft = jsonstate.read(draft_path, {})
     desc = m["description"]
     credit = draft.get("credit", "")
+    tail = ""
     if credit and credit not in desc:  # a Kitsu edit dropped it
-        desc = f"{desc}\n\n{credit}".strip()
+        tail += f"\n\n{credit}"
     if rc["footer"] and ("{youtube_url}" not in rc["footer"] or e.get("url")):
-        desc = f"{desc}\n\n{rc['footer'].format(youtube_url=e.get('url', ''))}"
+        tail += f"\n\n{rc['footer'].format(youtube_url=e.get('url', ''))}"
+    if tail:  # the body is cut to fit, never the credit or footer after it
+        room = rc["max_description_chars"] - len(youtube.clean(tail, 10**6).encode("utf-8")) - 2
+        desc = f"{youtube.clean(desc, max(room, 0))}\n\n{tail.strip()}".strip()
     tags = [youtube.clean(t, 100) for t in draft.get("tags", [])]
     tags = [t for t in dict.fromkeys(tags) if t][:rc["max_tags"] or None]
     return {"title": youtube.clean(m["title"], rc["max_title_chars"]),
@@ -262,6 +272,18 @@ def done_in_kitsu(cfg: dict, e: dict) -> str | None:
     return url or ("" if f.get("Rumble") == "uploaded" else None)
 
 
+def forget_in_review(cfg: dict, e: dict, fields: dict) -> None:
+    """An undo also clears review.json's copy of the Kitsu fields, so the next prepare doesn't
+    read the old mark back (done_in_kitsu) before the next sync."""
+    p = cfg["paths"]["streams"] / e["stream"] / "review.json"
+    if not p.exists():
+        return
+    with jsonstate.update(p) as review:
+        f = (review.get(short_key(e)) or {}).get("fields")
+        if isinstance(f, dict):
+            f.update(fields)
+
+
 # ---------- commands ----------
 
 def mark_done(cfg: dict, ref: str, url: str = "", undo: bool = False) -> None:
@@ -273,7 +295,9 @@ def mark_done(cfg: dict, ref: str, url: str = "", undo: bool = False) -> None:
             rec = {k: v for k, v in prev.items() if k not in ("url", "uploaded_at")}
             rec["status"] = "ready"
         save_platform(cfg, {e["key"]: rec})
-        push_kitsu(cfg, [(e, {"Rumble": "ready" if rec else "", "Rumble URL": ""})])
+        fields = {"Rumble": "ready" if rec else "", "Rumble URL": ""}
+        push_kitsu(cfg, [(e, fields)])
+        forget_in_review(cfg, e, fields)
         print(f"{e['key']}: Rumble mark cleared")
         return
     rec = {**prev, "status": "uploaded", "url": url or prev.get("url", ""),
@@ -323,7 +347,7 @@ def run(cfg: dict, stream: str | None = None, items: list[str] | None = None,
     if dry_run:
         return
     if updates:
-        save_platform(cfg, updates)
+        save_platform(cfg, updates, keep_uploaded=True)
     push_kitsu(cfg, kitsu)
     print(f"{len(made)} ready for Rumble -> {cfg['paths']['rumble']}")
     if open_after and made:

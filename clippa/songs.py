@@ -115,6 +115,11 @@ def add(cfg: dict, src: Path, start: float, dur: float, *, title: str = "", arti
         with jsonstate.update(store_path(cfg), {}) as store:
             rs = store.setdefault("refs", [])
             store.setdefault("version", 1)
+            # a claim another `songs learn` filed while this one read the file: not twice
+            cid = (source or {}).get("claim")
+            if cid and (twin := next((r for r in rs if isinstance(r.get("from"), dict)
+                                      and r["from"].get("claim") == cid), None)):
+                raise ClipperError(f"that claim is already learned as {twin['id']}")
             # Ids are never used twice, a removed one's included: a stream's cached matches name
             # the library by its ids (stamp).
             n = max([store.get("next", 1),

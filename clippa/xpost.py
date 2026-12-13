@@ -242,20 +242,25 @@ def post_text(title: str, tags: list[str], limit: int, max_tags: int, credit: st
         tail = "\n".join(p for p in (" ".join(own + keep), credit) if p)
         return f"{head}\n\n{tail}".strip()
 
+    def cut(s: str, n: int) -> str:  # to n of X's weight (x_len), an ellipsis on the end
+        while s and x_len(s) > n - 1:
+            s = s[:-1]
+        return s.rstrip() + "…"
+
     text = join(title)
-    while len(text) > limit and own:
+    while x_len(text) > limit and own:
         own.pop()
         text = join(title)
-    while len(text) > limit:
-        room = limit - (len(join("")) + 2 if keep or credit else 0)
+    while x_len(text) > limit:
+        room = limit - (x_len(join("")) + 2 if keep or credit else 0)
         if room >= 20:
-            return join(title[:room - 1].rstrip() + "…")
+            return join(cut(title, room))
         if keep:  # the tail alone fills the post
             keep.pop()
         elif credit:
             credit = ""
         else:
-            return title[:limit - 1].rstrip() + "…"
+            return cut(title, limit)
         text = join(title)
     return text
 

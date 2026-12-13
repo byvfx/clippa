@@ -74,10 +74,17 @@ def sizes(sdir: Path) -> dict[str, int]:
     return out
 
 
-def _schedule(cfg: dict) -> dict[str, dict]:
+def _schedule(cfg: dict, strict: bool = True) -> dict[str, dict]:
     """schedule.json's entries by key. A schedule that can't be read stops prune: without it,
-    an item scheduled and not yet uploaded would look let go."""
-    data = jsonstate.read(cfg["paths"]["schedule"], {})
+    an item scheduled and not yet uploaded would look let go. Missing counts as can't be read
+    (strict); the listing alone goes on without it."""
+    path = cfg["paths"]["schedule"]
+    try:
+        data = jsonstate.load(path)
+    except FileNotFoundError:
+        if strict:
+            raise ClipperError(f"no {path}: prune needs the schedule to tell what is still to upload") from None
+        data = {}
     return {e["key"]: e for e in data.get("entries", [])}
 
 
@@ -191,7 +198,7 @@ def removable(sdir: Path, c: dict, cuts: bool) -> list[Path]:
 def listing(cfg: dict, everything: bool = False, older_than_days: float | None = None) -> dict:
     """Every stream folder with its sizes and whether prune would take its source."""
     older = default_days(cfg) if older_than_days is None else older_than_days
-    entries = _schedule(cfg)
+    entries = _schedule(cfg, strict=False)
     rows = []
     for d in _stream_dirs(cfg):
         c = check(cfg, d, entries, older)

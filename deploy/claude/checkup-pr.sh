@@ -24,7 +24,13 @@ start)
     [ -s "$MARK" ] && die "this run already has a fix ($(cat "$MARK")): one PR a run"
     branch="checkup/$(date +%Y%m%d-%H%M)-$slug"   # never one an earlier run left behind
     git -C /app fetch -q origin main
-    git -C /app worktree remove --force "$WT" 2>/dev/null || rm -rf "$WT"
+    if ! git -C /app worktree remove --force "$WT" 2>/dev/null && [ -e "$WT" ]; then
+        # left over from an earlier run (git no longer lists it): removed only when it is one of
+        # /app's worktrees, never whatever folder CHECKUP_PR_DIR happens to name
+        grep -qs '^gitdir: /app/.git/worktrees/' "$WT/.git" \
+            || die "$WT isn't a worktree of /app: move it away or set CHECKUP_PR_DIR"
+        rm -rf "$WT"
+    fi
     git -C /app worktree prune
     git -C /app worktree add -q -b "$branch" "$WT" origin/main || die "can't make $WT on $branch"
     git -C "$WT" rev-parse HEAD > "$BASE"
