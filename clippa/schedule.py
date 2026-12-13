@@ -206,7 +206,8 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         for key, r in review.items():
             kind = RELEASE_KIND[r["kind"]]
             fields = r.get("fields", {})
-            score = rank.get(r["id"], 0) if kind == "segment" else (fields.get("Score") or 0)
+            # a hand-typed Score that isn't a number ("N/A") counts as none, not a failed plan
+            score = rank.get(r["id"], 0) if kind == "segment" else (number(fields.get("Score")) or 0)
             item = {"key": f"{sdir.name}/{key}", "stream": sdir.name, "show": show, "kind": kind,
                     "id": r["id"], "file": f"{sdir.name}/" + r["file"].replace("\\", "/"),
                     "title": fields.get("YouTube title") or key,
@@ -390,8 +391,11 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
 
 
 def first_day(sc: dict, now: datetime) -> date:
-    """The first day new automatic slots are filled from: [schedule] start, or tomorrow."""
-    return date.fromisoformat(sc["start"]) if sc["start"] else now.date() + timedelta(days=1)
+    """The first day new automatic slots are filled from: [schedule] start, or tomorrow. A
+    start that has passed counts from today, or the horizon would stay where it began."""
+    if sc["start"]:
+        return max(date.fromisoformat(sc["start"]), now.date())
+    return now.date() + timedelta(days=1)
 
 
 def with_pins(cfg: dict, pins: dict[str, str]) -> tuple[dict, list]:
@@ -459,10 +463,13 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
     jump = keep_earlier(p, items, skipped, sc, tz, now, reshuffle)
     queue = queues(p, items, skipped, sc, tz, now)
     # Freed slots can be today's: refill from today then, or they stay empty. With
-    # stale_days, today's open slots count too: windows are short.
-    all_slots = slots(sc, tz, min(start, now.date()) if jump or sc["stale_days"] else start)
+    # stale_days, today's open slots count too: windows are short. A [schedule] start still
+    # ahead is kept: nothing automatic goes before it.
+    later_start = bool(sc["start"]) and start > now.date()
+    all_slots = slots(sc, tz, min(start, now.date()) if (jump or sc["stale_days"]) and not later_start
+                      else start)
     fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now + lead)
-    after_segments(p, items, queue, skipped)
+    after_segments(p, items, queue, skipped, now, all_slots[-1][0] if all_slots else now)
     fill(p, queue, all_slots, ("compilation",), sc, now + lead)
     for kind, rest in queue.items():
         skipped += [{"key": it["key"], "reason":
@@ -503,7 +510,7 @@ def place_pinned(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz
     for it in items:
         if it["key"] in p:
             continue
-        first = sc[f"{it['kind']}_times"][0]
+        first = (sc[f"{it['kind']}_times"] or ["12:00"])[0]   # a date alone: that kind's first time
         when = parse_when(it["override_text"], tz, first)
         if it["override_text"] and not when:
             skipped.append({"key": it["key"], "reason": f"bad Publish at {it['override_text']!r}"})
@@ -616,11 +623,18 @@ def fill(p: Placed, queue: dict[str, list[dict]], all_slots: list[tuple[datetime
 
 
 def after_segments(p: Placed, items: list[dict], queue: dict[str, list[dict]],
-                   skipped: list[dict]) -> None:
+                   skipped: list[dict], now: datetime | None = None,
+                   horizon_end: datetime | None = None) -> None:
     """Compilations go out only after every one of their segments has, except segments that
-    won't go at all (over budget or stale): the compilation is where those get seen."""
+    won't go at all (over budget or stale): the compilation is where those get seen. Stale is
+    stale already (queues() left it out), or still queued with no slot and going stale within
+    the slots looked at; one that may still get a slot on a later run is waited for."""
+    queued = {it["key"] for it in queue["segment"]}
     let_go = {it["key"] for it in items if it.get("over")} | {
-        it["key"] for it in queue["segment"] if it.get("expires")}
+        it["key"] for it in items
+        if it["kind"] == "segment" and it.get("expires") and it["key"] not in p
+        and ((now is not None and not current(it, now))
+             or (it["key"] in queued and (horizon_end is None or it["expires"] <= horizon_end)))}
     for it in list(queue["compilation"]):
         keys = it["segment_keys"]
         if any(k not in p and k not in let_go for k in keys):
