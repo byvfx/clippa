@@ -33,7 +33,9 @@ from . import jsonstate
 from .errors import ClipperError
 
 PLATFORMS = ("youtube", "kick", "twitch", "rumble", "odysee", "x")
-FIELDS = ("name", "aliases", "channels", "subject", "cast", "notes")
+FIELDS = ("name", "aliases", "channels", "subject", "cast", "notes", "dropped")
+# "dropped": {"channels": {platform: [ids]}} a set took off (--unchannel); an older list that still
+# has them doesn't bring them back. An alias does come back from its list (wiki People: fix it there).
 LINKS = ("subject", "cast")   # in people.json, empty = unlinked on purpose; absent = linked by name
 HOSTS = {"youtube.com": "youtube", "youtu.be": "youtube", "kick.com": "kick", "twitch.tv": "twitch",
          "rumble.com": "rumble", "odysee.com": "odysee", "x.com": "x", "twitter.com": "x"}
@@ -125,6 +127,14 @@ def add_aliases(rec: dict, more: list[str]) -> None:
 
 # ---------- the merged view ----------
 
+def without(key: str, val, gone: dict) -> list[str]:
+    """A list's channel ids for one platform, less those a set dropped."""
+    p = platform_of(key)
+    off = {c.lower() for c in (gone.get("channels") or {}).get(p or "", [])}
+    return [v for v in ([val] if isinstance(val, str) else val) if (channel_id(p, v) or "").lower() not in off] \
+        if p else []
+
+
 def blank(name: str) -> dict:
     return {"name": name, "aliases": [], "channels": {}, "subject": "", "cast": "", "notes": "", "from": []}
 
@@ -201,14 +211,17 @@ def load(cfg: dict, own: dict[str, dict] | None = None) -> dict[str, dict]:
         reindex(pid)
     for source, slug, e in others(cfg):
         hits = sorted({index[n] for n in names(e, slug) if n in index}, key=list(out).index)
-        if hits:
+        if canon(e["name"]) in index:     # the whole name first: "Phil (Collins)" isn't the first Phil
+            pid = index[canon(e["name"])]
+        elif hits:
             pid = hits[0]
         else:
             pid = free_id(slug or slugify(e["name"]), out)
             out[pid] = blank(e["name"])
         rec = out[pid]
+        gone = rec.get("dropped") or {}
         add_aliases(rec, [e["name"], *e["aliases"]])
-        add_channels(rec, e["channels"])
+        add_channels(rec, {p: kept for p, kept in ((p, without(p, v, gone)) for p, v in e["channels"].items()) if kept})
         if e.get("cast") and not rec["cast"] and "cast" not in own.get(pid, {}):
             rec["cast"] = e["cast"]
         if source not in rec["from"]:
@@ -327,14 +340,23 @@ def set_person(cfg: dict, name: str, new_name: str | None = None, aliases: list[
             old, rec["name"] = rec["name"], new_name.strip()
             add_aliases(rec, [old])
         drop = {canon(a) for a in unaliases}
+        gone = rec.setdefault("dropped", {})
         rec["aliases"] = [a for a in rec["aliases"] if canon(a) not in drop]
         add_aliases(rec, [a for a in aliases if canon(a) not in drop])
         for text in unchannels:
             p, cid = parse_channel(text)
             rec["channels"][p] = [c for c in rec["channels"].get(p, []) if c.lower() != cid.lower()]
+            off = gone.setdefault("channels", {}).setdefault(p, [])
+            if cid.lower() not in {c.lower() for c in off}:
+                off.append(cid)
         for text in channels:
             p, cid = parse_channel(text)
             add_channels(rec, {p: cid})
+            if p in gone.get("channels", {}):
+                gone["channels"][p] = [c for c in gone["channels"][p] if c.lower() != cid.lower()]
+        gone["channels"] = {p: v for p, v in gone.get("channels", {}).items() if v}
+        if not gone["channels"]:
+            rec.pop("dropped")
         for key, val in (("subject", subject), ("cast", cast), ("notes", notes)):
             if val is not None:
                 rec[key] = val.strip()

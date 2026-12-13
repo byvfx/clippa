@@ -188,9 +188,10 @@ def parse_warn(value) -> int:
     """A warning percent, 1 to 99. Anything else is an error the page can show."""
     try:
         n = int(value)
+        whole = float(value) == n     # 75.9 isn't 75
     except (TypeError, ValueError):
         raise ClipperError("the warning should be a whole percent from 1 to 99") from None
-    if isinstance(value, bool) or not WARN_MIN <= n <= WARN_MAX:
+    if isinstance(value, bool) or not whole or not WARN_MIN <= n <= WARN_MAX:
         raise ClipperError("the warning should be a whole percent from 1 to 99")
     return n
 

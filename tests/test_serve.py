@@ -184,8 +184,8 @@ def test_doctor_wants_schedule_and_news_shared_when_serve_is_elsewhere(defaults,
     from clippa import doctor
 
     cfg = {**defaults, "serve": {"url": "http://nas:8765/"},
-           "paths": {**defaults["paths"], "streams": tmp_path / "streams", "schedule": tmp_path / "schedule.json",
-                     "news": tmp_path / "streams" / "news"}}
+           "paths": {**defaults["paths"], "streams": tmp_path / "share" / "streams",
+                     "schedule": tmp_path / "local" / "schedule.json", "news": tmp_path / "share" / "streams" / "news"}}
     results = doctor.collect(doctor.check_shared_with_serve, cfg)
     assert [(r[0], r[2].split()[1]) for r in results] == [("FAIL", "schedule"), ("OK", "news")]
     assert doctor.collect(doctor.check_shared_with_serve, {**cfg, "serve": {"url": ""}}) == []

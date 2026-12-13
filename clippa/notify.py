@@ -572,7 +572,7 @@ def stream_thread(api: Rest, cfg: dict, sdir: Path, dstate: dict, rows: list[dic
     if dstate.get("thread_id") and dstate.get("channel_id") == channel_id:
         try:
             thread = api("GET", f"/channels/{dstate['thread_id']}")
-        except ClipperError:
+        except Missing:
             pass  # deleted: make a new one
         else:
             refresh_starter(api, dstate, embed)
@@ -690,10 +690,10 @@ def open_thread(api: Rest, channel_id: str, name: str, header: dict) -> tuple[st
 
 
 def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = False,
-         note: str = "", undo: bool = False) -> int:
+         note: str = "", undo: bool = False, cards: bool = True) -> int:
     """Post (or repost, for a new Kitsu revision) review cards for a stream's items.
     keys: item keys or their short names (c01, s02). undo: the card is for a retake, and has
-    its Undo button (#306)."""
+    its Undo button (#306). cards=False posts only the re-split notices."""
     cfg = for_stream(cfg, sdir)
     from . import actions, review
 
@@ -708,8 +708,10 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
     if not rows and not notices:
         print("nothing published to Kitsu for this stream yet")
         return 0
+    if not cards and not notices:
+        return 0
     want = set(keys or [])
-    todo = [r for r in rows if not want or r["key"] in want or r["key"].split("_")[0] in want]
+    todo = [r for r in rows if cards and (not want or r["key"] in want or r["key"].split("_")[0] in want)]
     api = Rest(cfg)
     dpath = sdir / "discord.json"
     dstate = jsonstate.read(dpath, {})
@@ -864,9 +866,18 @@ def publish_and_post(stream_dir: Path, cfg: dict, force: bool = False, only: lis
                 review_auto.run(cfg, stream=stream_dir.name)
             except Exception as e:  # noqa: BLE001  # serve's next pass tries again
                 print(f"auto-approve: {type(e).__name__}: {e}")
-    if post_cards and published and cfg["discord"]["enabled"]:
-        post(stream_dir, cfg, keys=published)
+    if post_cards and cfg["discord"]["enabled"]:
+        if published:
+            post(stream_dir, cfg, keys=published)
+        elif resplit_flagged(stream_dir):     # nothing new, but a re-split notice may still be owed
+            post(stream_dir, cfg, cards=False)
     return published
+
+
+def resplit_flagged(sdir: Path) -> bool:
+    """Whether any segment is flagged for a re-split: the cheap check before post() asks Kitsu."""
+    data = jsonstate.read_or(sdir / "segments.json", {}) or {}
+    return any(s.get("resplit") for s in data.get("segments") or [])
 
 
 def post_issue(cfg: dict, day: str | None = None) -> int:

@@ -18,7 +18,7 @@ from conftest import ROOT
 RUNS_ELSEWHERE = {"clippa.modal_app", "clippa.modal_lipsync"}
 # Take a name off this set when you give the module a test. Never add one.
 STILL_UNTESTED = {
-    "clippa.modalmon", "clippa.oauth", "clippa.perform", "clippa.rumble",
+    "clippa.modalmon", "clippa.oauth", "clippa.rumble",
     "clippa.speakers", "clippa.tiktok", "clippa.record.client", "clippa.record.watch",
     "clippa.thumbs.classic", "clippa.warroom.covers", "clippa.warroom.search",
 }

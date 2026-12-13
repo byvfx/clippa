@@ -143,7 +143,7 @@ def test_a_clean_download_clears_an_old_gap_count(defaults, tmp_path, monkeypatc
 
 def test_fetch_video_failure_still_raises(defaults, tmp_path, monkeypatch):
     monkeypatch.setattr(kick.subprocess, "Popen", FakeYtdlp(["ERROR: 403\n"], code=1))
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(ClipperError):
         kick.fetch_video(tmp_path, {"source": "u"}, defaults)
 
 
@@ -153,7 +153,7 @@ def test_a_resumed_download_keeps_the_failed_runs_count(defaults, tmp_path, monk
     (tmp_path / "source.ts.ytdl").write_text("{}", encoding="utf-8")  # yt-dlp's resume point
     monkeypatch.setattr(kick.subprocess, "Popen", FakeYtdlp(
         ["Skipping fragment 12\n", "Skipping fragment 13\n", "ERROR: connection reset\n"], code=1))
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(ClipperError):
         kick.fetch_video(tmp_path, {"source": "u"}, defaults)
     assert (tmp_path / "source.ts.skipped").read_text(encoding="utf-8") == "2"
     # the retry resumes after them, so doesn't print them again
@@ -181,7 +181,7 @@ def test_a_failed_fresh_download_drops_an_old_tally_before_the_retry(defaults, t
         return fail(args, **kw)
 
     monkeypatch.setattr(kick.subprocess, "Popen", starts_then_fails)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(ClipperError):
         kick.fetch_video(tmp_path, {"source": "u"}, defaults)
     assert not (tmp_path / "source.ts.skipped").exists()
     monkeypatch.setattr(kick.subprocess, "Popen", FakeYtdlp(["Skipping fragment 9\n", "[download] 100%\n"]))
@@ -239,7 +239,7 @@ def test_an_unwritable_tally_keeps_the_downloads_own_error(defaults, tmp_path, m
         raise OSError("share unreachable")
 
     monkeypatch.setattr(kick.Path, "write_text", gone)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(ClipperError):
         kick.fetch_video(tmp_path, {"source": "u"}, defaults)
 
 
@@ -727,7 +727,7 @@ def test_a_failed_download_writes_no_stale_marker(defaults, tmp_path, monkeypatc
     leave a marker for the next transcribe to obey."""
     (tmp_path / "audio.wav").write_bytes(b"wav")
     monkeypatch.setattr(kick.subprocess, "Popen", FakeYtdlp(["ERROR: 403\n"], code=1))
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(ClipperError):
         kick.fetch_video(tmp_path, {"source": "u"}, defaults)
     assert not (tmp_path / "audio.wav.stale").exists()
 

@@ -208,6 +208,11 @@ def check(tl, t0: int, b: dict) -> int:
             on = {it.GetStart() - t0: it.GetDuration() for it in tl.GetItemListInTrack(kind, track) or []}
             for r in (r for k in keys for r in b[k] if r["track"] == track):
                 bad += on.get(r["record"]) != r["end"] - r["start"]
+    # a clip with its sound (no type) also has that sound on A_CLIP, the way set_sound finds it
+    on = {it.GetStart() - t0: it.GetDuration() for it in tl.GetItemListInTrack("audio", A_CLIP) or []}
+    for r in b["sync"]:
+        if r.get("type") is None:
+            bad += on.get(r["record"]) != r["end"] - r["start"]
     return bad
 
 
