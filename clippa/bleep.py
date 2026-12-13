@@ -32,7 +32,8 @@ class Bleeper:
         return self.mode in ("bleep", "mute") and self.rx is not None
 
     def hit(self, word: str) -> bool:
-        token = re.sub(r"['’]s$", "", PUNCT.sub("", word).strip("'-").lower())  # retard's
+        # Curly apostrophe to straight first, so PUNCT keeps it for the possessive strip.
+        token = re.sub(r"'s$", "", PUNCT.sub("", word.replace("’", "'")).strip("'-").lower())
         return bool(self.rx and token and self.rx.fullmatch(token))
 
     def mask(self, text: str) -> str:
@@ -50,7 +51,7 @@ class Bleeper:
         """Spans to cover for source range [a, b), on a timeline where source time t0 is 0
         (the point ffmpeg seeks to, which is what its filters see as t=0)."""
         spans = [(max(w["start"] - self.pad, t0) - t0, w["end"] + self.pad - t0)
-                 for w in words if a - 1 <= w["start"] < b and self.hit(w["word"])]
+                 for w in words if w["end"] + self.pad > a and w["start"] < b and self.hit(w["word"])]
         spans = [(s, e) for s, e in spans if e > s]  # a word ending before the cut point
         merged: list[list[float]] = []
         for s, e in sorted(spans):

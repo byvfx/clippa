@@ -271,7 +271,7 @@ def compare_score(sdir: Path, cfg: dict, model: str, which: str = "a", budget: f
     model_b = model_b or model
     model_a = model if "a" in which else base_a_model
     model_b = model_b if "b" in which else base_b_model
-    if model_a == base_a_model and model_b == base_b_model and not new_prompt and not repeat:
+    if model_a == base_a_model and model_b == base_b_model and not new_prompt and not repeat and not effort:
         raise ClipperError(f"{label} is what scored {sdir.name} already ({which}): pick another model, "
                            "or --repeat to see what a rerun alone changes")
     # A missing summary is made as the stream would have made it: its own model, effort and

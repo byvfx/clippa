@@ -348,7 +348,8 @@ def label_photo(cfg: dict, path: Path, claude) -> dict:
                               content, schema, cc["label_effort"])
     if not out:
         return {"label": "", "flag": "the model wouldn't label it"}
-    return {"label": out["label"], "flag": "" if out["usable"] else out["why"][:200]}
+    # not usable with no reason given is still a flag: sure() mustn't keep it
+    return {"label": out["label"], "flag": "" if out["usable"] else (out["why"].strip()[:200] or "not usable")}
 
 
 def add_file(cfg: dict, person: str, src: str, claude=None, say=print) -> str | None:
@@ -396,6 +397,8 @@ def grab(cfg: dict, sdir: Path, person: str | None, n: int, claude=None, say=pri
         room = {nm: cfg["cast"]["target"] - count(everyone.get(nm)) for nm in names}
         names = [nm for nm in names if room[nm] > 0]
     if not names:  # before the source is looked for: an old stream whose source is gone is fine then
+        if marker:   # done for this stream: the worker's stage reads the marker (stages.py)
+            jsonstate.write(sdir / "cast_grab.json", {"at": now(), "added": {}})
         return 0
     src, added, by = source_file(sdir), 0, {}
     with tempfile.TemporaryDirectory() as tmp:

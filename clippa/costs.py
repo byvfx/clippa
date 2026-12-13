@@ -35,10 +35,10 @@ def set_context(stage: str, stream: str = "") -> None:
     CONTEXT.update(stage=stage, stream=stream)
 
 
-def record(path: Path | None, rec: dict) -> None:
-    """Append one line; never fails the call it's accounting for."""
+def record(path: Path | None, rec: dict) -> bool:
+    """Append one line; never fails the call it's accounting for. False when nothing was written."""
     if not path:
-        return
+        return False
     from . import jsonstate
 
     try:
@@ -47,6 +47,8 @@ def record(path: Path | None, rec: dict) -> None:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except (OSError, TimeoutError) as e:
         log.warning("cost not recorded in %s (%s)", path, e)
+        return False
+    return True
 
 
 def llm_call(path: Path | None, provider: str, model: str, tokens_in: int, tokens_out: int,
@@ -255,10 +257,9 @@ def backfill(cfg: dict, dry_run: bool = False) -> int:
         if bid in have or ts >= live:
             continue
         print(f"  {ts[:10]} {stage:<9} {stream or sid:<28} ${usd:.2f}")
-        if not dry_run:
-            record(path, {"id": bid, "ts": ts, "kind": "llm", "provider": "anthropic", "model": "",
-                          "stage": stage, "stream": stream, "usd": round(usd, 4),
-                          "estimated": True, "backfill": True})
-        added += 1
+        if dry_run or record(path, {"id": bid, "ts": ts, "kind": "llm", "provider": "anthropic", "model": "",
+                                    "stage": stage, "stream": stream, "usd": round(usd, 4),
+                                    "estimated": True, "backfill": True}):
+            added += 1
     print(f"{added} earlier costs {'would be ' if dry_run else ''}added to {path}")
     return added

@@ -27,12 +27,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from . import jsonstate
 from .config import base, for_stream
 from .errors import ClipperError
 from .lift import D7_DAYS, median
 from .states import split_key
+
+# YouTube Analytics reports by day in Pacific time, whatever the channel's own timezone.
+YT_TZ = ZoneInfo("America/Los_Angeles")
 
 ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
 # Google answers a 500 backendError now and then that works a second later (2026-11-20: one
@@ -188,8 +192,8 @@ def fill_d7(data: dict, by_id: dict, ya, now: datetime) -> dict[str, str]:
     for vid, rec in data.items():
         if rec.get("d7") or vid not in by_id:
             continue
-        pub = datetime.fromisoformat(rec["publish_at"]).astimezone(UTC).date()
-        if (now.date() - pub).days < D7_DAYS:  # Analytics lags ~2 days; wait for a full week
+        pub = datetime.fromisoformat(rec["publish_at"]).astimezone(YT_TZ).date()
+        if (now.astimezone(YT_TZ).date() - pub).days < D7_DAYS:  # Analytics lags ~2 days; wait for a full week
             continue
         try:
             r = ya.reports().query(
@@ -213,10 +217,14 @@ def fill_d7(data: dict, by_id: dict, ya, now: datetime) -> dict[str, str]:
 
 def show(cfg: dict) -> None:
     data = load(base(cfg))
-    rows = sorted(data.values(), key=lambda r: -((r.get("d7") or {}).get("views") or r.get("views", 0)))
+    def views(r: dict) -> int:  # 7-day views when there are any, 0 included; else lifetime
+        d7 = r.get("d7")
+        return d7.get("views", 0) if d7 else r.get("views", 0)
+
+    rows = sorted(data.values(), key=lambda r: -views(r))
     for r in rows:
         d7 = r.get("d7") or {}
-        print(f"{(d7.get('views') or r['views']):>7} views{' (7 d)' if d7 else '      '}"
+        print(f"{views(r):>7} views{' (7 d)' if d7 else '      '}"
               f"  {d7.get('averageViewPercentage', 0):5.1f}%  {r['kind']:<11} {r.get('show', ''):<6} "
               f"{r['title'][:70]}")
     if not rows:
