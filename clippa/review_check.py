@@ -753,7 +753,7 @@ def _check_these(sdir: Path, cfg: dict, batch: list[tuple[dict, str]], ctx: dict
             claude = Claude(cfg)
         found, v = check_item(sdir, cfg, it, ctx, claude if vision else None)
         done[it["key"]] = fresh[it["key"]] = {
-            "sig": sig, "at": datetime.now(UTC).isoformat(timespec="seconds"), "kind": it["kind"],
+            "sig": sig, "at": datetime.now(UTC).isoformat(timespec="microseconds"), "kind": it["kind"],
             "findings": found, **({"vision": v} if v else {})}
         say(f"  {it['key']}: " + ("; ".join(f["text"] for f in found) if found else "clean"))
     return claude
@@ -765,7 +765,7 @@ def _hold_for_opencv(sdir: Path, cfg: dict, batch: list[tuple[dict, str]], done:
     (they don't need cv2) and one that says OpenCV is missing, with no signature. So an old clean
     row isn't left standing (the files changed since), nothing reads the item as clean, and the
     next run with OpenCV checks it in full. Not a cover finding: the cover was never looked at."""
-    at = datetime.now(UTC).isoformat(timespec="seconds")
+    at = datetime.now(UTC).isoformat(timespec="microseconds")
     for it, _sig in batch:
         try:
             got = [("text", level, text) for level, text in text_findings(cfg, it)]
@@ -782,7 +782,7 @@ def _hold_for_opencv(sdir: Path, cfg: dict, batch: list[tuple[dict, str]], done:
 def _hold_unfinished(sdir: Path, batch: list[tuple[dict, str]], why: str, done: dict, fresh: dict) -> None:
     """The items a stopped run didn't get to: one finding that says why, no signature, so
     nothing reads them as clean and the next run checks them."""
-    at = datetime.now(UTC).isoformat(timespec="seconds")
+    at = datetime.now(UTC).isoformat(timespec="microseconds")
     for it, _sig in batch:
         done[it["key"]] = fresh[it["key"]] = {
             "sig": "", "at": at, "kind": it["kind"],
@@ -850,7 +850,7 @@ def run(sdir: Path, cfg: dict, todo: list[dict] | None = None, keys: list[str] |
     rc = cfg["review"]
     todo = select(sdir, cfg, todo, keys)
     vision = bool(rc["check_model"]) if vision is None else (vision and bool(rc["check_model"]))
-    started = datetime.now(UTC).isoformat(timespec="seconds")
+    started = datetime.now(UTC).isoformat(timespec="microseconds")
     ctx = context(sdir, cfg)
     have = load(sdir)
     done: dict[str, dict] = {}
@@ -878,6 +878,10 @@ def run(sdir: Path, cfg: dict, todo: list[dict] | None = None, keys: list[str] |
             _hold_for_opencv(sdir, cfg, left, done, fresh, say)
         else:  # a spending limit, a rejected key: what was checked is kept (paid for)
             _hold_unfinished(sdir, left, f"not checked: {type(e).__name__}: {str(e)[:200]}", done, fresh)
+        try:   # the items checked are saved with a sig: their music findings too
+            _with_music(sdir, cfg, todo, done, fresh)
+        except Exception as e2:  # noqa: BLE001  # the error that stopped the run is the one to raise
+            say(f"  music findings not added: {type(e2).__name__}: {e2}")
         _persist(sdir, cfg, fresh, done, started, save, kitsu, say)
         e.checks_saved = True  # review.add_checks reads checks.json instead of overwriting it
         raise
@@ -932,7 +936,7 @@ def refresh_music(sdir: Path, cfg: dict, keys: list[str]) -> None:
 def record_failure(sdir: Path, keys: list[str], why: str) -> None:
     """A run that failed outright: each item gets a finding with no signature, so it is
     checked again next time and nothing reads it as clean meanwhile."""
-    at = datetime.now(UTC).isoformat(timespec="seconds")
+    at = datetime.now(UTC).isoformat(timespec="microseconds")
     with jsonstate.update(path(sdir), {}) as state:
         for k in keys:
             state[k] = {"sig": "", "at": at,

@@ -667,6 +667,12 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
           + f", {seg['bleeps']} bleeped)")
     if not review:
         print(f"--no-review: meta, thumbs and Kitsu not run (clippa story cut {slug} again to do them)")
+        decided = {k: r.get("decision") for k, r in (jsonstate.read_or(sdir / "review.json", {}) or {}).items()
+                   if r.get("decision") not in (None, "pending")}
+        if decided:   # Kitsu (the record) still has its decision on the cut before this one
+            print(f"warning: {slug} is in review ({', '.join(f'{k} {d}' for k, d in decided.items())}), "
+                  f"and that decision was made on the earlier cut: an approval would schedule this "
+                  f"one unseen. Run clippa story cut {slug} without --no-review to send it for review")
         return final
     # each stage is marked done for this edit only once it has run, so --no-review or a failure
     # leaves it to do next time; thumbs are picked again whenever the video changed
