@@ -461,7 +461,10 @@ def choose_layout(layout: str | None, rv: dict, prev: dict, layouts: dict, a: fl
         return [[0.0, dur, layout]], "cli"
     if kitsu_layout in layouts and kitsu_layout != prev.get("layout"):
         return [[0.0, dur, kitsu_layout]], "kitsu"
-    if prev.get("layout") in layouts and not (by_model and again):
+    # a model's pick is for the window it looked at: a moved window is looked at again (an entry
+    # from before the window was kept counts as the same)
+    moved = prev.get("in_s") is not None and not same_window
+    if prev.get("layout") in layouts and not (by_model and (again or moved)):
         return [[0.0, dur, prev["layout"]]], prev.get("layout_by", "model")
     if prev.get("scenes") and same_window and not again:
         return prev["scenes"], prev.get("layout_by", "model")
@@ -558,6 +561,8 @@ def write_ass(words: list[dict], t0: float, dur: float, sc: dict, scenes: list[t
         pos = f"{{\\pos({W // 2},{int(layout.get('caption_y', 0.7) * H)})}}"
         nxt = groups[gi + 1][0]["start"] if gi + 1 < len(groups) else dur
         g_end = min(g[-1]["end"] + 0.25, nxt)
+        # the tail after the last word stops at its scene's end, not shown in the old place
+        g_end = min(g_end, max(scenes[scene_at(g[0]["start"])][1], g[-1]["end"]))
         for i, w in enumerate(g):
             a = w["start"]
             b = g[i + 1]["start"] if i + 1 < len(g) else g_end
@@ -758,11 +763,12 @@ def write_draft(stream_dir: Path, clip_video: Path, short_video: Path, pick: dic
     draft["chapters"] = []
     out = stream_dir / "metadata" / "shorts" / f"{short_video.stem}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    jsonstate.write(out, draft)
+    if jsonstate.read_or(out, None) != draft:
+        jsonstate.write(out, draft)
 
 
 def save_short(stream_dir: Path, state_path: Path, dst: Path, side: dict, clip_video: Path,
-               pick: dict, sc: dict, sig: str) -> None:
+               pick: dict, sc: dict, sig: str, words_sig: str = "") -> None:
     """A rendered Short's sidecar, upload draft and shorts.json entry; the files of an
     earlier title go."""
     key = side["key"]
@@ -783,7 +789,33 @@ def save_short(stream_dir: Path, state_path: Path, dst: Path, side: dict, clip_v
                       "layout_by": side["layout_by"], "in_s": side["in_s"], "out_s": side["out_s"],
                       **{k: old[k] for k in ("window_override", "tighten") if old.get(k) is not None},
                       **({"pauses_cut": pauses} if pauses else {}),
-                      "sig": sig}
+                      "sig": sig, **({"words_sig": words_sig} if words_sig else {})}
+
+
+def words_signature(words: list[dict], a: float, b: float, bleeper: Bleeper, audio: Bleeper) -> str:
+    """What a Short's captions and bleeps are made from: the window's words and times, and
+    which of them are bleeped (the mode only when one is). Kept beside `sig` in shorts.json
+    rather than in it, so Shorts made before it was kept aren't all rendered again."""
+    ws = [[round(w["start"], 2), round(w["end"], 2), w["word"], bleeper.hit(w["word"]),
+           audio.on and audio.hit(w["word"])] for w in words if a - 1 <= w["start"] < b]
+    return signature({"words": ws, "mode": audio.mode if any(w[3] or w[4] for w in ws) else ""})
+
+
+def refresh_unchanged(stream_dir: Path, state_path: Path, prev: dict, key: str, dst: Path,
+                      clip_video: Path, pick: dict, sc: dict, how: str, outside_s: float | None,
+                      words_sig: str) -> None:
+    """A Short whose picture is unchanged still gets its clip's draft as it is now, its
+    outside-voice seconds (speakers named since), and who chose its layout (a --layout that
+    picked the same one owns it now)."""
+    write_draft(stream_dir, clip_video, dst, pick, sc)
+    side_path = dst.with_suffix(".json")
+    side = jsonstate.read_or(side_path, {}) or {}
+    if side and (side.get("source_audio_s") != outside_s or side.get("layout_by") != how):
+        jsonstate.write(side_path, {**side, "source_audio_s": outside_s, "layout_by": how})
+    if prev.get("layout_by") != how or prev.get("words_sig") != words_sig:
+        with jsonstate.update(state_path, {}) as state:
+            if key in state:
+                state[key].update(layout_by=how, words_sig=words_sig)
 
 
 # ---------- stage ----------
@@ -884,7 +916,13 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
                               {**{k: cfg["edit"][k] for k in tighten.KEYS}, "min_s": sc["min_s"],
                                "fps": sc["fps"], "bleep_pad": audio_bleeper.pad if audio_bleeper.on else 0.0}
                               if cut_tight else None, fixed)
-        if not force and dst.exists() and prev.get("sig") == sig:
+        clips = sorted((stream_dir / "clips").glob(f"{i:02d}_{p['id']}_*.mp4"))
+        clip_video = clips[0] if clips else dst
+        outside_s = outside_voice_s(words, a, b, cfg["meta"]["cast"])
+        wsig = words_signature(words, a, b, bleeper, audio_bleeper)
+        if (not force and dst.exists() and prev.get("sig") == sig
+                and prev.get("words_sig", wsig) == wsig):   # none kept yet: as before
+            refresh_unchanged(stream_dir, state_path, prev, key, dst, clip_video, p, sc, how, outside_s, wsig)
             continue
         if dur < sc["min_s"]:  # grow_window found no whole lines to add (#77 L16)
             print(f"  {key}: {dur:.1f} s is under [shorts] min_s ({sc['min_s']} s)", flush=True)
@@ -893,17 +931,15 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
             a, b, work, key, dst, codec, in_scenes, cut_tight, fx)
         if pauses:  # the review card's scene times as the tightened Short plays them
             label = scenes_label([s for s in tighten.Timeline(pauses, dur).scenes(scenes) if s[1] > s[0]])
-        clips = sorted((stream_dir / "clips").glob(f"{i:02d}_{p['id']}_*.mp4"))
-        clip_video = clips[0] if clips else dst
         multi = {"scenes": scenes} if len(scenes) > 1 else {}
         side = {**p, "key": key, "in_s": a, "out_s": b, "duration_s": length, "layout": label,
                 **multi, "layout_by": how, "bleeps": n_bleeps, "captions": n_caps, **loud,
                 "category": c.get("category"), "score_a": c.get("score"),
-                "source_audio_s": outside_voice_s(words, a, b, cfg["meta"]["cast"]),
+                "source_audio_s": outside_s,
                 "clip": clip_video.name if clip_video != dst else "",
                 **({"tightened": {"removed_s": round(dur - length, 3), "pauses": pauses}} if pauses else {}),
                 **({"music": on_short(fixed, tighten.Timeline(pauses, dur))} if fixed else {})}
-        save_short(stream_dir, state_path, dst, side, clip_video, p, sc, sig)
+        save_short(stream_dir, state_path, dst, side, clip_video, p, sc, sig, wsig)
         done.append(side)
         tightened = f", cut {tighten.label(pauses)}" if pauses else ""
         print(f"{key}  {length:5.1f}s  {label:<8} ({how})  {n_caps} captions, {n_bleeps} bleeps"

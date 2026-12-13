@@ -442,3 +442,63 @@ def test_summary_and_scan_caches_follow_the_transcript(defaults, tmp_path):   # 
     assert scoring.cached_scan(path, "p", scoring.words_sha([{**words[0], "start": 3.0}])) is None
     jsonstate.write(path, {"prompt_sha": "p", "moments": []})   # kept before the digest: still used
     assert scoring.cached_scan(path, "p", "anything") == []
+
+
+# ---------- Shorts ----------
+
+def test_a_moved_window_is_looked_at_again_for_a_model_layout():   # #59
+    from clippa import shorts
+
+    layouts = {"watch": {}, "cams": {}}
+    prev = {"layout": "cams", "in_s": 10.0, "out_s": 40.0}
+    assert shorts.choose_layout(None, {}, prev, layouts, 10.0, 40.0, False) == ([[0.0, 30.0, "cams"]], "model")
+    assert shorts.choose_layout(None, {}, prev, layouts, 20.0, 50.0, False) == (None, "")
+    by_hand = {**prev, "layout_by": "kitsu"}
+    assert shorts.choose_layout(None, {}, by_hand, layouts, 20.0, 50.0, False) == ([[0.0, 30.0, "cams"]], "kitsu")
+
+
+def test_a_captions_tail_stops_at_its_scene(defaults, tmp_path):   # #68
+    from clippa import shorts
+    from clippa.bleep import Bleeper
+
+    sc = {**defaults["shorts"], "caption_uppercase": False}
+    words = [{"word": "end.", "start": 9.5, "end": 9.95, "seg": 0}, {"word": "next", "start": 11.0, "end": 11.5, "seg": 1}]
+    scenes = [(0.0, 10.0, {"caption_y": 0.7}), (10.0, 20.0, {"caption_y": 0.3})]
+    path = tmp_path / "c.ass"
+    shorts.write_ass(words, 0.0, 20.0, sc, scenes, Bleeper({**defaults["bleep"], "patterns": []}), path)
+    first = next(line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("Dialogue") and "end." in line)
+    assert first.split(",")[2] == shorts.ass_time(10.0)    # the scene's end, not 10.20 in its old place
+
+
+def test_the_words_signature_follows_words_and_bleeps(defaults):   # #16
+    from clippa import shorts
+    from clippa.bleep import Bleeper
+
+    words = [{"word": "hello", "start": 1.0, "end": 1.5}, {"word": "darn", "start": 2.0, "end": 2.5}]
+    off = Bleeper({**defaults["bleep"], "mode": "off", "patterns": []})
+    on = Bleeper({**defaults["bleep"], "mode": "bleep", "patterns": ["darn"]})
+    base = shorts.words_signature(words, 0, 10, off, off)
+    assert base == shorts.words_signature(words, 0, 10, off, Bleeper({**defaults["bleep"], "mode": "bleep",
+                                                                           "patterns": ["zzz"]}))   # no hit: same
+    assert base != shorts.words_signature(words, 0, 10, on, on)
+    assert base != shorts.words_signature([{**words[0], "word": "hullo"}, words[1]], 0, 10, off, off)
+
+
+def test_an_unchanged_short_still_gets_its_draft_voice_and_layout_owner(defaults, tmp_path):   # #62, #65
+    from clippa import shorts
+
+    dst = tmp_path / "shorts" / "v01_t20_x.mp4"
+    dst.parent.mkdir()
+    jsonstate.write(dst.with_suffix(".json"), {"key": "v01_t20", "layout_by": "model"})
+    clip = tmp_path / "clips" / "01_t20_x.mp4"
+    (tmp_path / "metadata" / "clips").mkdir(parents=True)
+    jsonstate.write(tmp_path / "metadata" / "clips" / "01_t20_x.json",
+                    {"title": "T", "description": "New words", "hashtags": ["Drama"], "tags": []})
+    state = tmp_path / "shorts.json"
+    jsonstate.write(state, {"v01_t20": {"layout": "watch", "layout_by": "model", "sig": "s"}})
+    shorts.refresh_unchanged(tmp_path, state, jsonstate.load(state)["v01_t20"], "v01_t20", dst, clip,
+                             {"title": "T"}, defaults["shorts"], "cli", 12.5, "w1")
+    draft = jsonstate.load(tmp_path / "metadata" / "shorts" / "v01_t20_x.json")
+    assert draft["description"].startswith("New words")
+    assert jsonstate.load(dst.with_suffix(".json")) == {"key": "v01_t20", "layout_by": "cli", "source_audio_s": 12.5}
+    assert jsonstate.load(state)["v01_t20"] == {"layout": "watch", "layout_by": "cli", "sig": "s", "words_sig": "w1"}
