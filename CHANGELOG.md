@@ -12,6 +12,71 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-13: A full code audit (OpenRouter, GPT-6.3 Astra; report in `reports/astra-audit-2026-12-13/`)
+  found about 400 bugs. The real ones are fixed here, among them:
+  - **Uploads:**
+    - `clippa upload --next 0` no longer starts a real upload run.
+    - The hourly upload skips an item rejected or held in Kitsu since the last replan.
+    - A hand `clippa upload` while serve's hourly run is going stops with "already running" (a dry
+      run isn't blocked).
+    - A video whose file is missing no longer holds back the uploads behind it.
+    - `--attach` keeps the entry's other fields, uses the show's own settings, and won't overwrite
+      an upload that went up while it ran.
+    - A captions or playlist failure after an upload is a warning, not a failed upload.
+    - Titles are cut at 100 characters, not bytes.
+    - A live retitle and the hourly source-link backfill no longer undo each other.
+  - **Schedule:**
+    - An approved compilation a re-split removed no longer crashes the replan.
+    - A compilation loses its kept slot when one of its segments is rejected.
+    - Clearing a pin frees its time, and a pin before the Kick-first wait moves to the earliest
+      allowed time, with a note.
+    - An uploaded item later held no longer shows as both scheduled and unscheduled.
+  - **Recorder:**
+    - A part whose segment count wasn't saved before a crash is kept, and a recorded part that's
+      missing raises an alert.
+    - The last seconds of a stream after a late failed segment, and the first ~30 s of a quick
+      restart, are no longer dropped.
+    - A chat dropout is backfilled for its real length.
+    - The recorder deploy can't leave the NAS's clipper.toml empty after a dropped connection, and
+      it checks for a live show again after the image build.
+  - **Retakes and review:**
+    - A retake retried after a Discord failure no longer puts an approved item back to waiting.
+    - A failed trim keeps the old cut points. An old Apply button can't apply a revised plan.
+    - A slow publish or sync no longer overwrites a newer retake revision. Auto-approve no longer
+      approves an item twice.
+    - A compilation a music fix couldn't re-cut (a part of it is up) waits ("a part is on YouTube
+      with the old sound") until you approve it again in Kitsu.
+  - **X:**
+    - An item rejected or held during a run isn't posted.
+    - A post that got no answer, or whose run died in the post call, is "unknown" and never retried.
+      A run that died before the post call is retried after 30 minutes.
+    - A weekly thread with no answer waits for `clippa x --mark weekly/<day> posted:<url>|failed`.
+  - **Scoring and Shorts:**
+    - A refused Pass B keeps Pass A and is asked once more, then the stream is scored with no picks.
+    - A resumed score doesn't pay for Pass A twice. A transcribed-again stream gets a new summary and
+      scan. Picks are capped at `max_picks`.
+    - A Short whose window words or bleeps changed is rendered again, and one re-framed after faces
+      goes to review.
+  - **War room, bot, chat:**
+    - A double-clicked Undo runs once. A failed replan keeps the undo.
+    - Find and replace no longer overwrites newer edits.
+    - Pinning to a day checks the rules in the schedule's time zone.
+    - A half-done rename says "Only partly done". Long /pending and /schedule replies work, and one
+      DM Discord refuses no longer makes the batch go out again.
+    - "Hold all pending" leaves decided items alone.
+  - **Metadata and covers:**
+    - Captions stay within `srt_line_chars` and don't overlap.
+    - Chapters are capped at `max_chapters`.
+    - A draft that says "hosts" is flagged. A banned word is masked in source-link titles and in a
+      cover's teasers, band and fallback headline.
+    - `clippa meta` fails instead of reporting success when some videos got no metadata.
+  - **Other:**
+    - Receipt and story cards with a % in their text render.
+    - `clippa story cut --force` redoes meta and thumbs.
+    - Investigations stop on a rejected key.
+    - `clippa weekly` names missing fields in `issue.json`, and a failed render leaves no mix of old
+      and new pages.
+    - Many one-line error messages replace tracebacks.
 - 12-10: An item can't be approved while a retake plan waits on it: approving used to pass the plan
   over and leave it waiting. Apply or cancel the plan first. The war room dims Approve, and a tap says why,
   and its plan button now reads **Apply retake** so it isn't mistaken for the item's Approve (#534).
