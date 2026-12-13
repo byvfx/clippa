@@ -1940,7 +1940,8 @@ def add_review(sub) -> None:
                    help="post a weekly issue's pages as a thread (any day of its week, YYYY-MM-DD; "
                         "default the newest issue)")
     m.add_argument("--mark", nargs=2, metavar=("KEY", "STATUS"),
-                   help="after a hand check of a post that timed out (\"unknown\"): posted[:URL] or failed")
+                   help="after a hand check of a post that got no answer (\"unknown\"): posted[:URL] or failed; "
+                        "KEY weekly/<day> for a weekly issue's post (posted:URL)")
     p.add_argument("--sign-in", action="store_true", help="one-time X sign-in in your browser (then "
                                                          "carries on with --items/--auto/--issue if given)")
     p.add_argument("--dry-run", action="store_true", help="show files and text, post nothing")
