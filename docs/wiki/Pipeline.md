@@ -131,7 +131,7 @@ after segments, finds the music before the cut (#396):
   `separator = "none"` gets no stems, and the report says so. The scores are kept in
   `music/scores.json`, so changing a setting and running again costs nothing (the source can be
   gone by then); `--force`, or a new source (a re-download, a `--fixup`), scores again. Erase and
-  replace stretches get voice and music stems in `music/` (`<id>.voice.flac`, `<id>.music.flac`),
+  replace stretches get voice and music stems in `music/` (`<id>.<start ms>-<end ms>.voice.flac` and `.music.flac`, so a failed split leaves the old ones),
   split again when their files go missing. Gaps in a recording's timestamps are read as silence,
   so the times line up with the transcript.
 - The cut applies the fixes, in the same pass as the `[bleep]` words, to segments, clips and
