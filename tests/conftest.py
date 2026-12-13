@@ -38,9 +38,12 @@ def clean_env(monkeypatch):
 @pytest.fixture
 def defaults(tmp_path):
     """The built-in defaults, as `clippa` loads them with no clipper.toml; people.json (which
-    story and investigate read) in tmp_path, never this checkout's own."""
+    story and investigate read) in tmp_path, never this checkout's own; the war room's undo log
+    and news/ (blinds.sqlite) too, which a test would otherwise leave in the checkout."""
     cfg = config.load(tmp_path / "clipper.toml", use_local=False)
     cfg["paths"]["people"] = tmp_path / "people.json"
+    cfg["paths"]["warroom_undo"] = tmp_path / "logs" / "warroom_undo.json"
+    cfg["paths"]["news"] = tmp_path / "news"
     return cfg
 
 

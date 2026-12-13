@@ -557,7 +557,7 @@ def upload(sdir: Path, cfg: dict, again: bool = False) -> None:
     desc_file = (out_dir(sdir) / "description.txt").read_text(encoding="utf-8")
     description = desc_file.split("\n\n", 1)[1] if "\n\n" in desc_file else desc_file
     body = {
-        "snippet": {"title": clean(mask(data["title"]), 100), "description": clean(mask(description), 5000),
+        "snippet": {"title": clean(mask(data["title"]), 100, chars=True), "description": clean(mask(description), 5000),
                     "tags": [*cfg["receipts"]["tags"], data["show"]],
                     "categoryId": yc["category_id"], "defaultLanguage": yc["language"],
                     "defaultAudioLanguage": yc["language"]},
