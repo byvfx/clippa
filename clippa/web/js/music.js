@@ -20,6 +20,8 @@ function musicBadge(i) {
   return `<span class="mus ${risky ? "risky" : ""}" title="${esc(tip)}">${ic("music")}${ms.length}${pending ? "…" : ""}</span>`;
 }
 
+// what the section is drawn from: the rows, and whether the item is up (the uploaded look)
+const musicSig = i => JSON.stringify([i.music || [], !!i.uploaded, i.music_line || "", i.studio_url || ""]);
 function musicSection(i) {
   const ms = i.music || [];
   if (!ms.length) return "";
@@ -38,7 +40,7 @@ function musicSection(i) {
         <input data-martist placeholder="Artist (optional)" maxlength="200" aria-label="Artist"></div>
       <div class="mwhy">${esc(m.why)}${m.hand && !/by hand/.test(m.why) ? " · set by hand" : ""}${m.pending ? ` · <span style="color:var(--amber)">saved, not cut again yet</span>` : ""}${m.applied !== m.fix && !m.pending ? ` · the cut ${esc(m.applied)}d it` : ""}</div>
     </div>`;
-  return `<div class="form music" id="mMusic" data-sig="${esc(JSON.stringify(ms))}"><label>Music (${ms.length})</label>
+  return `<div class="form music" id="mMusic" data-sig="${esc(musicSig(i))}"><label>Music (${ms.length})</label>
     ${i.music_line ? `<div class="hint mline">${esc(i.music_line)}</div>` : ""}
     ${ms.map(row).join("")}
     ${up ? `<div class="hint">On YouTube already: ${i.studio_url ? `<a href="${esc(i.studio_url)}" target="_blank">its claims in Studio</a> (Erase song keeps the link and views)` : "fix it in Studio (Erase song)"}.</div>`
@@ -57,7 +59,7 @@ function musicUnsaved() {
 // was chosen and not saved
 function refreshMusic(i) {
   const box = $("#mMusic");
-  if (!box || OPEN !== i.ref || box.dataset.sig === JSON.stringify(i.music || []) || musicUnsaved()) return;
+  if (!box || OPEN !== i.ref || box.dataset.sig === musicSig(i) || musicUnsaved()) return;
   stopMusic();   // its <audio> is drawn again: a detached one would keep playing
   box.outerHTML = musicSection(i);
   wireMusic(i);
@@ -114,6 +116,7 @@ function wireMusic(i) {
 function stopMusic() {
   MUSIC_REQ++;   // an Original still being made is dropped when it comes
   if (MUSIC_STOP) { MUSIC_STOP(); MUSIC_STOP = null; }
+  $("#mAudio")?.pause();   // an Original playing (Compare stops music through here too)
 }
 
 async function playMusic(i, m, which) {

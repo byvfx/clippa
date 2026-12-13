@@ -148,7 +148,7 @@ body[data-view="research"] .page[data-page="research"], body[data-view="settings
 @media (min-width: 1100px) {
   /* a width dragged on a bigger screen still leaves the grid room on this one */
   .page[data-page="queue"]:has(> #modal[open]) { grid-template-columns: minmax(0, 1fr) min(var(--pane-w, clamp(440px, 40vw, 900px)), calc(100vw - 460px)); }
-  #modal.docked[open] { position: sticky; top: calc(var(--head-h) + var(--bar-h, 40px) + 10px); inset: auto; z-index: 1; margin: 0;
+  #modal.docked[open] { position: sticky; inset: auto; top: calc(var(--head-h) + var(--bar-h, 40px) + 10px); z-index: 1; margin: 0;
     width: auto; max-width: none; height: calc(100vh - var(--head-h) - var(--bar-h, 40px) - 24px); max-height: none;
     border-radius: var(--win-radius);
     display: flex; flex-direction: column; overflow: hidden; color: inherit; }

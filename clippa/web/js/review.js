@@ -164,7 +164,8 @@ function showReplace() {
         <b>${esc(it.short)}</b>${it.uploaded ? ` <span style="color:var(--amber)">· on YouTube already: ${"YouTube title" in it.values ? `the title is renamed there too${Object.keys(it.values).length > 1 ? "; the rest is Kitsu only" : ""}` : "Kitsu only; the live video keeps its text"}</span>` : ""}
         ${it.lines.map(l => `<div><span class="f">${esc(l.field)}</span> <del>${esc(l.before)}</del><br><span class="f">${" ".repeat(l.field.length)}</span> <ins>${esc(l.after)}</ins></div>`).join("")}</div>`).join("");
       REP_LAST = JSON.stringify(body);
-      $("#rApply").disabled = !r.items.length;
+      // inputs changed while the preview was out: Apply waits for a preview of those
+      $("#rApply").disabled = !r.items.length || JSON.stringify(repBody(true)) !== REP_LAST;
       $("#rApply").textContent = `Apply to ${r.items.length} item${r.items.length === 1 ? "" : "s"}`;
     } catch (e) { $("#rList").innerHTML = `<span style="color:var(--red)">${esc(e.message)}</span>`; }
   };
@@ -380,10 +381,13 @@ function openModal(ref, checked) {  // checked: the caller has already asked abo
   $("#bChanges").onclick = () => { const n = $("#fChanges").value.trim(); if (!n) return toast("Write what should change.", true); note("changes", n); };
   $("#bReject").onclick = () => { const n = $("#fChanges").value.trim(); if (!n) return toast("Write the reason in the box first.", true); note("reject", n); };
   $("#bSave").onclick = () => {
+    // each box against what it was filled with (LOADED), not the item as refreshed since: a title
+    // changed elsewhere while the window is open would make the box's old text count as an edit
     const cur = STATE.items.find(x => x.ref === ref), values = {};
-    if ($("#fTitle").value.trim() !== cur.title) values["YouTube title"] = $("#fTitle").value;
-    if ($("#fDesc").value.trim() !== (cur.description || "").trim()) values["YouTube description"] = $("#fDesc").value;
-    if ($("#fTags").value.trim() !== (cur.hashtags || "").trim()) values["Hashtags"] = $("#fTags").value;
+    const was = (id, v) => LOADED[id] ?? (v || "").trim();
+    if ($("#fTitle").value.trim() !== was("#fTitle", cur.title)) values["YouTube title"] = $("#fTitle").value;
+    if ($("#fDesc").value.trim() !== was("#fDesc", cur.description)) values["YouTube description"] = $("#fDesc").value;
+    if ($("#fTags").value.trim() !== was("#fTags", cur.hashtags)) values["Hashtags"] = $("#fTags").value;
     if (!Object.keys(values).length) return toast("Nothing changed.");
     const live = cur.uploaded && "YouTube title" in values;   // a public change: asked first
     if (live && !confirm(`Rename ${cur.short} on YouTube to “${values["YouTube title"].trim()}”?\n\nEveryone sees the new title at once`

@@ -122,6 +122,15 @@ def segment_rank(seg_data: dict, heat: dict[str, float]) -> tuple[dict[str, floa
             for s, r in zip(cut, order, strict=True)}, True
 
 
+def stream_end(meta: dict) -> datetime:
+    """When a recorded stream ended on the wall clock: the recorder's ended_at, else
+    started_at + duration_s (the joined media, short of the wall time by any gap)."""
+    ended = (meta.get("recording") or {}).get("ended_at")
+    if ended:
+        return datetime.fromisoformat(ended)
+    return datetime.fromisoformat(meta["started_at"]) + timedelta(seconds=meta["duration_s"])
+
+
 def release_window(cfg: dict, sdir: Path, meta: dict) -> tuple[datetime, datetime | None]:
     """When a stream's items may go out (kick_first_hours after it ended) and when they go
     stale (stale_days after that; None: never). A pre-show is already public on the show's
@@ -134,7 +143,7 @@ def release_window(cfg: dict, sdir: Path, meta: dict) -> tuple[datetime, datetim
     started = datetime.fromisoformat(meta["started_at"])
     kind = meta.get("kind")
     earliest = (started if kind in ("preshow", "story")
-                else started + timedelta(seconds=meta["duration_s"], hours=ssc["kick_first_hours"]))
+                else stream_end(meta) + timedelta(hours=ssc["kick_first_hours"]))
     asap = kind in ("preshow", "story") and scfg[kind]["publish"] == "asap"
     return earliest, (earliest + timedelta(days=ssc["stale_days"])
                       if ssc["stale_days"] and not asap else None)
