@@ -115,13 +115,14 @@ def edit_cover(stream_dir: Path, cfg: dict, key: str, changes: dict, preview: bo
         tc = {**cfg["thumbnail"]}
         tc["_photos"] = photos(tc)
         tc_enq, date, own_band = enquirer_setup(stream_dir, cfg, tc)
-        e = printable(e, Bleeper({**cfg["bleep"], "mode": "bleep"}))
+        bleeper = Bleeper({**cfg["bleep"], "mode": "bleep"})
+        e = printable(e, bleeper)
         frame = stream_dir / "thumbs" / key / e["frames"][e["frame"] - 1]["path"]
         if not frame.exists():
             grab(x["video"], e["t"], frame)
         dst = stream_dir / "thumbs" / key / "_preview.jpg"
         if e.get("style") == "enquirer":
-            compose_enquirer(stream_dir, key, e, cover_context(key, {**state, key: e}, stream_dir, tc, own_band),
+            compose_enquirer(stream_dir, key, e, cover_context(key, {**state, key: e}, stream_dir, tc, own_band, bleeper),
                              tc_enq, date, x["video"], dst)
         else:
             compose(frame, e, tc, dst)

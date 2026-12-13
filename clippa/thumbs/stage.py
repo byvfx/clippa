@@ -31,12 +31,18 @@ from .pick import clean_text, pick, unsafe
 
 def printable(e: dict, bleeper) -> dict:
     """The entry with its text made safe: a hand edit with a listed word falls back to
-    the original headline (enquirer) or no text (classic)."""
+    the original headline (enquirer; masked when a word listed since is in it too) or no
+    text (classic)."""
     if not unsafe(e["text"], bleeper):
         return e
     if e.get("style") == "enquirer":
-        print(f"  {e['id']}: text has a banned word; using the original headline")
-        return {**e, "text": " ".join(e["headline"])}
+        lines = e.get("headline") or []
+        if any(unsafe(line, bleeper) for line in lines):
+            print(f"  {e['id']}: text and headline have a banned word; printing the headline masked")
+            lines = [bleeper.mask(line) for line in lines]
+        else:
+            print(f"  {e['id']}: text has a banned word; using the original headline")
+        return {**e, "text": " ".join(lines), "headline": lines}
     print(f"  {e['id']}: text {e['text']!r} has a banned word; printing none")
     return {**e, "text": ""}
 
@@ -63,7 +69,7 @@ def short_covers(stream_dir: Path, state: dict, tc_enq: dict, date: str, own_ban
         ckey, e = by_clip[cid]
         e = printable(e, bleeper)
         dst = video.with_suffix(".jpg")
-        size = compose_vertical(stream_dir, ckey, e, cover_context(ckey, state, stream_dir, tc_enq, own_band),
+        size = compose_vertical(stream_dir, ckey, e, cover_context(ckey, state, stream_dir, tc_enq, own_band, bleeper),
                                 tc_enq, date, stream_dir / f"{ckey}.mp4", dst)
         out.append({**e, "key": f"shorts/{video.stem}", "short": skey, "jpg": dst, "bytes": size})
     return out
@@ -345,10 +351,10 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, force: bool =
         frame = stream_dir / "thumbs" / asset_key(x) / e["frames"][e["frame"] - 1]["path"]
         if not frame.exists():  # edited "frame"/"t" by hand, or candidates cleaned up
             frame.parent.mkdir(parents=True, exist_ok=True)
-            grab(x["video"], e["t"], frame)
+            grab(x["video"], e["frames"][e["frame"] - 1].get("t", e["t"]), frame)  # the frame's own time
         if e.get("style") == "enquirer":
             size = compose_enquirer(stream_dir, asset_key(x), e,
-                                    cover_context(asset_key(x), state, stream_dir, tc, own_band),
+                                    cover_context(asset_key(x), state, stream_dir, tc, own_band, bleeper),
                                     tc_enq, date, x["video"], x["video"].with_suffix(".jpg"))
         else:
             size = compose(frame, e, tc, x["video"].with_suffix(".jpg"))

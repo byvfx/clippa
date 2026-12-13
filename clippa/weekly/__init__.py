@@ -153,6 +153,8 @@ def run(cfg: dict, day: str | None = None, headline: str = "", gather_only: bool
     else:
         issue = gather._load(ij)
         print(f"  issue.json kept (issue {issue.get('issue')}); --draft rewrites it")
+    if missing := draft.check_issue(issue):  # the renderer would stop on these halfway
+        raise ClipperError(f"{ij} is missing {', '.join(missing)}: edit it, then run clippa weekly --render")
     if write_pages:
         backup = here / f"issue.before_write_{datetime.now():%Y-%m-%d_%H%M%S}.json"
         jsonstate.write(backup, issue, indent=1)
