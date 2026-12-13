@@ -38,6 +38,7 @@ from zoneinfo import ZoneInfo
 
 from . import alerts, jsonstate, media, ytdl
 from .config import for_show, for_stream
+from .errors import ClipperError
 from .states import PRESHOW_PREFIX as PREFIX
 
 log = logging.getLogger("clippa.preshow")
@@ -96,7 +97,7 @@ def feed(channel_id: str, ua: str) -> list[dict]:
             out.append({"video_id": vid, "title": title, "published": "",
                         "url": f"https://www.youtube.com/watch?v={vid}"})
     if not out:
-        raise RuntimeError(f"pre-show feed {channel_id}: RSS and yt-dlp both failed "
+        raise ClipperError(f"pre-show feed {channel_id}: RSS and yt-dlp both failed "
                            f"({ytdl.last_error(r)})")
     return out
 
@@ -144,7 +145,7 @@ def fetch(cfg: dict, url: str, key: str, window: dict | None = None) -> Path:
     pc = sc["preshow"]
     info, _ = ytdl.run_retrying(cfg, "-J", "--no-playlist", url, retry_on=ytdl.BOT)
     if info.returncode:
-        raise RuntimeError(f"yt-dlp: {ytdl.last_error(info)}")
+        raise ClipperError(f"yt-dlp: {ytdl.last_error(info)}")
     v = json.loads(info.stdout)
     d = stream_of(cfg, v["id"])
     d.mkdir(parents=True, exist_ok=True)
@@ -154,7 +155,7 @@ def fetch(cfg: dict, url: str, key: str, window: dict | None = None) -> Path:
                          "--remux-video", "mp4",  # the format's last fallback can be a single webm
                          "-o", str(d / "source.%(ext)s"), v["webpage_url"], retry_on=ytdl.BOT)
         if r.returncode or not src.exists():
-            raise RuntimeError(f"yt-dlp download: {ytdl.last_error(r)}")
+            raise ClipperError(f"yt-dlp download: {ytdl.last_error(r)}")
     published = datetime.fromtimestamp(v.get("timestamp") or v.get("release_timestamp")
                                        or datetime.now(UTC).timestamp(), UTC)
     meta = {"stream_id": d.name, "kind": "preshow", "source": "youtube", "show": key,

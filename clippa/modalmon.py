@@ -234,21 +234,23 @@ def archives(cfg: dict, runs: list[dict]) -> list[dict]:
         d = cat_path.parent
         cat = jsonstate.load(cat_path)
         done_n = errors = 0
-        done_h = total_h = recent_h = recent_n = 0.0
+        done_h = total_h = recent_h = recent_n = error_h = 0.0
         for iid, it in cat.items():
             dur = it.get("duration_s") or 0
             total_h += dur / 3600
             try:
                 mtime = (d / iid / "words.jsonl").stat().st_mtime
             except OSError:
-                errors += (d / iid / "error.txt").exists()
+                failed = (d / iid / "error.txt").exists()
+                errors += failed
+                error_h += dur / 3600 if failed else 0.0
                 continue
             done_n += 1
             done_h += dur / 3600
             if time.time() - mtime < 7200:
                 recent_h += dur / 3600
                 recent_n += 1
-        left_h = total_h - done_h
+        left_h = total_h - done_h - error_h    # like "left": a failed item isn't waiting its turn
         pace = recent_h / 2  # audio hours per hour
         out.append({"subject": d.name, "items": len(cat), "done": done_n, "errors": errors,
                     "left": len(cat) - done_n - errors, "hours_done": round(done_h, 1),

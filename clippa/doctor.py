@@ -340,7 +340,7 @@ def diarizing(cfg: dict) -> list[str]:
     return [k or "base" for k in ["", *base(cfg)["shows"]] if for_show(cfg, k)["transcribe"]["diarize"]]
 
 
-def check_gpu(cfg: dict) -> None:
+def check_gpu(cfg: dict, role: str = "all") -> None:
     tc = cfg["transcribe"]
     if diarizing(cfg) and tc["backend"] == "whisperx":
         if os.environ.get("HF_TOKEN"):
@@ -374,9 +374,9 @@ def check_gpu(cfg: dict) -> None:
         return
     try:
         import torch
-    except ImportError:
-        warn("gpu", "torch not installed: this machine can't transcribe",
-             "only the GPU worker needs it: uv sync --extra gpu")
+    except ImportError:    # the GPU worker's whole job: a fail there, a note on any other machine
+        (fail if role == "gpu" else warn)("gpu", "torch not installed: this machine can't transcribe",
+                                          "only the GPU worker needs it: uv sync --extra gpu")
         return
     if tc["device"] == "cuda":
         if torch.cuda.is_available():
@@ -1681,12 +1681,13 @@ def check_shared_with_serve(cfg: dict) -> None:
     streams = Path(cfg["paths"]["streams"]).resolve()
     for key in ("schedule", "news"):
         p = Path(cfg["paths"][key]).resolve()
-        shared = streams == p or streams in p.parents
+        # under streams, or beside it (the default layout: streams/, schedule.json, news/ in one folder)
+        shared = streams == p or streams.parent in p.parents
         where = "on the streams share" if shared else "is local to this checkout"
         (ok if shared else fail)(
             "config", f"[paths] {key} {where}: {p}",
-            "" if shared else f"serve on another machine writes it: put [paths] {key} under [paths] streams "
-                              "on both machines (the same path)")
+            "" if shared else f"serve on another machine writes it: put [paths] {key} in the folder that holds "
+                              "[paths] streams, or under it, on both machines (the same path)")
 
 
 def check_role_settings(cfg: dict, role: str) -> None:
@@ -1752,7 +1753,7 @@ def main(cfg: dict, offline: bool = False, role: str = "all") -> int:
         check_photos(cfg)
         check_faces(cfg)
         check_review_cams(cfg)
-        check_gpu(cfg)
+        check_gpu(cfg, role)
         check_music(cfg)
     check_keys(cfg, role)
     if role not in ("nas", "control"):

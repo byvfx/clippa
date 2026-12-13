@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import time
 from itertools import pairwise
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from . import jsonstate, media
 from .errors import ClipperError
 
 SR = 8000  # analysis sample rate for take detection
+MIN_MATCH = 0.2  # a take's normalised correlation with the read; unrelated sound is far below
 
 
 def pcm(path: Path, sr: int = SR) -> np.ndarray:
@@ -56,13 +58,20 @@ def find_takes(rec: np.ndarray, read: np.ndarray) -> list[tuple[float, float]]:
     """(start seconds, score) of each place the read plays in the recording, in time order."""
     n = 1 << int(np.ceil(np.log2(len(rec) + len(read))))
     c = np.abs(np.fft.irfft(np.fft.rfft(rec, n) * np.conj(np.fft.rfft(read, n)), n)[:len(rec)])
+    # the score is the correlation over both signals' energy (1.0 = the read itself), so a
+    # recording without the read in it has no match, rather than its best accident scoring 1.0
+    energy = np.concatenate([[0.0], np.cumsum(rec.astype(np.float64) ** 2)])
+    at = np.arange(len(rec))
+    win = energy[np.minimum(at + len(read), len(rec))] - energy[at]
+    ncc = c / np.sqrt(np.maximum(win, 1e-9) * max(float(np.dot(read.astype(np.float64), read)), 1e-9))
     c /= c.max() or 1.0
     takes, gap = [], int(len(read) * 0.8)
     while True:
         i = int(np.argmax(c))
         if c[i] < 0.5:  # well below the strongest match: no more takes
             break
-        takes.append((i / SR, float(c[i])))
+        if ncc[i] >= MIN_MATCH:
+            takes.append((i / SR, float(ncc[i])))
         c[max(0, i - gap):i + gap] = 0
     return sorted(takes)
 
@@ -83,12 +92,30 @@ def cut_points(sil: list[tuple[float, float]], end: float, pc: dict) -> list[flo
     cuts, start = [0.0], 0.0
     while end - start > pc["max_piece_s"]:
         limit = start + pc["max_piece_s"]
-        ok = [min(b - 0.05, limit) for a, b in sil
+        last = end - pc["min_piece_s"]    # the piece after a cut is never under min_piece_s
+        ok = [min(b - 0.05, limit, last) for a, b in sil
               if start + pc["min_piece_s"] <= a + 0.05 <= limit and b - a > 0.15
-              and a + 0.05 < end - pc["min_piece_s"]]
-        start = round(max(ok) if ok else limit, 3)
+              and a + 0.05 < last]
+        start = round(max(ok) if ok else min(limit, last), 3)
         cuts.append(start)
     return cuts + [round(end, 3)]
+
+
+def set_aside_renders(out: Path, old: dict | None, new: dict) -> None:
+    """Renders of other pieces (another take, other cuts) would be stitched as this one's: move
+    them into old-renders/<time>/ rather than delete what was paid for."""
+    def shape(m: dict) -> tuple:
+        return (m.get("recording"), m.get("read"), m.get("take_start"),
+                [(p["start"], p["end"]) for p in m.get("pieces", [])])
+
+    renders = sorted(out.glob("render*.mp4"))
+    if not renders or (old and shape(old) == shape(new)):
+        return
+    keep = out / "old-renders" / time.strftime("%Y%m%d-%H%M%S")
+    keep.mkdir(parents=True, exist_ok=True)
+    for f in renders:
+        f.replace(keep / f.name)
+    print(f"  {len(renders)} render(s) of the earlier pieces moved to {keep}")
 
 
 def prepare(recording: Path, read: Path, pc: dict, take: int = 1, out: Path | None = None) -> Path:
@@ -105,6 +132,7 @@ def prepare(recording: Path, read: Path, pc: dict, take: int = 1, out: Path | No
     t0 = takes[take - 1][0]
     end = min(len(rd) / SR + pc["tail_s"], media.duration(recording) - t0)
     cuts = cut_points(pauses(read, pc), end, pc)
+    old = jsonstate.read(out / "manifest.json", None)
     pieces = []
     for i, (a, b) in enumerate(pairwise(cuts), 1):
         f = out / f"piece{i}.mp4"
@@ -119,6 +147,7 @@ def prepare(recording: Path, read: Path, pc: dict, take: int = 1, out: Path | No
               + ("  <- over the 30 MB single upload" if mb > 30 else ""))
     manifest = {"recording": str(recording.resolve()), "read": str(read.resolve()), "take": take,
                 "take_start": round(t0, 3), "end": round(end, 3), "pieces": pieces}
+    set_aside_renders(out, old, manifest)
     jsonstate.write(out / "manifest.json", manifest)
     print(f"{out}: {len(pieces)} pieces; render each with the character model and save it as renderN.mp4,"
           f" then: clippa perform stitch {out}")
@@ -190,8 +219,6 @@ def lipsync_latentsync(video: Path, audio_wav: Path, pc: dict) -> bytes:
 
 
 def lipsync_sync(video: Path, audio_wav: Path, pc: dict) -> bytes:
-    import time
-
     import requests
 
     h = {"x-api-key": sync_key(pc)}
@@ -218,7 +245,11 @@ def lipsync_sync(video: Path, audio_wav: Path, pc: dict) -> bytes:
         errors = 0
         if s.get("status") == "COMPLETED":
             print(f"Sync {pc['sync_model']}: {time.time() - t0:.0f} s")
-            return requests.get(s["outputUrl"], timeout=600).content
+            r = requests.get(s["outputUrl"], timeout=600)
+            if not r.ok:
+                raise ClipperError(f"Sync job {gid} is done but its video didn't download (HTTP {r.status_code}); "
+                                   f"get it from sync.so rather than paying for another")
+            return r.content
         if s.get("status") in ("FAILED", "REJECTED", "CANCELED", "CANCELLED"):
             raise ClipperError(f"Sync {s.get('status')}: {s.get('errorCode')} {s.get('error')}")
 

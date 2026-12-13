@@ -43,6 +43,7 @@ class RateLimiter:
         self.max_rps, self.min_rps = max_rps, min_rps
         self.rps = max_rps
         self.next_at = 0.0
+        self.paused_until = 0.0     # a 429's pause, which a request already given a slot waits out too
         self.lock = threading.Lock()
 
     def wait(self) -> None:
@@ -51,6 +52,12 @@ class RateLimiter:
             at = max(now, self.next_at)
             self.next_at = at + 1.0 / self.rps
         time.sleep(max(0.0, at - now))
+        while True:     # a 429 while this one slept (throttled()) pauses it too, not only later ones
+            with self.lock:
+                left = self.paused_until - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(left)
 
     def ok(self) -> None:
         with self.lock:
@@ -60,6 +67,7 @@ class RateLimiter:
         with self.lock:
             self.rps = max(self.min_rps, self.rps / 2)
             self.next_at = max(self.next_at, time.monotonic() + pause)
+            self.paused_until = max(self.paused_until, time.monotonic() + pause)
 
 
 THROTTLED_MAX_S = 900  # one request throttled this long is a blocked IP
@@ -267,7 +275,7 @@ def fetch_video(stream_dir: Path, meta: dict, cfg: dict, fixup: bool = False) ->
             except OSError as e:  # the share gone too: say so, but keep the download's own error
                 print(f"{stream_dir.name}: couldn't keep the skip count ({skipped}): {e}", file=sys.stderr)
     if not ok:
-        raise subprocess.CalledProcessError(proc.returncode, proc.args)
+        raise ClipperError(f"{stream_dir.name}: yt-dlp exited {proc.returncode}: the download didn't finish (a retry resumes it)")
     tally.unlink(missing_ok=True)
     # yt-dlp stamps source.ts with the VOD's own Last-Modified (there is no --no-mtime here), which
     # can be older than an audio.wav still beside it: the mtime rule would then serve the previous
