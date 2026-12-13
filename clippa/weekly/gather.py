@@ -98,8 +98,11 @@ def chat_stats(sdir: Path, meta: dict, hours: float) -> dict:
             if LAUGH.search(EMOTE.sub("", c)):
                 laughs += 1
     peak_min, peak = max(per_min.items(), key=lambda kv: kv[1]) if per_min else (0, 0)
+    # _users and _emotes (every emote, not the top 8) are for the week's totals: gather takes
+    # them out before week.json is written
     return {"messages": n, "chatters": len(users), "laughs": laughs, "peak_per_min": peak,
-            "peak_at_s": peak_min * 60, "emotes": dict(emotes.most_common(8))}
+            "peak_at_s": peak_min * 60, "emotes": dict(emotes.most_common(8)),
+            "_users": users, "_emotes": emotes}
 
 
 def load_words(sdir: Path) -> list[dict]:
@@ -134,19 +137,27 @@ UNNAMED = re.compile(r"SPEAKER_\d+")
 def said_by(spoken: list[dict], hook: str, a: float, b: float, min_match: float) -> str:
     """Who said the hook, when it is (nearly) word for word in [a, b) and the stream has
     speaker names (#52): the name, "?" for a voice nobody named; "" when it is not there."""
-    want = Counter(TOKEN.findall(hook.lower()))
+    from difflib import SequenceMatcher
+
+    order = TOKEN.findall(hook.lower())
+    want = Counter(order)
     n = sum(want.values())
     toks = [(t, w.get("speaker")) for w in spoken if a <= w["start"] < b
             for t in TOKEN.findall(w["word"].lower())]
     if n < 3 or not any(s and not UNNAMED.fullmatch(s) and s != "music" for _, s in toks):
         return ""
-    best, at = 0.0, 0
+    best, at = (0.0, 0.0), 0
     for i in range(len(toks)):
-        got = sum((Counter(t for t, _ in toks[i:i + n]) & want).values()) / n
-        if got > best:
-            best, at = got, i
+        win = [t for t, _ in toks[i:i + n]]
+        got = sum((Counter(win) & want).values()) / n
+        if got == 0 or got < best[0]:
+            continue
+        # the same words in the hook's order beat the same words shuffled (a tie)
+        key = (got, SequenceMatcher(None, win, order, autojunk=False).ratio())
+        if key > best:
+            best, at = key, i
     who = Counter(s for _, s in toks[at:at + n] if s).most_common(1)
-    if best < min_match or not who or who[0][0] == "music":
+    if best[0] < min_match or not who or who[0][0] == "music":
         return ""
     return "?" if UNNAMED.fullmatch(who[0][0]) else who[0][0]
 
@@ -161,7 +172,9 @@ def faces_of(sdir: Path) -> list[dict]:
         if not (person and face and frames) or e.get("frame") is None:
             continue
         try:
-            path = sdir / "thumbs" / key / frames[e["frame"]]["path"]
+            if e["frame"] < 1:
+                continue
+            path = sdir / "thumbs" / key / frames[e["frame"] - 1]["path"]   # frames count from 1
         except (IndexError, KeyError, TypeError):
             continue
         if face["width"] > 0.36 or face["height"] > 0.55:
@@ -208,6 +221,8 @@ def gather(cfg: dict, start: datetime, end: datetime, here: Path) -> tuple[dict,
     tz = ZoneInfo(cfg["schedule"]["timezone"])
     wc = cfg["weekly"]
     streams: dict[str, dict] = {}
+    users: dict[str, set] = {}     # each stream's chatters, for the week's count of different ones
+    emotes: dict[str, Counter] = {}
     for sdir in sorted(root.iterdir()):
         meta = _load(sdir / "meta.json")
         if not meta or not meta.get("started_at") or meta.get("kind") == "story":  # not a show (#84)
@@ -243,6 +258,8 @@ def gather(cfg: dict, start: datetime, end: datetime, here: Path) -> tuple[dict,
             hooks.append({"id": p["id"], "hook": p["hook"], "title": p.get("title", ""), "said_by": by})
         shorts = [k for k, v in review.items() if v.get("kind") == "short"]
         counts, n_words = word_counts(spoken, wc["words"])
+        chat = chat_stats(sdir, meta, hours) if not preshow else {}
+        users[sdir.name], emotes[sdir.name] = chat.pop("_users", set()), chat.pop("_emotes", Counter())
         streams[sdir.name] = {
             "show": show, "show_name": show_name, "channel": meta.get("channel"),
             "preshow": preshow, "started_at": at.isoformat(), "day": DAYS[at.weekday()],
@@ -250,7 +267,7 @@ def gather(cfg: dict, start: datetime, end: datetime, here: Path) -> tuple[dict,
             "segments": segments, "compilations": [{"topic": c.get("topic"), "title": c.get("title")}
                                                     for c in seg.get("compilations", [])],
             "shorts": len(shorts), "uploaded": len(uploads), "hooks": hooks,
-            "chat": chat_stats(sdir, meta, hours) if not preshow else {},
+            "chat": chat,
             "words": counts, "spoken_words": n_words,
             "faces": found_faces(sdir, here, wc["face_frames"]) + faces_of(sdir),
         }
@@ -260,10 +277,14 @@ def gather(cfg: dict, start: datetime, end: datetime, here: Path) -> tuple[dict,
         raise ClipperError(f"no streams started {start:%Y-%m-%d} to {end:%Y-%m-%d} under {root}")
     week = {"start": start.strftime("%Y-%m-%d"), "end": (end - timedelta(days=1)).strftime("%Y-%m-%d"),
             "label": week_label(start), "streams": streams}
-    return week, stats_of(week)
+    return week, stats_of(week, users, emotes)
 
 
-def stats_of(week: dict) -> dict:
+def stats_of(week: dict, users: dict[str, set] | None = None,
+             all_emotes: dict[str, Counter] | None = None) -> dict:
+    """users, all_emotes: each stream's chatters and every emote (chat_stats), for a count of
+    different chatters across streams and the top emotes from full counts; without them, the
+    per-stream numbers week.json keeps."""
     live = {k: s for k, s in week["streams"].items() if not s["preshow"]}
     pre = {k: s for k, s in week["streams"].items() if s["preshow"]}
     minutes: Counter = Counter()
@@ -282,15 +303,18 @@ def stats_of(week: dict) -> dict:
         chat_n += c.get("messages", 0)
         laughs += c.get("laughs", 0)
         chatters += c.get("chatters", 0)
-        emotes.update(c.get("emotes", {}))
+        emotes.update(all_emotes[k] if all_emotes and k in all_emotes else c.get("emotes", {}))
         if c.get("peak_per_min", 0) > peak[0]:
             peak = (c["peak_per_min"], k, c.get("peak_at_s", 0))
+    if users is not None:   # someone in two streams' chats is one chatter
+        chatters = len(set().union(*(users.get(k, set()) for k in live)) - {None})
     hours = sum(s["hours"] for s in live.values())
-    fucks = words.pop("_fuck", 0)
+    hours_all = hours + sum(s["hours"] for s in pre.values())
+    fucks = words.pop("_fuck", 0)   # counted in the pre-shows' transcripts too
     spoken = sum(s["spoken_words"] for s in week["streams"].values())
     return {
         "shows": len(live), "preshows": len(pre), "hours": round(hours, 2),
-        "hours_with_preshows": round(hours + sum(s["hours"] for s in pre.values()), 2),
+        "hours_with_preshows": round(hours_all, 2),
         "segments": sum(len(s["segments"]) for s in live.values()),
         "shorts": sum(s["shorts"] for s in week["streams"].values()),
         "chat_messages": chat_n, "chatters": chatters, "laughs": laughs,
@@ -298,7 +322,7 @@ def stats_of(week: dict) -> dict:
         "top_emotes": emotes.most_common(5),
         "screen_minutes": {t: round(m, 1) for t, m in minutes.most_common()},
         "spoken_words": spoken, "fucks": fucks,
-        "fuck_every_s": round(hours * 3600 / fucks) if fucks else 0,
+        "fuck_every_s": round(hours_all * 3600 / fucks) if fucks else 0,
         "said": {w: n for w, n in words.most_common()},
     }
 
