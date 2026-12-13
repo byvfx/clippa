@@ -47,7 +47,7 @@ def load_chat(stream_dir: Path, meta: dict, n: int) -> tuple[list[dict], np.ndar
     msgs = []
     for f in files:
         if f is not full:
-            a = int(f.stem) - t0
+            a = int(f.stem.split("-")[0]) - t0   # <epoch start>[-<end>].jsonl
             covered[max(0, int(a)):min(n, math.ceil(a + CHAT_CHUNK_S))] = True
         for line in f.read_text(encoding="utf-8").splitlines():
             m = json.loads(line)
