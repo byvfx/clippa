@@ -119,8 +119,11 @@ def has_edits(p: dict) -> bool:
 
 def plan_tag(h: dict) -> str:
     """Which plan, and which round of it, an answer is for (Copilot on #488): an Apply on an
-    old message never makes a newer plan."""
-    return hashlib.sha1(h["comment_id"].encode("utf-8")).hexdigest()[:8] + f".{len(h.get('talk') or [])}"
+    old message never makes a newer plan. A plan cut down while it waited (it went up) is a new
+    revision: the button on the old one doesn't apply it."""
+    rev = h.get("revision") or 0
+    return (hashlib.sha1(h["comment_id"].encode("utf-8")).hexdigest()[:8] + f".{len(h.get('talk') or [])}"
+            + (f".r{rev}" if rev else ""))
 
 
 def answer(cfg: dict, sdir: Path, key: str, verb: str, who: str, text: str = "", tag: str = "") -> dict:
@@ -208,7 +211,8 @@ def queue_music(sdir: Path, key: str, changes: list[dict], line: str, who: str,
 
 def music_held(sdir: Path) -> set[str]:
     """Item keys a music change will cut again and hasn't yet: its retake is queued, failed, or
-    cut and not sent for review. The latest music change over an item decides."""
+    cut and not sent for review, or a compilation it couldn't cut again (a part is up, held).
+    The latest music change over an item decides."""
     last: dict[str, dict] = {}
     for hs in (jsonstate.read_or(sdir / "retakes.json", {}) or {}).values():
         for h in hs:
@@ -218,7 +222,8 @@ def music_held(sdir: Path) -> set[str]:
                 if k not in last or h.get("at", "") >= last[k].get("at", ""):
                     last[k] = h
     return {k for k, h in last.items()
-            if h.get("result") in ("queued", "error") or h.get("publish") == "pending"}
+            if h.get("result") in ("queued", "error") or h.get("publish") == "pending"
+            or k in (h.get("held") or [])}
 
 
 def music_hits(sdir: Path, changes: list[dict]) -> dict[str, tuple[dict, tuple[float, float]]]:
@@ -753,7 +758,12 @@ def settle_plan(cfg: dict, sdir: Path, st: dict, row: dict, p: dict) -> list[str
             p.update(trim=None, layout=None, thumbnail=None, description=None, hashtags=None)
             if "story_parts" in p:
                 p["story_parts"] = None
-            cant.append(f"It's on YouTube already, so {' and '.join(gone)} can't change there "
+        # an Undo's way back to the old video, layout, cover or story: none of those can change now
+        restores = [k for k in ("cut_restore", "layout_restore", "cover_restore", "story_restore") if p.get(k)]
+        for k in restores:
+            p.pop(k)
+        if gone or restores:
+            cant.append(f"It's on YouTube already, so {' and '.join(gone) or 'the video'} can't change there "
                         "(only its title can); a new upload would be a new video.")
     lines = []
     if st["kind"] == "segment" and is_story(sdir):
@@ -1065,18 +1075,38 @@ def trim_pick(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
 
     with jsonstate.update(sdir / "candidates.json", {}) as data:
         rec = next(r for r in data["pass_a"] if r["id"] == st["id"])
+        was = {k: rec[k] for k in ("in_s", "out_s", "orig_in_s", "orig_out_s") if k in rec}
         rec.setdefault("orig_in_s", rec["in_s"])
         rec.setdefault("orig_out_s", rec["out_s"])
         rec["in_s"], rec["out_s"] = a, b
-    cut_picks(sdir, cfg, ids=[st["id"]])
+    try:
+        cut_picks(sdir, cfg, ids=[st["id"]])
+    except BaseException:   # the cut failed: the points go back with the video still the old one
+        with jsonstate.update(sdir / "candidates.json", {}) as data:
+            rec = next(r for r in data["pass_a"] if r["id"] == st["id"])
+            for k in ("orig_in_s", "orig_out_s"):
+                rec.pop(k, None)
+            rec.update(was)
+        raise
 
 
 def trim_short(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
     from . import shorts
 
     with jsonstate.update(sdir / "shorts.json", {}) as data:  # the worker may be rendering
-        data.setdefault(short_key(st), {})["window_override"] = [a, b]
-    shorts.run(sdir, cfg, ids=[short_key(st).split("_")[0]])
+        rec = data.setdefault(short_key(st), {})
+        was = rec.get("window_override")
+        rec["window_override"] = [a, b]
+    try:
+        shorts.run(sdir, cfg, ids=[short_key(st).split("_")[0]])
+    except BaseException:   # the render failed: the old window stays, as the video does
+        with jsonstate.update(sdir / "shorts.json", {}) as data:
+            rec = data.setdefault(short_key(st), {})
+            if was is None:
+                rec.pop("window_override", None)
+            else:
+                rec["window_override"] = was
+        raise
 
 
 def shift_chapters(chapters: list[dict], delta: float, dur: float) -> list[dict]:
@@ -1116,6 +1146,9 @@ def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
     sid = st["id"]
     with jsonstate.update(sdir / "segments.json", {}) as data:
         seg = next(x for x in data["segments"] if x["id"] == sid)
+        before_seg = dict(seg)
+        before_over = {c["file"]: json.loads(json.dumps(c.get("parts_override")))
+                       for c in data.get("compilations", []) if sid in c["segments"]}
         delta, was = a - seg["start_s"], [seg["start_s"], seg["end_s"]]
         seg.setdefault("orig_start_s", seg["start_s"])
         seg.setdefault("orig_end_s", seg["end_s"])
@@ -1128,7 +1161,20 @@ def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
                     del over[sid]   # the segment is back to the compilation's part (an Undo)
                 if not over:
                     c.pop("parts_override")
-    cut_segments(sdir, cfg, ids=[sid])
+    try:
+        cut_segments(sdir, cfg, ids=[sid])
+    except BaseException:   # the cut failed: the points (and its compilations' parts) go back
+        with jsonstate.update(sdir / "segments.json", {}) as data:
+            row = next(x for x in data["segments"] if x["id"] == sid)
+            row.clear()
+            row.update(before_seg)
+            for c in data.get("compilations", []):
+                if c["file"] in before_over:
+                    if before_over[c["file"]] is None:
+                        c.pop("parts_override", None)
+                    else:
+                        c["parts_override"] = before_over[c["file"]]
+        raise
     draft = sdir / "metadata" / "segments" / f"{Path(seg['file']).stem}.json"
     if draft.exists():
         rewrite_draft(cfg, draft, shift_chapters(jsonstate.read(draft, {}).get("chapters", []),
@@ -1421,9 +1467,10 @@ def prune_before(sdir: Path, key: str, keep: dict) -> None:
 
 
 def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa: C901
-          rename_live: bool = False) -> tuple[list[str], list[str]]:
+          rename_live: bool = False, held: list[str] | None = None) -> tuple[list[str], list[str]]:
     """Make the plan's edits. Returns (what changed, item keys whose video changed).
-    rename_live: a person said yes to this plan's title, so a video that's up is renamed too."""
+    rename_live: a person said yes to this plan's title, so a video that's up is renamed too.
+    held: gets the compilations a music change couldn't fix (recut_music)."""
     from . import actions, shorts, thumbs
     from .meta import captions_only
 
@@ -1467,7 +1514,7 @@ def apply(cfg: dict, sdir: Path, key: str, st: dict, p: dict, who: str,  # noqa:
         done.append(restored)
         videos.append(key)
     if p.get("music"):
-        done_m, videos_m = recut_music(cfg, sdir, p["music"])
+        done_m, videos_m = recut_music(cfg, sdir, p["music"], held)
         done += done_m
         videos += [k for k in videos_m if k not in videos]
     if p.get("layout_restore") and st["kind"] == "short":   # an Undo: the scenes as they were
@@ -1719,10 +1766,12 @@ def short_cover(cfg: dict, sdir: Path, st: dict, th: dict, who: str) -> list[str
     return out
 
 
-def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], list[str]]:
+def recut_music(cfg: dict, sdir: Path, changes: list[dict],
+                held: list[str] | None = None) -> tuple[list[str], list[str]]:
     """Every video over the stretches whose music fix changed, cut again with music.json as it
     is now (the stems a new erase needs split first). One that's on YouTube already stays as
-    it is: Studio's Erase song is the fix there. Returns (what was done, item keys re-cut)."""
+    it is: Studio's Erase song is the fix there. Returns (what was done, item keys re-cut);
+    held gets the compilations left with the old sound (_recut_comps)."""
     from . import actions, music, shorts
     from .cut import cut_picks, cut_segments
 
@@ -1756,19 +1805,22 @@ def recut_music(cfg: dict, sdir: Path, changes: list[dict]) -> tuple[list[str], 
             raise ClipperError("a story's video is an edit of other videos: fix the music in its parts' "
                                f"streams, then clippa story cut {sdir.name.removeprefix('story-')}")
         cut_segments(sdir, cfg, ids=segs)   # the same in and out points: only the sound changes
-    videos += _recut_comps(cfg, sdir, rows, state, over, set(segs), done, changes)
+    videos += _recut_comps(cfg, sdir, rows, state, over, set(segs), done, changes, held)
     if up:
         done.append(f"not cut again, on YouTube already (Studio's Erase song): {', '.join(sorted(up))}")
     return done, sorted(set(videos))
 
 
 def _recut_comps(cfg: dict, sdir: Path, rows: dict, state: dict, over: set[str], cut: set[str],
-                 done: list[str], changes: list[dict] | None = None) -> list[str]:
+                 done: list[str], changes: list[dict] | None = None,
+                 held: list[str] | None = None) -> list[str]:
     """Join again the compilations with a part over the change (over), from their segments' new
     files (cut). One on YouTube stays as it is, and so does one whose part over the change is on
     YouTube: its file wasn't cut again, so the join would bring nothing new. #306: a part with a
     file of its own is over the change by its own in and out points, whatever its segment's are
-    now (a segment trimmed after its compilation kept the old ones). Returns their keys."""
+    now (a segment trimmed after its compilation kept the old ones). Returns their keys. One
+    left out because a part is up still has the old sound: it goes into held, and music_held
+    keeps it from uploading."""
     from .cut import PARTS_DIR, cut_compilations, own_file, slug
 
     comps, keys = [], []
@@ -1788,7 +1840,9 @@ def _recut_comps(cfg: dict, sdir: Path, rows: dict, state: dict, over: set[str],
             continue   # not over it, or up (listed with the others): its file stays as YouTube has it
         if stale := sorted(over & set(c["segments"]) - cut - set(own)):
             done.append(f"{ck} not cut again: its part {', '.join(stale)} is on YouTube already, so that "
-                        "part's file stays as it is")
+                        "part's file stays as it is; held back from upload (it has the old sound)")
+            if held is not None and ck in state:
+                held.append(ck)
             continue
         comps.append(c)
         if ck in state:
@@ -1808,8 +1862,9 @@ def run_queued(cfg: dict, sdir: Path, key: str, entry: dict) -> dict:
     t = time.time()
     row = actions.describe(cfg, sdir, links=False).get(key) or {}   # files only: no Kitsu for this
     entry = _settle(sdir, key, entry, before=keep_before(sdir, key, st, row, cfg))
+    held: list[str] = []   # compilations the change couldn't fix: still held (music_held)
     try:
-        done, videos = apply(cfg, sdir, key, st, entry["plan"], entry.get("who") or "war room")
+        done, videos = apply(cfg, sdir, key, st, entry["plan"], entry.get("who") or "war room", held=held)
     except Exception as e:
         _settle(sdir, key, entry, result="error", error=f"{type(e).__name__}: {e}")
         gazu = review.connect(cfg["review"])
@@ -1819,7 +1874,7 @@ def run_queued(cfg: dict, sdir: Path, key: str, entry: dict) -> dict:
         raise
     prune_before(sdir, key, entry.get("before") or {})
     entry = _settle(sdir, key, entry, result="applied", applied=done, publish="pending",
-                    videos=videos, summary=done[0], seconds=round(time.time() - t))
+                    videos=videos, summary=done[0], seconds=round(time.time() - t), held=held)
     print(f"{short}: {'; '.join(done)} ({time.time() - t:.0f}s)")
     if videos:
         publish_retake(cfg, sdir, key, entry)
@@ -2091,7 +2146,8 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
             raise
         if p != h["plan"]:
             print(f"{row['short']}: on YouTube since the plan was made, or its clip is; asking again", flush=True)
-            h = _settle(sdir, key, h, plan=p, words=words, result="proposed", answered_by="", error="")
+            h = _settle(sdir, key, h, plan=p, words=words, result="proposed", answered_by="", error="",
+                        revision=(h.get("revision") or 0) + 1)
             propose(cfg, sdir, key, h)
             return h
     who = h.get("answered_by") or "clippa retake"
@@ -2463,6 +2519,9 @@ def run(cfg: dict, stream: str | None = None, item: str | None = None,
     from . import actions, review
 
     root = base(cfg)
+    if dry_run and sync:   # a sync writes review.json and can change Kitsu (cover text edits)
+        print("dry run: retake notes as last synced (review.json), Kitsu not read")
+        sync = False
     if item:
         it = actions.resolve(root, item, stream)
         if comment is None:
