@@ -422,6 +422,7 @@ SHORT = {"kind": "short", "id": "t12", "file": "shorts/v01_t12.mp4"}
 def test_a_short_cover_is_planned_on_its_clips_only_when_short_covers_are_on(stream):
     cfg, sdir, seen = stream
     jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT})
+    jsonstate.write(sdir / "shorts.json", {"v01_t12": {"clip": "03_t12_x.mp4"}})   # cut from c03_t12
     p = {**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "Jer's face", "text": None}}
     words = retake.settle_plan(cfg, sdir, SHORT, ROW, json_copy(p))
     assert words == ["Can't do: Not the cover: Shorts' covers aren't on ([youtube] short_thumbnails)."]
@@ -438,6 +439,7 @@ def test_a_short_cover_is_not_planned_on_a_clip_thats_up(stream, monkeypatch):
     cfg, sdir, seen = stream
     cfg["youtube"]["short_thumbnails"], cfg["thumbnail"]["style"] = True, "enquirer"
     jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT})
+    jsonstate.write(sdir / "shorts.json", {"v01_t12": {"clip": "03_t12_x.mp4"}})   # cut from c03_t12
     monkeypatch.setattr(actions, "describe", lambda cfg, d, **k: {KEY: {"uploaded": True}})
     q = json_copy({**PLAN, "trim": None, "thumbnail": {"redo": True, "guidance": "", "text": "BIG"}})
     words = retake.settle_plan(cfg, sdir, SHORT, ROW, q)
@@ -449,6 +451,7 @@ def test_a_short_cover_is_made_on_its_clip(stream, monkeypatch):
     from clippa import thumbs
     cfg, sdir, seen = stream
     jsonstate.write(sdir / "review_state.json", {KEY: ST, "v01_t12": SHORT})
+    jsonstate.write(sdir / "shorts.json", {"v01_t12": {"clip": "03_t12_x.mp4"}})   # cut from c03_t12
     runs, texts = [], []
     monkeypatch.setattr(thumbs, "run", lambda sdir, cfg, **k: runs.append(k))
     monkeypatch.setattr(actions, "thumbtext", lambda cfg, item, text, who: texts.append((item.key, text)))
@@ -634,7 +637,7 @@ def short_stream(sdir):
     (sdir / "clips").mkdir()
     (sdir / "clips" / "03_t12_x.jpg").write_bytes(b"cover v1")
     jsonstate.write(sdir / "thumbnails.json", {"clips/03_t12_x": {"text": "OLD WORDS", "t": 3.0}})
-    jsonstate.write(sdir / "shorts.json", {"v01_t12": {"layout": "cams", "layout_by": "model"}})
+    jsonstate.write(sdir / "shorts.json", {"v01_t12": {"layout": "cams", "layout_by": "model", "clip": "03_t12_x.mp4"}})
 
 
 def test_a_shorts_cover_undo_puts_back_its_clips(stream, monkeypatch):

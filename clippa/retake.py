@@ -77,13 +77,31 @@ def pending(cfg: dict, stream: str | None = None) -> list[tuple[Path, str, dict]
     dirs = [stream_dir(cfg, stream)] if stream else review_dirs(cfg)
     out = []
     for d in dirs:
-        done = {c for hs in jsonstate.read(d / "retakes.json", {}).values() for h in hs
-                for c in (h["comment_id"], *h.get("reply_ids", []))}
+        done = handled_notes(jsonstate.read(d / "retakes.json", {}))
         for key, r in jsonstate.read(d / "review.json", {}).items():
             if r.get("decision") == "changes_requested" and r.get("comment") \
-                    and note_id(r) not in done:
+                    and handled_id(key, note_id(r)) not in done:
                 out.append((d, key, r))
     return out
+
+
+def handled_id(key: str, cid: str) -> str | tuple[str, str]:
+    """A note id as the handled set keeps it: a legacy text hash with its item (the same words
+    on two items are two notes), a Kitsu comment id as it is (one note, wherever it was taken)."""
+    return (key, cid) if cid.startswith("text:") else cid
+
+
+def refuse_handled(it, cid: str) -> None:
+    """`clippa retake --items` on a note retakes.json has taken already: again, it would replan
+    (a paid call) or trim once more. ClipperError; --comment tries a new note."""
+    if handled_id(it.key, cid) in handled_notes(jsonstate.read(it.stream_dir / "retakes.json", {})):
+        raise ClipperError(f"{it.ref}'s note was handled already; pass --comment to try a new one")
+
+
+def handled_notes(retakes: dict) -> set:
+    """The notes (and replies) retakes.json has taken, as handled_id gives them."""
+    return {handled_id(key, str(c or "")) for key, hs in retakes.items() for h in hs
+            for c in (h["comment_id"], *h.get("reply_ids", []))}
 
 
 def queued(cfg: dict, stream: str | None = None) -> list[tuple[Path, str, dict]]:
@@ -142,6 +160,10 @@ def answer(cfg: dict, sdir: Path, key: str, verb: str, who: str, text: str = "",
             raise ClipperError("no retake plan is waiting for an answer on this item")
         if tag and tag != plan_tag(h):
             raise ClipperError("the plan has changed since that one was shown: answer the one waiting now")
+        if verb == "apply" and h.get("replan_failed"):
+            # the plan shown is the one before the change asked for: never applied for it
+            raise ClipperError("the plan couldn't be made again after the change asked for: "
+                               "Change it once more, or cancel it")
         if verb == "apply" and not has_edits(h.get("plan") or {}):
             raise ClipperError("this plan changes nothing: answer it with Change it, or cancel it")
         if verb == "change":
@@ -302,7 +324,7 @@ def window(sdir: Path, st: dict) -> tuple[float, float] | None:
     part's start and its last part's end."""
     kind = st["kind"]
     if kind == "pick":
-        c = next(r for r in jsonstate.read(sdir / "candidates.json", {})["pass_a"] if r["id"] == st["id"])
+        c = pick_record(jsonstate.read(sdir / "candidates.json", {}), st)
         return c["in_s"], c["out_s"]
     if kind == "short":
         s = jsonstate.read(sdir / "shorts.json", {})[short_key(st)]
@@ -314,6 +336,23 @@ def window(sdir: Path, st: dict) -> tuple[float, float] | None:
         segs = comp_segments(sdir, st)
         return segs[0]["start_s"], segs[-1]["end_s"]
     return None
+
+
+def pick_record(data: dict, st: dict) -> dict:
+    """A clip's pass_a record (candidates.json data), by its id, once its key's number is still
+    that id's: after a rescore over a new windows.json the id (t12) can name another moment,
+    whose number differs (scoring.retire_numbers), and a trim there would cut the wrong clip."""
+    from .states import number_history
+
+    try:
+        n = int(Path(st.get("file", "").replace("\\", "/")).name.split("_", 1)[0])
+    except ValueError:   # not a numbered clip file: the id alone, as before
+        n = None
+    had = number_history(data.get("pass_b") or {})
+    if n is not None and had and had.get(st["id"]) != n:
+        raise ClipperError(f"clip {n:02d} ({st['id']}) is not one of the current picks since a rescore: "
+                           "its moment can't be found to trim")
+    return next(r for r in data["pass_a"] if r["id"] == st["id"])
 
 
 def short_key(st: dict) -> str:
@@ -527,9 +566,16 @@ def short_covers(cfg: dict) -> bool:
 
 
 def clip_of(sdir: Path, st: dict) -> str | None:
-    """The review key of the clip a Short is cut from (its cover is drawn from that one's)."""
+    """The review key of the clip a Short is cut from (its cover is drawn from that one's): the
+    clip its shorts.json entry names ("clip": 03_t12_<slug>.mp4), else the one of its number
+    (v03_t12 is cut from c03_t12); not just any with its id, which a rescore can give to another
+    moment."""
     state = jsonstate.read_or(sdir / "review_state.json", {}) or {}
-    return next((k for k, x in state.items() if x.get("kind") == "pick" and x.get("id") == st["id"]), None)
+    side = (jsonstate.read_or(sdir / "shorts.json", {}) or {}).get(short_key(st)) or {}
+    n = side["clip"].split("_", 1)[0] if side.get("clip") else short_key(st).split("_", 1)[0][1:]
+    key = f"c{n}_{st['id']}"
+    x = state.get(key) or {}
+    return key if x.get("kind") == "pick" and x.get("id") == st["id"] else None
 
 
 def clip_up(cfg: dict, sdir: Path, clip: str | None) -> bool:
@@ -717,6 +763,14 @@ def trim_lengths(sdir: Path, st: dict, cur: tuple[float, float],
     its start (the cut copies the stream), and a compilation runs its parts, not the stream
     between them (Copilot on #488)."""
     (a0, b0), (a, b) = cur, win
+    if st["kind"] == "short":   # a tightened Short runs without its pauses ([edit] tighten)
+        side = jsonstate.read_or(sdir / Path(st["file"].replace("\\", "/")).with_suffix(".json"), {}) or {}
+        base = side.get("in_s", a0)
+        pauses = [(base + c["from"], base + c["to"]) for c in (side.get("tightened") or {}).get("pauses") or []]
+
+        def gone(x: float, y: float) -> float:
+            return sum(max(0.0, min(t, y) - max(f, x)) for f, t in pauses)
+        return (b0 - a0 - gone(a0, b0), b - a - gone(a, b)), None
     if st["kind"] not in ("segment", "compilation"):
         return (b0 - a0, b - a), None
     k = None
@@ -960,13 +1014,22 @@ def settle_story(cfg: dict, sdir: Path, st: dict, p: dict, cant: list[str]) -> l
 def preview_pieces(cur: tuple[float, float], win: tuple[float, float], s: float) -> list[tuple[float, str]]:
     """(stream time, label) of each s-second piece of a trim's preview: for each end the trim
     moves, its last (or first) s seconds as the video is and as the plan makes it."""
+    return [(x, label) for x, _n, label in preview_spans(cur, win, s)]
+
+
+def preview_spans(cur: tuple[float, float], win: tuple[float, float],
+                  s: float) -> list[tuple[float, float, str]]:
+    """preview_pieces with each piece's length: s seconds, or less where the video (as it is,
+    or as the plan makes it) is shorter, so no piece shows footage outside it."""
     (a0, b0), (a, b) = cur, win
     out = []
     if abs(a - a0) >= 0.3:
-        out += [(max(0.0, a0), "BEFORE - how it starts now"), (max(0.0, a), "AFTER - how it would start")]
+        out += [(max(0.0, a0), min(s, b0 - a0), "BEFORE - how it starts now"),
+                (max(0.0, a), min(s, b - a), "AFTER - how it would start")]
     if abs(b - b0) >= 0.3:
-        out += [(max(0.0, b0 - s), "BEFORE - how it ends now"), (max(0.0, b - s), "AFTER - how it would end")]
-    return out
+        x0, x = max(0.0, a0, b0 - s), max(0.0, a, b - s)
+        out += [(x0, b0 - x0, "BEFORE - how it ends now"), (x, b - x, "AFTER - how it would end")]
+    return [p for p in out if p[1] > 0]
 
 
 def trim_preview(cfg: dict, sdir: Path, key: str, cid: str, cur: tuple[float, float],
@@ -982,7 +1045,7 @@ def trim_preview(cfg: dict, sdir: Path, key: str, cid: str, cur: tuple[float, fl
     from .receipts import esc, first_font
 
     s = float(cfg["retake"]["preview_s"] or 0)
-    pieces = preview_pieces(cur, win, s) if s > 0 else []
+    pieces = preview_spans(cur, win, s) if s > 0 else []
     if not pieces:
         return None
     try:
@@ -996,13 +1059,13 @@ def trim_preview(cfg: dict, sdir: Path, key: str, cid: str, cur: tuple[float, fl
             font = None
         dst = sdir / PLAN_DIR / f"{key}.{re.sub(r'[^A-Za-z0-9_-]+', '-', cid)}.mp4"
         dst.parent.mkdir(parents=True, exist_ok=True)
-        inputs = [a for x, _ in pieces
-                  for a in ("-protocol_whitelist", "file", "-ss", f"{x:.3f}", "-t", f"{s:.3f}", "-i", str(src))]
+        inputs = [a for x, n, _ in pieces
+                  for a in ("-protocol_whitelist", "file", "-ss", f"{x:.3f}", "-t", f"{n:.3f}", "-i", str(src))]
         tmp = dst.with_name(dst.stem + ".tmp.mp4")
         args = [x if x != "192k" else "96k" for x in encode_args(codec, rc["preview_quality"])]
         for labelled in ([True, False] if font else [False]):   # an ffmpeg without drawtext: no labels
             graph = []
-            for i, (_, label) in enumerate(pieces):
+            for i, (_, _n, label) in enumerate(pieces):
                 draw = (f",drawtext=fontfile={esc(font)}:text='{label}':x=(w-tw)/2:y=h-th-24:fontsize=26:"
                         "fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=8") if labelled else ""
                 graph.append(f"[{i}:v:0]setpts=PTS-STARTPTS,scale=-2:360,fps={rc['preview_fps']},setsar=1{draw}[v{i}];"
@@ -1074,7 +1137,7 @@ def trim_pick(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
     from .cut import cut_picks
 
     with jsonstate.update(sdir / "candidates.json", {}) as data:
-        rec = next(r for r in data["pass_a"] if r["id"] == st["id"])
+        rec = pick_record(data, st)
         was = {k: rec[k] for k in ("in_s", "out_s", "orig_in_s", "orig_out_s") if k in rec}
         rec.setdefault("orig_in_s", rec["in_s"])
         rec.setdefault("orig_out_s", rec["out_s"])
@@ -2123,12 +2186,13 @@ def run_answered(cfg: dict, sdir: Path, key: str, h: dict) -> dict:
             p, cost = plan(cfg, sdir, key, st, row, h["comment"], talk=h.get("talk"))
             words = settle_plan(cfg, sdir, st, row, p)
         except Exception as e:   # waiting again, not planned on every run: Change it once more
-            _settle(sdir, key, h, result="proposed", error=f"{type(e).__name__}: {e}")
+            # the plan kept is the one before the change: Apply is refused until a plan is made
+            _settle(sdir, key, h, result="proposed", error=f"{type(e).__name__}: {e}", replan_failed=True)
             raise
         words = same_cut(words, p, h.get("plan") or {})
         print(f"{row['short']}: replanned after {h['talk'][-1]['text']!r}\n  plan: "
               f"{json.dumps(p, ensure_ascii=False)}  (${cost:.3f})", flush=True)
-        h = _settle(sdir, key, h, plan=p, words=words, result="proposed", error="",
+        h = _settle(sdir, key, h, plan=p, words=words, result="proposed", error="", replan_failed=False,
                     cost_usd=round((h.get("cost_usd") or 0) + cost, 4),
                     preview=plan_preview(cfg, sdir, key, st, {**h, "plan": p}))
         propose(cfg, sdir, key, h)
@@ -2259,7 +2323,9 @@ def publish_retake(cfg: dict, sdir: Path, key: str, entry: dict) -> None:
     if entry.get("kitsu") != "done":
         _publish_kitsu(cfg, sdir, key, entry, st, short, summary, is_music)
         _mark(sdir, key, entry, kitsu="done")
-    review.sync(sdir, cfg, keys=[key], quiet=True)
+    # the videos it re-cut too: each went back to waiting in Kitsu, and review.json must say so
+    # before a replan (with Discord off, no whole-stream sync follows)
+    review.sync(sdir, cfg, keys=list(dict.fromkeys([key, *entry.get("videos", [])])), quiet=True)
     st = jsonstate.read(sdir / "review_state.json", {})[key]
     if cfg["discord"]["enabled"] and cfg["discord"]["review_channel_id"]:
         notify.post(sdir, cfg, keys=[key], force=True, undo=not is_music,
@@ -2531,6 +2597,7 @@ def run(cfg: dict, stream: str | None = None, item: str | None = None,
             if not r.get("comment"):
                 raise ClipperError(f"{it.ref} has no retake note; pass --comment to try one")
             comment, cid = r["comment"], note_id(r)
+            refuse_handled(it, cid)
         else:
             cid = f"manual:{int(time.time())}"
         todo = [(it.stream_dir, it.key, {"comment": comment, "comment_id": cid})]
