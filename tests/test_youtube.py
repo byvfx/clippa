@@ -122,8 +122,8 @@ def test_upload_one_records_the_upload_before_the_extras(upload_cfg, tmp_path, m
     def finish(*a):
         raise RuntimeError("playlist down")
     monkeypatch.setattr(youtube, "finish", finish)
-    with pytest.raises(RuntimeError):
-        youtube.upload_one(upload_cfg, object(), e, sched, path, {}, {}, tmp_path / "pl.json", ZoneInfo("UTC"))
+    # warned, not raised: the hourly run mustn't count an uploaded video as failed (audit p4 #35)
+    youtube.upload_one(upload_cfg, object(), e, sched, path, {}, {}, tmp_path / "pl.json", ZoneInfo("UTC"))
     saved = jsonstate.read(path)["entries"][0]
     assert saved["status"] == "uploaded" and saved["video_id"] == "vid123" and saved["url"] == "https://youtu.be/vid123"
     assert "last_error" not in saved and "last_error_at" not in saved  # the retry that worked

@@ -112,9 +112,12 @@ def service(paths: dict, sign_in: bool = False, creds=None):
 
 # ---------- metadata ----------
 
-def clean(text: str, limit: int) -> str:
-    """YouTube rejects < and > in titles and descriptions."""
+def clean(text: str, limit: int, chars: bool = False) -> str:
+    """YouTube rejects < and > in titles and descriptions. limit is in UTF-8 bytes (a
+    description's 5000), or in characters with chars (a title's 100)."""
     text = (text or "").replace("<", "‹").replace(">", "›").strip()
+    if chars:
+        return text if len(text) <= limit else text[:limit].rstrip()
     return text if len(text.encode("utf-8")) <= limit else text.encode("utf-8")[:limit].decode("utf-8", "ignore").rstrip()
 
 
@@ -150,13 +153,13 @@ def metadata(entry: dict, cfg: dict) -> dict:
     masked = [n for n, v in (("title", title), ("description", description), ("tags", ",".join(tags)))
               if mask(v) != v]
     title, description, tags = mask(title), mask(description), [mask(t) for t in tags]
-    cut = [n for n, v, limit in (("title", title, 100), ("description", description, 5000))
-           if clean(v, limit) != clean(v, len(v.encode("utf-8")) * 3)]   # over YouTube's limit (‹ is 3 bytes)
+    cut = [n for n, v, limit, ch in (("title", title, 100, True), ("description", description, 5000, False))
+           if clean(v, limit, ch) != clean(v, len(v.encode("utf-8")) * 3, ch)]   # over YouTube's limit (‹ is 3 bytes)
     srt, jpg = video.with_suffix(".srt"), video.with_suffix(".jpg")
     playlist = value("Playlist").strip()
     show_list = (cfg["youtube"]["show_playlist"].format(show=cfg["meta"]["show_name"])
                  if cfg["youtube"]["show_playlist"] and cfg["meta"]["show_name"] else "")
-    return {"title": clean(title, 100), "description": clean(description, 5000), "tags": tags,
+    return {"title": clean(title, 100, chars=True), "description": clean(description, 5000), "tags": tags,
             "playlist": playlist, "playlists": list(dict.fromkeys(p for p in (playlist, show_list) if p)),
             "srt": srt if srt.exists() else None,
             "thumb": jpg if jpg.exists() and cfg["youtube"]["thumbnails"]
@@ -357,6 +360,12 @@ def note_links(sched_path: Path, key: str, links: str) -> None:
     mark(sched_path, key, source_links=links)
 
 
+def snippet_lock(cfg: dict):
+    """Held around a snippet's read and write-back (a retitle, a link backfill): each sends
+    the whole snippet back, so one landing between the other's two calls would undo it."""
+    return jsonstate.locked(cfg["paths"]["schedule"].with_name("youtube_snippet"))
+
+
 def spare(cfg: dict) -> int:
     """Data API units the backfills may still spend today (ytquota.spare)."""
     return ytquota.spare(cfg["youtube"], cfg["paths"]["youtube_quota"])
@@ -392,18 +401,19 @@ def backfill_links(cfg: dict, sched: dict, sched_path: Path, dry_run: bool,
         print(f"  {e['url']} {e['title'][:60]}\n    " + (want.replace("\n", "\n    ") or "(links removed)"))
         if dry_run:
             continue
-        found = yt.videos().list(part="snippet", id=e["video_id"]).execute().get("items", [])
-        if not found:  # deleted in Studio: not tried again every hour (#77 M12)
-            print("    not on YouTube any more; skipped from now on")
-            mark(sched_path, e["key"], gone_at=datetime.now(UTC).isoformat(timespec="seconds"))
-            continue
-        sn = found[0]["snippet"]  # an update replaces the whole snippet: send back what's there
-        body = {k: sn[k] for k in ("title", "categoryId", "tags", "defaultLanguage",
-                                   "defaultAudioLanguage") if k in sn}
-        body["description"] = clean(with_links(sn.get("description", ""),
-                                               e.get("source_links", ""), want), 5000)
-        # One try: a failure is retried by the next hourly run, within that day's quota.
-        yt.videos().update(part="snippet", body={"id": e["video_id"], "snippet": body}).execute()
+        with snippet_lock(cfg):  # a retitle mustn't land between the read and the write
+            found = yt.videos().list(part="snippet", id=e["video_id"]).execute().get("items", [])
+            if not found:  # deleted in Studio: not tried again every hour (#77 M12)
+                print("    not on YouTube any more; skipped from now on")
+                mark(sched_path, e["key"], gone_at=datetime.now(UTC).isoformat(timespec="seconds"))
+                continue
+            sn = found[0]["snippet"]  # an update replaces the whole snippet: send back what's there
+            body = {k: sn[k] for k in ("title", "categoryId", "tags", "defaultLanguage",
+                                       "defaultAudioLanguage") if k in sn}
+            body["description"] = clean(with_links(sn.get("description", ""),
+                                                   e.get("source_links", ""), want), 5000)
+            # One try: a failure is retried by the next hourly run, within that day's quota.
+            yt.videos().update(part="snippet", body={"id": e["video_id"], "snippet": body}).execute()
         note_links(sched_path, e["key"], want)
 
 
@@ -767,12 +777,14 @@ def upload_due(cfg: dict, sched: dict, sched_path: Path, dry_run: bool, limit: i
     if dry_run:
         for e in due:
             m = metadata(e, cfg)
+            syc = for_stream(cfg, cfg["paths"]["streams"] / e["stream"])["youtube"]  # as upload_one
             parents = source_parents(cfg, e, sched["entries"], sources)
+            lists = ", ".join(m["playlists"]) if syc["add_to_playlist"] else ""
             print(f"  {datetime.fromisoformat(e['publish_at']).astimezone(tz):%a %m-%d %H:%M} "
                   f"{e['kind']:<11} {m['title']}\n      tags {len(m['tags'])}, "
-                  f"captions {'yes' if m['srt'] else 'no'}, "
+                  f"captions {'yes' if syc['captions'] and m['srt'] else 'no'}, "
                   f"thumbnail {m['thumb'].name if m['thumb'] else 'no'}, "
-                  f"playlist {m['playlist'] or '-'}, "
+                  f"playlist {lists or '-'}, "
                   f"links to {', '.join(p['id'] for _, p, _ in parents) or '-'} (if public by then)")
             if m["masked"]:
                 print(f"      masked banned words in {', '.join(m['masked'])}: fix the Kitsu columns too")
@@ -866,7 +878,10 @@ def upload_one(cfg: dict, yt, e: dict, sched: dict, sched_path: Path, sources: d
                 x.pop("last_error_at", None)
     print(f"  {url} ({time.time() - t:.0f}s)" + (f", links {links!r}" if links else ""), flush=True)
     ytquota.uploaded(cfg["paths"]["youtube_quota"])
-    finish(yt, cfg, e, m, vid, playlists, cache_path, sched_path)
+    try:  # the upload is recorded: a failure in the extras isn't a failed upload
+        finish(yt, cfg, e, m, vid, playlists, cache_path, sched_path)
+    except Exception as ex:  # noqa: BLE001
+        print(f"  warning: after the upload: {type(ex).__name__}: {ex}", flush=True)
 
 
 # ---------- renaming a video that's up ----------
@@ -887,7 +902,7 @@ def live_title(cfg: dict, text: str) -> str:
     """A title as an upload sends it: the show name ([meta] title_format), bleeped words
     masked, cut to YouTube's 100 characters. cfg: the stream's own (for_stream)."""
     title = Bleeper({**cfg["bleep"], "mode": "bleep"}).mask(full_title(cfg, text))
-    return clean(title, 100)
+    return clean(title, 100, chars=True)
 
 
 def retitle(cfg: dict, key: str, text: str, yt=None) -> dict:
@@ -907,14 +922,18 @@ def retitle(cfg: dict, key: str, text: str, yt=None) -> dict:
         raise ClipperError(f"no spare YouTube quota today ({ytquota.summary(cfg['youtube'], cfg['paths']['youtube_quota'])}; "
                            "the rest is kept for uploads): try tomorrow")
     yt = yt or service(cfg["paths"])
-    found = execute_with_retry(yt.videos().list(part="snippet", id=e["video_id"])).get("items", [])
-    if not found:
-        mark(sched_path, key, gone_at=datetime.now(UTC).isoformat(timespec="seconds"))
-        raise ClipperError(f"{e.get('url') or key} isn't on YouTube any more")
-    sn = found[0]["snippet"]
-    if sn.get("title") != title:   # already that on YouTube: the 50-unit write isn't needed
-        body = {k: sn[k] for k in SNIPPET_KEEP if k in sn} | {"title": title}
-        execute_with_retry(yt.videos().update(part="snippet", body={"id": e["video_id"], "snippet": body}))
+    with snippet_lock(cfg):  # a link backfill mustn't land between the read and the write
+        found = execute_with_retry(yt.videos().list(part="snippet", id=e["video_id"])).get("items", [])
+        if not found:
+            mark(sched_path, key, gone_at=datetime.now(UTC).isoformat(timespec="seconds"))
+            raise ClipperError(f"{e.get('url') or key} isn't on YouTube any more")
+        sn = found[0]["snippet"]
+        if sn.get("title") != title:   # already that on YouTube: the 50-unit write isn't needed
+            body = {k: sn[k] for k in SNIPPET_KEEP if k in sn} | {"title": title}
+            # Each try is counted (50 units): no more retries than the spare quota pays for.
+            tries = max(1, min(6, spare(cfg) // 50))
+            execute_with_retry(yt.videos().update(part="snippet", body={"id": e["video_id"], "snippet": body}),
+                               tries=tries)
     done = {"title": " ".join(text.split()), "youtube_title": title,
             "retitled_at": datetime.now(UTC).isoformat(timespec="seconds")}
     mark(sched_path, key, **done)   # kept as is by the replan (schedule.keep_uploaded)
@@ -985,7 +1004,8 @@ def attach(cfg: dict, ref: str, url: str, dry_run: bool = False) -> None:
         raise ClipperError(f"{key} isn't approved (or is on hold): approve it in Kitsu first")
     e = {k: v for k, v in e.items() if k in ("key", "stream", "kind", "id", "title", "file",
                                              "publish_at", "source", "platforms")}
-    refresh_review(cfg, [e])
+    if not dry_run:  # a sync writes review.json (and can post Kitsu comments)
+        refresh_review(cfg, [e])
     m = metadata(e, cfg)
     yt = service(paths)
     found = yt.videos().list(part="snippet,status", id=vid).execute().get("items", [])
