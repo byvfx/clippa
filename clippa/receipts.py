@@ -53,7 +53,7 @@ from .archive import subject_dir
 from .bleep import Bleeper
 from .config import for_stream
 from .cut import encode_args
-from .errors import ClipperError
+from .errors import ClipperError, exit_code
 from .timefmt import clock
 
 STORIES_SCHEMA = {
@@ -264,14 +264,15 @@ def text_file(work: Path, name: str, text: str) -> Path:
 
 def drawtext(font: Path, txt: Path, size: int, color: str, x: str, y: str, extra: str = "") -> str:
     return (f"drawtext=fontfile={esc(font)}:textfile={esc(txt)}:fontsize={size}:fontcolor={color}"
-            f":x={x}:y={y}{extra}")
+            f":x={x}:y={y}:expansion=none{extra}")
 
 
 def ffmpeg(*args: str) -> None:
     r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=False,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
-        raise RuntimeError(f"ffmpeg: {r.stderr.strip()[-800:]}")
+        lines = r.stderr.strip().splitlines()
+        raise ClipperError(f"ffmpeg: {lines[-1] if lines else f'exit {exit_code(r.returncode)}'}")
 
 
 def loudnorm(rc: dict) -> str:
@@ -295,7 +296,7 @@ def download(cfg: dict, r: dict, dst: Path) -> None:
             "-o", str(tmp), r["url"]]
     res, _ = ytdl.run_retrying(cfg, *args, retry_on=ytdl.AGE)
     if res.returncode or not tmp.exists():
-        raise RuntimeError(f"{r['id']} yt-dlp: {ytdl.last_error(res)}")
+        raise ClipperError(f"{r['id']} yt-dlp: {ytdl.last_error(res)}")
     tmp.replace(dst)
 
 

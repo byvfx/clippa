@@ -566,7 +566,7 @@ def ensure_playlist(gazu, proj: dict, ep: dict, name: str, for_entity: str,
     if not pl:
         pl = gazu.playlist.new_playlist(proj, name, episode=ep, for_entity=for_entity)
     if pl.get("episode_id") != ep["id"]:
-        raise RuntimeError(f"playlist {name!r} belongs to another episode")
+        raise ClipperError(f"playlist {name!r} belongs to another episode")
     pl = gazu.playlist.get_playlist(pl)  # the full record; entry updates need its "shots"
     pl["shots"] = pl.get("shots") or []  # a new playlist reports None, not []
     have = {e.get("entity_id") for e in pl["shots"]}

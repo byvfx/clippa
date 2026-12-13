@@ -25,6 +25,7 @@ from scipy.ndimage import median_filter, uniform_filter1d
 from scipy.signal import find_peaks
 
 from . import jsonstate
+from .errors import ClipperError
 from .kick import CHAT_CHUNK_S
 from .timefmt import hms
 
@@ -63,12 +64,12 @@ def wav_int16(path: Path) -> tuple[np.ndarray, int]:
     with open(path, "rb") as f:
         head = f.read(12)
         if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
-            raise ValueError(f"{path} is not a wav file")
+            raise ClipperError(f"{path} is not a wav file")
         sr = channels = bits = 0
         while True:
             hdr = f.read(8)
             if len(hdr) < 8:
-                raise ValueError(f"{path}: no data chunk")
+                raise ClipperError(f"{path}: no data chunk")
             cid, size = hdr[:4], int.from_bytes(hdr[4:], "little")
             if cid == b"fmt ":
                 fmt = f.read(size)
@@ -82,7 +83,7 @@ def wav_int16(path: Path) -> tuple[np.ndarray, int]:
             else:
                 f.seek(size + (size & 1), 1)
     if channels != 1 or bits != 16:
-        raise ValueError(f"{path}: need 16-bit mono, got {channels} ch {bits} bit")
+        raise ClipperError(f"{path}: need 16-bit mono, got {channels} ch {bits} bit")
     count = (os.path.getsize(path) - offset) // 2
     return np.memmap(path, np.int16, "r", offset, (count,)), sr
 
