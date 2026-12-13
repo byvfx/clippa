@@ -332,6 +332,12 @@ the callback's OSError), so don't chase it again.
 - `ANTHROPIC_ADMIN_KEY` for Claude's own usage count on Costs, if wanted.
 
 ## Open work
+- **Astra audit fixes (branch `fix/astra-audit-2026-12-13`, 12-13; not merged or deployed):** an OpenRouter audit with
+  GPT-6.3 Astra ($14.40) found ~450 findings; every one was checked (report and verdicts in
+  `reports/astra-audit-2026-12-13/`, VERIFIED.md for the hand-checked top 18). The 177 real ones and the 229 latent
+  ones are fixed, minus ~15 skipped as redesigns (each named in its agent's notes in the PR). Two local
+  `code-review` passes ran (findings fixed). Behaviour a user notices is in CHANGELOG's 12-13 entries. After the
+  merge: a hub deploy, and the recorder deploy only when nothing is live (the recorder's code changed).
 - **OpenRouter spending limits (on the hub; the review fixes were PR #420):** a key limit or empty credits stops the model
   call at once (`OpenRouterLimit`); an in-flight budget waits for `Retry-After` (up to two
   minutes a try) and retries; when it can't, only that call fails. A segments run that stops
