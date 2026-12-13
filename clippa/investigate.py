@@ -151,9 +151,13 @@ def log_run(d: Path, rec: dict) -> None:
 
 def llm_setup(cfg: dict, model: str):
     from .archive_index import quiet_http
-    from .llm import Claude, preflight
+    from .llm import Claude, known_price, preflight
     from .prompts import Prompts
 
+    if cfg["investigate"]["budget_usd"] > 0 and known_price(cfg, model) is None:
+        # an unpriced model costs $0 to the budget, which would never stop it
+        raise ClipperError(f"{model} has no price, so [investigate] budget_usd can't hold it: "
+                           f"add it to [llm.prices] in clipper.toml")
     claude = Claude(cfg)
     quiet_http()
     preflight(claude, model)
@@ -294,7 +298,9 @@ def item_facts(cfg: dict, subject: str, it: dict, claude, system: str, budget: B
     chunks = windows(segs, ic["chunk_s"])
     kept, dropped, refused = [], 0, 0
     for k, (start, text) in enumerate(chunks):
-        end = chunks[k + 1][0] if k + 1 < len(chunks) else it["duration_s"] or start
+        # the last chunk of an item of unknown length runs to its last segment's end
+        end = chunks[k + 1][0] if k + 1 < len(chunks) else (
+            it["duration_s"] or max(start, float(segs[-1].get("end") or start)))
         user = (f"Video: {it['title']}\nChannel: {it['channel']}\nDate: {it['date'] or 'unknown'}\n"
                 f"Part {k + 1} of {len(chunks)} ({clock(start)}-{clock(end)})\n\n<transcript>\n{text}\n</transcript>")
         est = estimate(cfg, ic["facts_model"], (len(system) + len(user)) / 4, len(user) / 4 * OUT_RATIO)
@@ -875,10 +881,29 @@ def load_leads(cfg: dict, subject: str) -> dict:
     return jsonstate.load(p)
 
 
-def save_leads(cfg: dict, subject: str, data: dict) -> None:
+CHECK_FIELDS = ("coverage",)               # what run_check writes on a lead
+CONFIRM_FIELDS = ("confirm", "confidence")  # what run_confirm writes on a lead
+
+
+def save_leads(cfg: dict, subject: str, data: dict, fields: tuple[str, ...] | None = None) -> None:
+    """Write leads.json. fields: only those keys of each lead, re-read under the file's lock, so
+    a hand edit (keep, a headline, notes) made during a check or confirm stays; nothing is
+    written when a new leads run has replaced the file meanwhile."""
     d = inv_dir(cfg, subject)
     d.mkdir(parents=True, exist_ok=True)
-    jsonstate.write(d / "leads.json", data)
+    if fields is None:
+        jsonstate.write(d / "leads.json", data)
+    else:
+        with jsonstate.update(d / "leads.json", {}) as fresh:
+            if fresh.get("made_at") != data.get("made_at"):
+                print("leads.json was replaced by a newer leads run: these results are not saved")
+                return
+            mine = {x["id"]: x for x in data["leads"]}
+            for lead in fresh.get("leads", []):
+                for k in fields:
+                    if lead["id"] in mine and k in mine[lead["id"]]:
+                        lead[k] = mine[lead["id"]][k]
+            data = fresh
     (d / "leads.md").write_text(dossier(data), encoding="utf-8")
 
 
@@ -978,7 +1003,7 @@ def run_confirm(cfg: dict, subject: str, only: str | None = None) -> float:
         try:
             picks = answer(cfg, subject, f"{lead['headline']}. {lead['confirm_or_kill']}", None, None, claude)
         except Exception:
-            save_leads(cfg, subject, data)  # the confirmations already made (and paid for) are kept
+            save_leads(cfg, subject, data, CONFIRM_FIELDS)  # the confirmations already made (and paid for) are kept
             raise
         finally:
             budget.release(0.02)
@@ -1012,7 +1037,7 @@ def run_confirm(cfg: dict, subject: str, only: str | None = None) -> float:
         try:
             out, _ = claude.json_call(ic["check_model"], system, user, CONFIRM_SCHEMA, ic["check_effort"])
         except Exception:
-            save_leads(cfg, subject, data)  # a limit or a failed call: the verdicts made are kept
+            save_leads(cfg, subject, data, CONFIRM_FIELDS)  # a limit or a failed call: the verdicts made are kept
             raise
         finally:
             budget.release(est)
@@ -1023,7 +1048,7 @@ def run_confirm(cfg: dict, subject: str, only: str | None = None) -> float:
                            "evidence": used, "at": datetime.now(UTC).isoformat(timespec="seconds")}
         lead["confidence"] = out["confidence"]
         print(f"  {out['verdict']}, {lead['confirm']['was']} -> {out['confidence']}: {out['note']}")
-    save_leads(cfg, subject, data)
+    save_leads(cfg, subject, data, CONFIRM_FIELDS)
     log_run(inv_dir(cfg, subject), {"step": "confirm", "lead": only or "", "usd": round(claude.cost, 4)})
     print(f"\nconfirm ~${claude.cost:.2f}")
     maybe_post(cfg, subject)
@@ -1191,7 +1216,7 @@ def run_check(cfg: dict, subject: str, only: str | None = None) -> float:
         try:
             found, errors = findings(cfg, subject, lead, claude)
         except Exception:
-            save_leads(cfg, subject, data)  # a limit or a failed call: the leads done stay done
+            save_leads(cfg, subject, data, CHECK_FIELDS)  # a limit or a failed call: the leads done stay done
             raise
         print(f"{lead['id']} {lead['headline']}: {len(found)} results"
               + (f" ({', '.join(f'{k} failed' for k in errors)})" if errors else ""), flush=True)
@@ -1212,7 +1237,7 @@ def run_check(cfg: dict, subject: str, only: str | None = None) -> float:
             try:
                 out, _ = claude.json_call(ic["check_model"], system, user, CHECK_SCHEMA, ic["check_effort"])
             except Exception:
-                save_leads(cfg, subject, data)  # a limit or a failed call: the leads done stay done
+                save_leads(cfg, subject, data, CHECK_FIELDS)  # a limit or a failed call: the leads done stay done
                 raise
             finally:
                 budget.release(est)
@@ -1233,7 +1258,7 @@ def run_check(cfg: dict, subject: str, only: str | None = None) -> float:
                          "terms": terms(lead["search"] or lead["headline"]), "at": lead["coverage"]["checked_at"],
                          "errors": errors, "results": found, "verdict": verdict})
         print(f"  {verdict['coverage']}: {verdict['note']}", flush=True)
-    save_leads(cfg, subject, data)
+    save_leads(cfg, subject, data, CHECK_FIELDS)
     log_run(d, {"step": "check", "lead": only or "", "usd": round(claude.cost, 4)})
     print(f"check ~${claude.cost:.3f}")
     maybe_post(cfg, subject)

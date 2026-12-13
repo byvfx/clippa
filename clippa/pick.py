@@ -284,25 +284,31 @@ def keep_new(clips: list[dict], info: dict, others: list[dict], cfg: dict, clock
 
 def save_picks(stream_dir: Path, cands: dict, found: list[dict], pc: dict, about: str) -> list[str]:
     """Append the new moments to candidates.json as Pass A records and Pass B picks (a copy
-    of the file as it was is kept); their new ids."""
+    of the file as it was is kept); their new ids. The file is re-read under its lock, so a
+    retake trim made while the model was picking stays; `cands` becomes what was written."""
     cands_path = stream_dir / "candidates.json"
-    picks = cands["pass_b"]["picks"]
-    ids = next_ids(cands["pass_a"], len(found))
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-    (stream_dir / f"candidates.before_pick_{stamp}.json").write_text(
-        cands_path.read_text(encoding="utf-8"), encoding="utf-8")
-    for pid, c in zip(ids, found):
-        cands["pass_a"].append({
-            "id": pid, "source": "hand", "window_rank": None,
-            "window": [c["in_s"], c["out_s"]], "heat": c.pop("heat"), "pass": "A",
-            "model": pc["model"], "prompt_version": f"pick_{pc['prompt_version']}",
-            "request": about, "requested_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "status": "kept", "has_clip": True, "third_party_audio": False,
-            "casino_gameplay": False, "needs_context": False, **c})
-        n = next_number(cands["pass_b"])
-        picks.append({"id": pid, "title": c["title"], "hook": c["hook"], "reason": c["why"], "n": n})
-        cands["pass_b"].setdefault("numbers", {})[pid] = n
-    jsonstate.write(cands_path, cands)
+    with jsonstate.update(cands_path, {}) as fresh:
+        (stream_dir / f"candidates.before_pick_{stamp}.json").write_text(
+            cands_path.read_text(encoding="utf-8"), encoding="utf-8")
+        fresh.setdefault("pass_a", [])
+        picks = fresh.setdefault("pass_b", {}).setdefault("picks", [])
+        ids = next_ids(fresh["pass_a"], len(found))
+        for pid, c in zip(ids, found):
+            heat = c.pop("heat")
+            # the model's fields first: an extra "id" or "status" in its answer can't replace ours
+            fresh["pass_a"].append({
+                **c, "id": pid, "source": "hand", "window_rank": None,
+                "window": [c["in_s"], c["out_s"]], "heat": heat, "pass": "A",
+                "model": pc["model"], "prompt_version": f"pick_{pc['prompt_version']}",
+                "request": about, "requested_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "status": "kept", "has_clip": True, "third_party_audio": False,
+                "casino_gameplay": False, "needs_context": False})
+            n = next_number(fresh["pass_b"])
+            picks.append({"id": pid, "title": c["title"], "hook": c["hook"], "reason": c["why"], "n": n})
+            fresh["pass_b"].setdefault("numbers", {})[pid] = n
+    cands.clear()
+    cands.update(fresh)
     keys = [f"v{n:02d}_{p['id']}" for n, p in numbered_picks(picks) if p["id"] in ids]
     print(f"added {', '.join(keys)} to candidates.json")
     return ids

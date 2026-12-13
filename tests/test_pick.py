@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from clippa import pick
@@ -79,7 +81,7 @@ def test_a_rescore_keeps_hand_picks(tmp_path):
 def test_save_picks_numbers_after_the_highest(tmp_path):
     cands = {"pass_a": [{"id": "w01"}, {"id": "t02"}],
              "pass_b": {"picks": [{"id": "t02", "n": 5}, {"id": "w01", "n": 1}], "numbers": {"w09": 7}}}
-    (tmp_path / "candidates.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "candidates.json").write_text(json.dumps(cands), encoding="utf-8")
     found = [{"in_s": 1.0, "out_s": 20.0, "heat": 0, "title": "x", "hook": "h", "why": "w"}]
     ids = pick.save_picks(tmp_path, cands, found, {"model": "m", "prompt_version": "v1"}, "about")
     assert cands["pass_b"]["picks"][-1] == {"id": ids[0], "title": "x", "hook": "h", "reason": "w", "n": 8}
