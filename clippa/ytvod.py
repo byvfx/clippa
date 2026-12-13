@@ -56,7 +56,7 @@ def fetch_video(stream_dir: Path, meta: dict, cfg: dict) -> Path:
         return out
     h = cfg["youtube"]["fetch_max_height"]
     r, _ = ytdl.run_retrying(
-        cfg, "--no-playlist", "-f", f"bv*[height<={h}]+ba/b[height<={h}]/b",
+        cfg, "--no-playlist", "-f", f"bv*[height<={h}]+ba/b[height<={h}]/wv*+ba/w",  # past the cap only the smallest
         "--merge-output-format", "mp4", "--remux-video", "mp4", "-o", str(stream_dir / "source.%(ext)s"),
         meta["url"], retry_on=ytdl.AGE + ytdl.BOT)
     if r.returncode or not out.exists():
@@ -100,9 +100,8 @@ def fetch_chat(stream_dir: Path, meta: dict, cfg: dict) -> Path | None:
             return None
         t0 = datetime.fromisoformat(meta["started_at"]).timestamp()
         rows = chat_rows(found[0].read_text(encoding="utf-8").splitlines(), t0)
-    tmp_out = out.with_suffix(".tmp")
-    tmp_out.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in rows), encoding="utf-8")
-    tmp_out.replace(out)
+    # a temp name of its own (jsonstate.write_text): two fetches of one video can't share one
+    jsonstate.write_text(out, "".join(json.dumps(m, ensure_ascii=False) + "\n" for m in rows))
     print(f"{len(rows)} chat messages -> {out}")
     return out
 

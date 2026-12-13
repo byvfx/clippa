@@ -651,7 +651,7 @@ class Renderer:
         cast.sort(key=lambda m: -mins[m["topic"]])
         if not cast:
             cast = [{"person": t, "name": up(t), "topic": t} for t in list(mins)[:6]]
-        top = max((mins[m["topic"]] for m in cast), default=1)  # a pre-show-only week has no cast
+        top = max((mins[m["topic"]] for m in cast), default=1) or 1  # a pre-show-only week has no cast; 0 min each
         rows_y, rh = y + 18, 66
         bx0, bx1 = MX + 300, W - MX - 130
         for i, m in enumerate(cast):
@@ -779,17 +779,29 @@ class Renderer:
                "05_article": lambda: self.p_article(5, self.issue["articles"][1])[0],
                "06_brief": self.p_brief, "07_quote": self.p_quote, "08_numbers": self.p_numbers,
                "09_market": self.p_market, "10_back": self.p_back}
+        # Each page to <name>.jpg.tmp, and the set moved in only once all are drawn: a page that
+        # fails mustn't leave this render's first pages beside the last render's others.
+        done: list[tuple[Path, Path]] = []
+        try:
+            for name in PAGES:
+                if only and name[:2] not in only and name not in only:
+                    continue
+                self.faces.used.clear()
+                img = fns[name]().convert("RGB")
+                if square:
+                    img = img.resize((1080, 1080), Image.LANCZOS)
+                    (self.here / "youtube").mkdir(exist_ok=True)
+                dst = self.here / ("youtube" if square else "") / f"{name}.jpg"
+                tmp = dst.with_name(dst.name + ".tmp")
+                img.save(tmp, "JPEG", quality=92)
+                done.append((tmp, dst))
+        except BaseException:
+            for tmp, _ in done:
+                tmp.unlink(missing_ok=True)
+            raise
         out = []
-        for name in PAGES:
-            if only and name[:2] not in only and name not in only:
-                continue
-            self.faces.used.clear()
-            img = fns[name]().convert("RGB")
-            if square:
-                img = img.resize((1080, 1080), Image.LANCZOS)
-                (self.here / "youtube").mkdir(exist_ok=True)
-            dst = self.here / ("youtube" if square else "") / f"{name}.jpg"
-            img.save(dst, quality=92)
+        for tmp, dst in done:
+            tmp.replace(dst)
             out.append(dst)
             print(f"  {dst.name}")
         return out

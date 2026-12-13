@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import jsonstate
 from .errors import ClipperError
 
 log = logging.getLogger("clippa.ytdl")
@@ -179,12 +180,9 @@ def export_browser_cookies(spec: str, out: Path) -> int:
     cookies = live(_browser_cookies(spec))
     if not session_names(cookies):
         raise ClipperError(f"the browser profile {spec} isn't signed in to YouTube; {out.name} left as it is")
-    tmp = out.with_name(f"{out.name}.tmp")
-    try:
-        tmp.write_text(netscape_text(cookies), encoding="utf-8")
-        tmp.replace(out)
+    try:  # through a temp name of this process's own, so a hand export can't race the task's
+        jsonstate.write_text(out, netscape_text(cookies))
     except OSError as e:  # the share unreachable (laptop away from home), a refused replace
-        tmp.unlink(missing_ok=True)
         raise ClipperError(f"couldn't write {out}: {e}") from e
     return len(cookies)
 

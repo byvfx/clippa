@@ -6,6 +6,7 @@
 $ClipperRoot = (Resolve-Path "$PSScriptRoot\..").Path
 $ClipperLogs = Join-Path $ClipperRoot 'logs'
 $ClipperExe = Join-Path $ClipperRoot '.venv\Scripts\clipper.exe'
+$ClippaExe = Join-Path $ClipperRoot '.venv\Scripts\clippa.exe'   # the new name (#286): a run under it is found too
 
 # Scheduled tasks don't always see User env vars set after logon; these are copied in when
 # the process doesn't have them (the secrets of CLAUDE.md, HF_TOKEN for whisperx, and the
@@ -117,7 +118,8 @@ function Get-ClipperProcesses($t) {
         $mine[$id] = $true
     }
     $sup = @($all | Where-Object { $_.CommandLine -and $_.CommandLine -like "*$($t.Supervisor)*" })
-    $main = @($all | Where-Object { $_.CommandLine -and $_.CommandLine -like "*$ClipperExe*" -and
+    $main = @($all | Where-Object { $_.CommandLine -and ($_.CommandLine -like "*$ClipperExe*" -or
+                                                         $_.CommandLine -like "*$ClippaExe*") -and
                                     $_.CommandLine -match "\b$($t.Command)\s*$" -and
                                     -not $mine[$_.ProcessId] })
     $seen = @{}

@@ -91,7 +91,7 @@ function dayPin(ref, kind, day) {  // a day, not a slot: ask the time
   if (!/^\d{1,2}:\d{2}$/.test(hm.trim())) return toast("Use HH:MM", true);
   const [h, m] = hm.trim().split(":").map(Number);
   if (h > 23 || m > 59) return toast("Use HH:MM", true);
-  const guess = new Date(`${day}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`);
+  const guess = new Date(tzMidnight(day) + (h * 60 + m) * 6e4);  // in the schedule's zone, not the browser's
   const text = `${day} ${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
   const warn = ruleWarnings(guess.toISOString(), kind, ref);
   if (warn.length && !confirm(`Pin for ${text}?\n\n` + warn.map(x => "• " + x).join("\n"))) return;
@@ -311,8 +311,8 @@ async function refreshStats() {
   renderStats(a);
 }
 function monthsBack(n) {
-  const out = [], d = new Date(); d.setDate(1);
-  for (let k = 0; k < n; k++) { out.push(d.toISOString().slice(0, 7)); d.setMonth(d.getMonth() - 1); }
+  const out = [], d = new Date(); d.setDate(1);  // local year and month: toISOString is UTC (a month early east of it)
+  for (let k = 0; k < n; k++) { out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`); d.setMonth(d.getMonth() - 1); }
   return out;
 }
 function renderStats(a) {
