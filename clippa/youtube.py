@@ -142,11 +142,12 @@ def metadata(entry: dict, cfg: dict) -> dict:
         description = f"{description.rstrip()}\n\n{hashtags}".strip()
     tags, total = [], 0
     raw_tags = fields["Tags"].split(",") if fields.get("Tags") else draft.get("tags", [])
-    for t in raw_tags:  # YouTube caps tags at ~500 characters in total
-        t = clean(t, 100)
-        if t and total + len(t) + 1 <= 480:
+    for t in raw_tags:  # YouTube caps tags at 500 characters in total, a comma between and
+        t = clean(t, 100)  # quotes around a tag with a space counted
+        size = len(t) + 1 + (2 if " " in t else 0)
+        if t and total + size <= 500:
             tags.append(t)
-            total += len(t) + 1
+            total += size
     # Last safety net: Kitsu or an old draft may predate a [bleep] change, and banned
     # words are always masked in text, as on thumbnails.
     mask = Bleeper({**cfg["bleep"], "mode": "bleep"}).mask
@@ -293,7 +294,7 @@ def related(cfg: dict, refs: list[str]) -> None:
         if not e:
             vid = video_id(ref)
             e = next((x for x in sched["entries"] if x.get("video_id") == vid), None)
-        if not e or e["kind"] != "short":
+        if not e or e["kind"] != "short" or e.get("status") != "uploaded" or not e.get("video_id"):
             raise ClipperError(f"{ref}: no uploaded Short with that key or link")
         p = short_segment(cfg, e, sched["entries"], cache)
         if not p or not p.get("video_id"):
@@ -316,7 +317,9 @@ def source_links(cfg: dict, e: dict, parents: list[tuple[str, dict, int]], statu
     """The description line(s) for e: each longer video that is public by the time e is."""
     if not parents:
         return ""
-    yc = for_stream(cfg, cfg["paths"]["streams"] / e["stream"])["youtube"]
+    scfg = for_stream(cfg, cfg["paths"]["streams"] / e["stream"])
+    yc = scfg["youtube"]
+    mask = Bleeper({**scfg["bleep"], "mode": "bleep"}).mask  # a word banned since the parent went up
     now = datetime.now(UTC)
     release = max(now, datetime.fromisoformat(e["publish_at"])) if e.get("publish_at") else now
     lines = []
@@ -327,7 +330,7 @@ def source_links(cfg: dict, e: dict, parents: list[tuple[str, dict, int]], statu
                 st.get("privacyStatus") == "private" and at
                 and datetime.fromisoformat(at) <= release):
             url = f"https://youtu.be/{p['video_id']}" + (f"?t={t}" if t else "")
-            lines.append(yc[key].format(url=url, title=p["title"]))
+            lines.append(yc[key].format(url=url, title=mask(p["title"])))
     return "\n".join(dict.fromkeys(lines))
 
 
@@ -390,7 +393,7 @@ def backfill_links(cfg: dict, sched: dict, sched_path: Path, dry_run: bool,
     yt = yt or service(cfg["paths"])
     status = privacy(yt, ids)
     todo = [(e, want) for e, ps in up for want in [source_links(cfg, e, ps, status)]
-            if want != e.get("source_links", "")]
+            if want != e.get("source_links", "") and want != e.get("links_unfit")]
     cap = limit or cfg["youtube"]["link_updates_per_run"]
     print(f"{len(todo)} videos need their source links set" + (" (dry run)" if dry_run else "")
           + (f"; {cap} this run" if len(todo) > cap else ""))
@@ -412,6 +415,10 @@ def backfill_links(cfg: dict, sched: dict, sched_path: Path, dry_run: bool,
                                        "defaultAudioLanguage") if k in sn}
             body["description"] = clean(with_links(sn.get("description", ""),
                                                    e.get("source_links", ""), want), 5000)
+            if want and want not in body["description"]:  # cut by the 5000-byte limit
+                print("    the links don't fit in the description; not changed")
+                mark(sched_path, e["key"], links_unfit=want)  # not tried again until they change
+                continue
             # One try: a failure is retried by the next hourly run, within that day's quota.
             yt.videos().update(part="snippet", body={"id": e["video_id"], "snippet": body}).execute()
         note_links(sched_path, e["key"], want)
@@ -456,7 +463,8 @@ def execute_with_retry(request, tries: int = 6):
             time.sleep(5 * (attempt + 1))
 
 
-def ensure_playlist(yt, name: str, cache: dict, privacy: str) -> str:
+def ensure_playlist(yt, name: str, cache: dict, privacy: str, create: bool = True) -> str:
+    """The playlist's id, found by name or made; "" when not found and not `create`."""
     if name in cache:
         return cache[name]
     page = None
@@ -468,6 +476,8 @@ def ensure_playlist(yt, name: str, cache: dict, privacy: str) -> str:
         if not page or name in cache:
             break
     if name not in cache:
+        if not create:
+            return ""
         res = yt.playlists().insert(part="snippet,status", body={
             "snippet": {"title": name}, "status": {"privacyStatus": privacy}}).execute()
         cache[name] = res["id"]
@@ -515,28 +525,31 @@ def backfill_playlists(cfg: dict, sched: dict, sched_path: Path, dry_run: bool,
                        limit: int | None) -> None:
     """Put uploaded videos in the playlists they belong in but aren't in yet (e.g. the show
     playlist, added 2026-10-22). Each add costs 50 quota units, so --max spreads it out."""
-    paths, yc = cfg["paths"], cfg["youtube"]
+    paths = cfg["paths"]
     cache_path = paths["youtube_token"].with_name("youtube_playlists.json")
     cache = jsonstate.read(cache_path, {})
-    up = [e for e in sched["entries"] if e.get("status") == "uploaded" and e.get("video_id")]
+    # A show with add_to_playlist off is left out; each add uses its show's playlist_privacy.
+    up = [(e, yc) for e in sched["entries"] if e.get("status") == "uploaded" and e.get("video_id")
+          for yc in [for_stream(cfg, paths["streams"] / e["stream"])["youtube"]] if yc["add_to_playlist"]]
     yt = service(paths)
     members: dict[str, set[str]] = {}
     todo = []
-    for e in up:
+    for e, yc in up:
         for name in metadata(e, cfg)["playlists"]:
             if name in e.get("playlists", []):
                 continue
-            if name not in members:  # existing playlists only; a new one is empty
-                members[name] = playlist_videos(yt, cache[name]) if name in cache else set()
+            if name not in members:  # found by name even when not cached; a new one is empty
+                pid = ensure_playlist(yt, name, cache, yc["playlist_privacy"], create=False)
+                members[name] = playlist_videos(yt, pid) if pid else set()
             if e["video_id"] in members[name]:
                 if not dry_run:  # already there; just remember it
                     note_playlist(sched_path, e["key"], name)
             else:
-                todo.append((e, name))
+                todo.append((e, name, yc))
     todo = todo[:limit] if limit else todo
     print(f"{len(todo)} playlist adds" + (" (dry run)" if dry_run else "")
           + f", {len(todo) * 50} quota units")
-    for e, name in todo:
+    for e, name, yc in todo:
         print(f"  {name}: {e['url']} {e['title'][:60]}")
         if not dry_run:
             add_to_playlist(yt, name, e["video_id"], cache, cache_path, yc["playlist_privacy"])
@@ -705,6 +718,20 @@ def run(cfg: dict, sign_in: bool = False, dry_run: bool = False, limit: int | No
     sched_path: Path = paths["schedule"]
     if not sched_path.exists():
         raise ClipperError("no schedule.json; run: clippa schedule")
+    from . import daemon
+
+    # One run at a time: a hand `clippa upload` while serve's hourly one runs would send the
+    # same videos twice. A dry run writes nothing and needs no lock.
+    lock = None if dry_run else daemon.single_instance(cfg, "upload")
+    try:
+        _run(cfg, sched_path, dry_run, limit, thumbnails_only, playlists_only, links_only, captions_only)
+    finally:
+        if lock:
+            lock.close()
+
+
+def _run(cfg: dict, sched_path: Path, dry_run: bool, limit: int | None, thumbnails_only: bool,
+         playlists_only: bool, links_only: bool, captions_only: bool) -> None:
     sched = jsonstate.load(sched_path)
     if thumbnails_only:
         backfill_thumbnails(cfg, sched, sched_path, dry_run)
@@ -744,15 +771,19 @@ def upload_due(cfg: dict, sched: dict, sched_path: Path, dry_run: bool, limit: i
         if e.get("status") != "scheduled":
             continue
         when = datetime.fromisoformat(e["publish_at"])
+        scfg = for_stream(cfg, paths["streams"] / e["stream"])  # the show's lead, as upload_one
         if e.get("source") == "asap":  # a pre-show: published as soon as it's uploaded
             due.append(e)
-        elif when <= now + timedelta(minutes=yc["min_lead_minutes"]):
+        elif when <= now + timedelta(minutes=scfg["youtube"]["min_lead_minutes"]):
             missed.append(e)
         elif when <= horizon:
             due.append(e)
     # Pre-shows first, then by slot; at most max_per_run, and never past max_per_24h
     # counting everything uploaded in the last 24 h (YouTube's daily cap is per channel).
     due.sort(key=lambda e: (e.get("source") != "asap", e["publish_at"]))
+    # One whose file is missing goes after those that can go up: it still gets its error noted
+    # when there's room, but never takes a ready one's place (with max_per_run 1 it blocked all).
+    due.sort(key=lambda e: not schedule.video(for_stream(cfg, paths["streams"] / e["stream"]), e).exists())
     recent = sum(1 for e in sched["entries"] if e.get("uploaded_at")
                  and now - datetime.fromisoformat(e["uploaded_at"]) < timedelta(hours=24))
     room = max(0, yc["max_per_24h"] - recent)
@@ -1004,6 +1035,8 @@ def attach(cfg: dict, ref: str, url: str, dry_run: bool = False) -> None:
         raise ClipperError(f"{key} isn't approved (or is on hold): approve it in Kitsu first")
     e = {k: v for k, v in e.items() if k in ("key", "stream", "kind", "id", "title", "file",
                                              "publish_at", "source", "platforms")}
+    cfg = for_stream(cfg, paths["streams"] / e["stream"])  # the show's category, language, extras
+    yc = cfg["youtube"]
     if not dry_run:  # a sync writes review.json (and can post Kitsu comments)
         refresh_review(cfg, [e])
     m = metadata(e, cfg)
