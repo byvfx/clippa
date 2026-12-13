@@ -1037,7 +1037,9 @@ def cmd_schedule(cfg: dict, args: argparse.Namespace) -> None:
 def cmd_upload(cfg: dict, args: argparse.Namespace) -> None:
     from . import youtube
 
-    if args.next:
+    if args.next is not None:  # --next 0 is not "no --next": it must never fall through to an upload
+        if args.next < 1:
+            raise ClipperError("upload: --next takes 1 or more")
         youtube.next_up(cfg, args.next)
         return
     if args.attach:

@@ -165,6 +165,18 @@ def metadata(entry: dict, cfg: dict) -> dict:
             "thumb_text": value(THUMB_COL)}
 
 
+def withdrawn(cfg: dict, e: dict) -> str:
+    """Why a scheduled entry may no longer go up, from review.json as last synced: "rejected"
+    (any decision but approved), "held", or "" (still approved; also when it can't be read)."""
+    review = jsonstate.read_or(cfg["paths"]["streams"] / e["stream"] / "review.json", {}) or {}
+    r = review.get(split_key(e["key"])[1])
+    if not r:
+        return ""
+    if r.get("decision") != "approved":
+        return r.get("decision") or "not approved"
+    return "held" if schedule.truthy((r.get("fields") or {}).get("Hold")) else ""
+
+
 def refresh_review(cfg: dict, entries: list[dict]) -> None:
     """Re-read these items from Kitsu into review.json, so the upload uses the columns as
     they are now. If Kitsu can't be reached, the last sync's values are used."""
@@ -740,6 +752,11 @@ def upload_due(cfg: dict, sched: dict, sched_path: Path, dry_run: bool, limit: i
     due = due[:min(limit or yc["max_per_run"], room)]
     if not dry_run:  # a sync writes review.json (and can post Kitsu comments)
         refresh_review(cfg, due)
+        # Rejected or held in Kitsu since the replan: the sync just saw it, so it stays down.
+        gone = {e["key"]: why for e in due if (why := withdrawn(cfg, e))}
+        for key, why in gone.items():
+            print(f"  skipped {key}: {why} in Kitsu since the replan")
+        due = [e for e in due if e["key"] not in gone]
     for e in missed:
         print(f"  missed slot {e['publish_at']}: {e['title'][:60]} (rerun clippa schedule)")
     print(f"{len(due)} due within {yc['upload_ahead_hours']} h" + (" (dry run)" if dry_run else "")
@@ -1001,6 +1018,15 @@ def attach(cfg: dict, ref: str, url: str, dry_run: bool = False) -> None:
               "url": f"https://youtu.be/{vid}", "uploaded_at": now.isoformat(timespec="seconds"),
               "source_links": links})
     with jsonstate.update(sched_path) as fresh:  # a replan or clippa rumble may have written
+        cur = next((x for x in fresh["entries"] if x["key"] == key), None)
+        if cur and cur.get("status") == "uploaded" and cur.get("video_id") != vid:
+            # the hourly upload sent it while this ran: keep its record, never lose a video id
+            raise ClipperError(f"{key} went up as {cur.get('url')} while this ran, so {vid} isn't "
+                               "recorded: delete one of the two in YouTube Studio")
+        # The entry as it is now, with this upload's fields over it: what other platforms or a
+        # replan put on it stays (an old failure doesn't: it uploaded).
+        kept = {k: v for k, v in (cur or {}).items() if k not in ("last_error", "last_error_at")}
+        e = {**kept, **e}
         fresh["entries"] = [x for x in fresh["entries"] if x["key"] != key] + [e]
         fresh["unscheduled"] = [x for x in fresh.get("unscheduled", []) if x["key"] != key]
     print("  details set; recorded as uploaded")

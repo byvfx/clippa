@@ -75,7 +75,9 @@ def join(d: Path, st: State, ext: str) -> list[Part]:
     if st.joined and src.exists():
         log.info("%s: %s already joined", st.stream_id, src.name)
         return [p for p in st.parts if p.file in st.joined]
-    parts = [p for p in st.parts if p.segments and (d / p.file).exists()]
+    # A part saved with 0 segments may still hold video: the state is saved every few seconds,
+    # the bytes as they come, so a killed recorder can leave a part's count behind its file.
+    parts = [p for p in st.parts if (d / p.file).exists() and (p.segments or (d / p.file).stat().st_size)]
     if not parts:
         return []
     for p in parts:
@@ -222,6 +224,10 @@ def finalize(d: Path, cfg: dict, alerts: Alerts | None = None) -> dict | None:
 
     # 1. video: stream-copy the parts into one file
     parts = join(d, st, rc["container"])
+    if lost := [p.file for p in st.parts if p.segments and p.file not in st.joined]:
+        # a part recorded but gone from the folder: the source is short by it, so say so
+        alerts(f"{st.stream_id}: {len(lost)} recorded part(s) missing, left out of the source: "
+               f"{', '.join(lost)}", logging.ERROR)
     if not parts:
         st.status = "failed"
         st.save(d)

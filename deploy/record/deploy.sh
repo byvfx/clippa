@@ -101,11 +101,20 @@ printf '\nCLIPPA_DATA=%s\n' "$DATA" >> "$TMP/.env"   # compose.yaml's mount read
 
 pack_dir "$TMP" | ssh "$HOST" "mkdir -p '$DIR' && rm -rf '$DIR/src' && tar -C '$DIR' -xzf - \
     && chmod 600 '$DIR/.env' && mkdir -p '$DATA/streams'"
+# Sent to a .new file and renamed: a dropped connection mid-send can't leave the live config
+# (which the hub reads too) empty or cut short. UGOS sftp is chrooted; plain ssh isn't.
+put_toml() { ssh "$HOST" "cat > '$DATA/clipper.toml.new' && mv -f '$DATA/clipper.toml.new' '$DATA/clipper.toml'" < "$1"; }
 if [ -n "$TOML" ]; then
-    ssh "$HOST" "cat > '$DATA/clipper.toml'" < "$TOML"   # UGOS sftp is chrooted; plain ssh isn't
-elif ! ssh "$HOST" "test -f '$DATA/clipper.toml'"; then
-    [ -f "$ROOT/clipper.toml" ] || { echo "no $DATA/clipper.toml on $HOST and no $ROOT/clipper.toml: give one with CLIPPA_TOML=<file>" >&2; exit 1; }
-    ssh "$HOST" "cat > '$DATA/clipper.toml'" < "$ROOT/clipper.toml"
+    put_toml "$TOML"
+else
+    # test's 1 is "no file"; anything else (ssh's 255) is a failed check, never a missing file
+    has=0; ssh "$HOST" "test -f '$DATA/clipper.toml'" || has=$?
+    if [ "$has" -gt 1 ]; then
+        echo "couldn't check for $DATA/clipper.toml on $HOST (ssh exit $has): nothing sent" >&2; exit 1
+    elif [ "$has" -eq 1 ]; then
+        [ -f "$ROOT/clipper.toml" ] || { echo "no $DATA/clipper.toml on $HOST and no $ROOT/clipper.toml: give one with CLIPPA_TOML=<file>" >&2; exit 1; }
+        put_toml "$ROOT/clipper.toml"
+    fi
 fi
 ssh "$HOST" "cd '$DIR' && ${RECORD_SUDO:-} docker compose build"
 retire_old "$HOST" clipper-record "$DIR" "${RECORD_SUDO:-}"   # after the build, so the old one records until then

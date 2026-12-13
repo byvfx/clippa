@@ -292,7 +292,8 @@ def test_join_reuses_a_source_once_its_parts_are_gone(tmp_path, no_ffprobe):
 
 def test_join_notes_its_parts_before_joining(tmp_path, no_ffprobe, monkeypatch):
     st = stream(tmp_path, 2)
-    st.parts[1].segments = 0                 # opened, never written to
+    st.parts[1].segments = 0                 # opened, never written to: an empty file
+    (tmp_path / st.parts[1].file).write_bytes(b"")
     ran = []
 
     def ffmpeg(args, check):

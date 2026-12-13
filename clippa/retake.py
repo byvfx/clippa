@@ -2190,14 +2190,35 @@ def carry_out(cfg: dict, sdir: Path, key: str, st: dict, row: dict, entry: dict,
 
 def publish_retake(cfg: dict, sdir: Path, key: str, entry: dict) -> None:
     """The Kitsu revision, notes and Discord card for an applied retake; marks the entry done."""
-    from . import actions, notify, review
+    from . import notify, review
 
     cfg = for_stream(cfg, sdir)
     st = jsonstate.read(sdir / "review_state.json", {})[key]
     short = f"{sdir.name}/{key.split('_')[0]}"
-    done, note, unsupported = entry["applied"], entry["comment"], entry.get("unsupported", "")
+    done, unsupported = entry["applied"], entry.get("unsupported", "")
     is_music = bool((entry.get("plan") or {}).get("music"))
     summary = entry.get("summary") or "; ".join(done)
+    # A retry after Discord failed: Kitsu's half is done, and doing it again would find the
+    # revision unchanged and put back to waiting an item someone approved meanwhile.
+    if entry.get("kitsu") != "done":
+        _publish_kitsu(cfg, sdir, key, entry, st, short, summary, is_music)
+        _mark(sdir, key, entry, kitsu="done")
+    review.sync(sdir, cfg, keys=[key], quiet=True)
+    st = jsonstate.read(sdir / "review_state.json", {})[key]
+    if cfg["discord"]["enabled"] and cfg["discord"]["review_channel_id"]:
+        notify.post(sdir, cfg, keys=[key], force=True, undo=not is_music,
+                    note=f"🔁 **Retake** `{short}`: {summary}"
+                         + (f"\nNot done: {unsupported}" if unsupported else ""))
+    _mark(sdir, key, entry, publish="done", revision=st.get("revision"))
+    print(f"  {short}: in Kitsu as rev {st.get('revision')}")
+
+
+def _publish_kitsu(cfg: dict, sdir: Path, key: str, entry: dict, st: dict, short: str,
+                   summary: str, is_music: bool) -> None:
+    """publish_retake's Kitsu half: the revision and the notes on the item and its re-cuts."""
+    from . import actions, review
+
+    done, note, unsupported = entry["applied"], entry["comment"], entry.get("unsupported", "")
     gazu = review.connect(cfg["review"])
     before = st.get("revision")
     # only what this retake made: the item and the videos it re-cut, never the whole stream
@@ -2216,16 +2237,15 @@ def publish_retake(cfg: dict, sdir: Path, key: str, entry: dict) -> None:
                              None, f"{review.NOTE_PREFIX} Re-cut for a music change made on {short}: {summary[:200]}"
                              if is_music else f"{review.NOTE_PREFIX} Re-cut because {short} was trimmed "
                                               f"(retake: {note[:200]})")
-    review.sync(sdir, cfg, keys=[key], quiet=True)
-    if cfg["discord"]["enabled"] and cfg["discord"]["review_channel_id"]:
-        notify.post(sdir, cfg, keys=[key], force=True, undo=not is_music,
-                    note=f"🔁 **Retake** `{short}`: {summary}"
-                         + (f"\nNot done: {unsupported}" if unsupported else ""))
+
+
+def _mark(sdir: Path, key: str, entry: dict, **fields) -> None:
+    """Set fields on this retake's entry in retakes.json (and on `entry`)."""
+    entry.update(fields)
     with jsonstate.update(sdir / "retakes.json", {}) as data:
         for h in data.get(key, []):
             if h["comment_id"] == entry["comment_id"]:
-                h.update(publish="done", revision=st.get("revision"))
-    print(f"  {short}: in Kitsu as rev {st.get('revision')}")
+                h.update(fields)
 
 
 def unpublished(cfg: dict) -> list[tuple[Path, str, dict]]:

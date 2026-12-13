@@ -357,7 +357,8 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
             cmd += show_args(cfg) + stage_args(stage, str(stream_dir), wc, force)  # --show carries over
             st = run.data["stages"][stage] = {"status": "running", "started": now_iso(),
                                               "log": log_path.name}
-            run.save()
+            if not run.save():  # taken over since the loop's check: the new holder runs it
+                raise Busy(f"{name}: another worker took the stream over")
             log.info("%s: %s (stage %d of %d)", name, stage, i + 1, len(order))  # #205
             t = time.time()
             keys_then = stream_keys(cfg, stream_dir)  # the keys this stage starts with (Copilot, #281)
