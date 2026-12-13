@@ -12,6 +12,7 @@ let LAST = "";            // the newest message id drawn
 let AWAY = false;
 let BUSY = 0;             // requests waiting on Clippa (typing…)
 let UNSEEN = 0;
+let SEQ = 0, APPLIED = 0;  // requests in the order sent: an older answer arriving late doesn't undo a newer one
 let DRAWN = false;        // the page's first draw is done (the history: nothing new to count)
 const DRAWN_IDS = new Set(); // ids ever drawn, so a full redraw counts only what is new
 const TITLE = document.title;
@@ -135,11 +136,13 @@ function draw(m) {
   LOG.appendChild(row);
 }
 
-function apply(v) {
+function apply(v, seq) {
+  const stale = seq < APPLIED;   // its messages are still drawn (once each); cards, LAST and away aren't
+  if (!stale) APPLIED = seq;
   const atEnd = LOG.scrollHeight - LOG.scrollTop - LOG.clientHeight < 60;
   const first = !DRAWN;
   DRAWN = true;
-  if (v.full) { LOG.textContent = ""; LAST = ""; }
+  if (v.full && !stale) { LOG.textContent = ""; LAST = ""; }
   LOG.querySelectorAll(".msg.pending").forEach(e => e.remove());
   let fresh = 0;
   for (const m of v.messages || []) {
@@ -148,9 +151,11 @@ function apply(v) {
     if (m.who === "clippa" && !first && !DRAWN_IDS.has(m.id)) fresh++;
     DRAWN_IDS.add(m.id);
   }
-  for (const [id, state] of Object.entries(v.cards || {})) setCard(id, state);
-  if (v.last) LAST = v.last;
-  setAway(!!v.away);
+  if (!stale) {
+    for (const [id, state] of Object.entries(v.cards || {})) setCard(id, state);
+    if (v.last) LAST = v.last;
+    setAway(!!v.away);
+  }
   if (fresh && unseen() && !AWAY) { UNSEEN += fresh; document.title = `(${UNSEEN}) ${TITLE}`; toDock({ unseen: UNSEEN }); }
   if (atEnd || v.full || fresh) LOG.scrollTop = LOG.scrollHeight;
   status(v);
@@ -174,13 +179,16 @@ function setAway(on) {
   b.classList.toggle("on", on);
 }
 
-async function post(path, body) {
+async function post(path, body) {   // true when Clippa answered
   BUSY++; status();
+  const seq = ++SEQ;
   try {
-    apply(await api(path, body));
+    apply(await api(path, body), seq);
+    return true;
   } catch (e) {
     const row = el("div", "msg system", `couldn't reach Clippa: ${e.message}`);
     LOG.appendChild(row); LOG.scrollTop = LOG.scrollHeight;
+    return false;
   } finally {
     BUSY--; status();
   }
@@ -198,9 +206,14 @@ async function send(text) {
 }
 
 async function tap(id, yes, box) {
+  const was = [box.className, box.querySelector(".stamp")?.textContent];
   box.querySelectorAll("button").forEach(b => { b.disabled = true; });
   if (yes) setCard(id, "working");
-  await post("/api/chat/card", { id, yes });
+  if (await post("/api/chat/card", { id, yes })) return;
+  // not sent: the card as it was, its buttons usable again
+  box.className = was[0];
+  if (box.querySelector(".stamp")) box.querySelector(".stamp").textContent = was[1];
+  box.querySelectorAll("button").forEach(b => { b.disabled = false; });
 }
 
 document.getElementById("compose").addEventListener("submit", e => {
@@ -225,7 +238,8 @@ async function poll() {   // also called to look now (back on screen): one loop 
   if (POLLING) return;
   POLLING = true;
   try {
-    apply(await api(`/api/chat?since=${encodeURIComponent(LAST)}`));
+    const seq = ++SEQ;
+    apply(await api(`/api/chat?since=${encodeURIComponent(LAST)}`), seq);
   } catch (e) {
     if (!BUSY) { STATUS.className = "status"; STATUS.textContent = `can't reach Clippa (${e.message})`; }
   } finally {
