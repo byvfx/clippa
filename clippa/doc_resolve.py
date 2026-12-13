@@ -99,9 +99,9 @@ def walk(folder):
 
 def same(path: str) -> str:
     """A path as Resolve's pool and the build compare it: case folded only where the file
-    system folds it (Windows, macOS)."""
+    system folds it (Windows, macOS, and an SMB share's //server/share path anywhere)."""
     p = str(path).replace("\\", "/")
-    return p.lower() if sys.platform in ("win32", "darwin") else p
+    return p.lower() if sys.platform in ("win32", "darwin") or p.startswith("//") else p
 
 
 def pool_items(pool, media: dict[str, str]) -> dict:

@@ -37,8 +37,9 @@ def test_withdrawn_reads_the_synced_decision(tmp_path):
     assert youtube.withdrawn(cfg, entry("gone")) == ""   # unknown: the replan decides
 
 
-def test_join_keeps_a_part_whose_count_was_not_saved(tmp_path):
+def test_join_keeps_a_part_whose_count_was_not_saved(tmp_path, monkeypatch):
     """A recorder killed between saves leaves a part with data but segments=0."""
+    monkeypatch.setattr(finalize.media, "try_duration", lambda p: 10.0)   # no ffprobe in CI
     (tmp_path / "live").mkdir()
     (tmp_path / "live/part001.ts").write_bytes(b"x" * 10)
     st = State(stream_id="kick-1", channel="c", channel_id=1, user_id=1, chatroom_id=1, sessions=[],

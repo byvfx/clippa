@@ -711,11 +711,12 @@ def _for_stream(cfg: dict, sdir: Path) -> dict:
     out = for_show(cfg, key, channel)
     path = sdir / STREAM_CONFIG
     try:
-        mtime = path.stat().st_mtime
+        st = path.stat()
     except OSError:
         return out
     root = _root(cfg)
-    cache_key = ("stream", str(sdir), key, channel, mtime, music_settings(root)[0])
+    # mtime_ns and size: two saves within the clock's tick (Windows) must not read as one
+    cache_key = ("stream", str(sdir), key, channel, st.st_mtime_ns, st.st_size, music_settings(root)[0])
     if cache_key in root["_resolved"]:
         return root["_resolved"][cache_key]
     overrides = tomllib.loads(path.read_text(encoding="utf-8"))
