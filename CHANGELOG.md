@@ -77,6 +77,59 @@ Developing#releases.
     - `clippa weekly` names missing fields in `issue.json`, and a failed render leaves no mix of old
       and new pages.
     - Many one-line error messages replace tracebacks.
+- 12-13: The same audit's latent bugs (wrong only in a rare case, a race or a config this install
+  doesn't use) are fixed too. What you might notice:
+  - **Backups:** zips are named to the second (`taste-YYYY-MM-DD-HHMMSS.zip`), a folder the backup
+    can't read is named and no older zip is deleted that run, and `--to` the config folder is refused.
+  - **Re-renders:**
+    - Changing `[bleep]` makes `clippa cut` recut picks cut under the old settings (picks cut from
+      now on).
+    - A changed `[shorts]` encode or audio setting re-renders Shorts without `--force`.
+    - Without the fast lane, Shorts run after meta, so their drafts get the clip's titles.
+  - **Review:**
+    - A re-render or retake that goes back to Kitsu sets the item to pending at once.
+    - After a score run, a segment the model left out shows an empty Score, and a compilation shows
+      its best segment's.
+    - A hand-typed Score like "N/A" no longer stops the schedule.
+  - **Retakes:** `clippa retake --items X` without `--comment` refuses a note already handled, rather
+    than paying for a new plan. Apply on a plan whose replan failed is refused.
+  - **Uploads and posts:**
+    - TikTok sends can't go out twice or past `max_per_24h`.
+    - X posts with emoji or CJK stay within 280.
+    - Rumble descriptions near the limit keep the credit and footer, and
+      `clippa rumble --done --undo` really clears the mark.
+  - **Prune:** a stream with a music fix waiting, or a compilation scheduled but not up, keeps its
+    source. `clippa streams prune` refuses when schedule.json is missing.
+  - **Commands:**
+    - `--items ","`, `retake --comment` without an item, `x --mark --dry-run` and
+      `archive ... --limit 0` are refused.
+    - A second `archive transcribe` of a subject says one is running.
+    - Background runs from serve, the war room and chat keep a `--show` pin.
+  - **Settings:**
+    - `[notify] quiet_hours = "23:00"` with no end is a clear error.
+    - With `[notify] user_id` empty, DMs go to the first allowed user.
+    - An empty `[paths] broll`/`clipart` reads as unset, and `~` works in `[thumbnail] photos`.
+    - Lowercase `[news] watch` terms are watched.
+  - **Setup and doctor:**
+    - `clippa setup` keeps a working Discord token when a new one fails its check; the new one is
+      left in `<file>.new`.
+    - The setup check fails when a role's packages are missing.
+    - `clippa doctor` no longer fails a working VAAPI encoder.
+  - **Investigations:** `investigate` refuses a model with no price while `budget_usd` is set, and
+    `check`/`confirm` keep hand edits to leads.json.
+  - **Documentaries:** `doc build` fails clearly when Resolve won't save, open the timeline or add a
+    track. A dry run keeps the kit's AI-voice disclosure. `doc leak` transcribes each render once
+    more (a few cents of Modal).
+  - **Pre-shows:** a failed date lookup isn't grabbed as new, and one broken feed doesn't block the
+    others.
+  - **Music:** stems are named by their span (`<id>.<start ms>-<end ms>.voice.flac`), and an
+    unreadable music.json holds every item while `block_upload` is on.
+  - **Deploys:**
+    - `deploy/record/deploy.sh` checks the recorder on the NAS it deploys to.
+    - `deploy/kitsu/deploy.sh` from a fresh checkout copies the running stack's env file back
+      rather than making new secrets.
+    - `HINDSIGHT_API_URL=off` stays off.
+    - A missing clippa exe fails the cookies task.
 - 12-10: An item can't be approved while a retake plan waits on it: approving used to pass the plan
   over and leave it waiting. Apply or cancel the plan first. The war room dims Approve, and a tap says why,
   and its plan button now reads **Apply retake** so it isn't mistaken for the item's Approve (#534).
