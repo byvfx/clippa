@@ -15,6 +15,7 @@ from there.
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -118,11 +119,16 @@ def srt_time(t: float) -> str:
 
 
 def wrap(text: str, width: int) -> str:
+    """Two lines, broken at the space nearest the middle that keeps both within width (else
+    the one nearest the middle)."""
     if len(text) <= width:
         return text
-    cut = text.rfind(" ", 0, len(text) // 2 + width // 4)
-    cut = cut if cut > 0 else text.find(" ")
-    return text[:cut] + "\n" + text[cut + 1:] if cut > 0 else text
+    spaces = [i for i, ch in enumerate(text) if ch == " "]
+    if not spaces:
+        return text
+    fits = [i for i in spaces if i <= width and len(text) - i - 1 <= width]
+    cut = min(fits or spaces, key=lambda i: abs(i - len(text) / 2))
+    return text[:cut] + "\n" + text[cut + 1:]
 
 
 def make_srt(words: list[dict], parts: list[tuple], mc: dict, mask=lambda s: s) -> str:
@@ -133,10 +139,11 @@ def make_srt(words: list[dict], parts: list[tuple], mc: dict, mask=lambda s: s) 
     def flush(cur: list[dict], a: float, off: float) -> None:
         if cur:
             cues.append((cur[0]["start"] - a + off, cur[-1]["end"] - a + off,
-                         wrap(mask(" ".join(w["word"] for w in cur)), mc["srt_line_chars"])))
+                         wrap(mask(" ".join(w["word"] for w in cur)), mc["srt_line_chars"]), part_end))
             cur.clear()
 
     for a, b, off in parts:
+        part_end = b - a + off
         cur: list[dict] = []
         for w in words:
             if w["start"] < a or w["end"] > b:
@@ -148,8 +155,12 @@ def make_srt(words: list[dict], parts: list[tuple], mc: dict, mask=lambda s: s) 
                 flush(cur, a, off)
             cur.append(w)
         flush(cur, a, off)
-    return "".join(f"{i}\n{srt_time(s)} --> {srt_time(max(e, s + 0.3))}\n{t}\n\n"
-                   for i, (s, e, t) in enumerate(cues, 1))
+    out = []
+    for i, (s, e, t, end) in enumerate(cues):
+        # at least 0.3 s on screen, but never over the next cue or past the end of its part
+        stop = min(max(e, s + 0.3), end, cues[i + 1][0] if i + 1 < len(cues) else end)
+        out.append(f"{i + 1}\n{srt_time(s)} --> {srt_time(max(stop, e))}\n{t}\n\n")
+    return "".join(out)
 
 
 # ---------- chapters ----------
@@ -175,7 +186,8 @@ def segment_chapters(asset: dict, words: list[dict], mc: dict, claude: Claude,
         if chapters and t - chapters[-1]["t"] < mc["chapter_min_gap_s"]:
             continue
         chapters.append({"t": round(max(t, 0.0), 1), "title": c["title"].strip()})
-    return chapters if len(chapters) >= 3 else []
+    # YouTube needs 3; max_chapters is a limit, not only a word in the prompt
+    return chapters[:max(3, mc["max_chapters"])] if len(chapters) >= 3 else []
 
 
 # ---------- description ----------
@@ -295,7 +307,7 @@ def generate(stream_dir: Path, mc: dict, assets: list[dict], lines: list[str],
     if rejected:
         raise rejected  # a rejected key or no credits is held (#281, #454); a spending limit stops the run
     if errors:
-        raise ClipperError("meta: " + "; ".join(errors)[:600] + f"\n(what worked is kept in {ckpt.name}; "
+        raise ClipperError("meta: " + " ".join("; ".join(errors).split())[:600] + f" (what worked is kept in {ckpt.name}; "
                          "rerun clippa meta to finish)")
     if saved["gen"] is None:
         raise ClipperError("meta: model refused")
@@ -316,6 +328,9 @@ def compilation_chapters(assets: list[dict], chapters: dict[str, list],
             chapters[x["id"]] = ch
 
 
+HOSTS = re.compile(r"\bhosts?\b", re.IGNORECASE)
+
+
 def draft(x: dict, g: dict, ch: list[dict], credit: str, playlist: str, mc: dict,
           mask=lambda s: s) -> dict:
     """An asset's upload draft from what the model wrote for it (g); playlist: a fixed one
@@ -334,6 +349,10 @@ def draft(x: dict, g: dict, ch: list[dict], credit: str, playlist: str, mc: dict
         problems.append(f"title {len(out['title'])} chars")
     if len(desc) > 5000:
         problems.append(f"description {len(desc)} chars")
+    said = [k for k in ("title", "lead", "description") if HOSTS.search(out[k])]
+    said += ["tags"] if any(HOSTS.search(t) for t in [*out["hashtags"], *out["tags"]]) else []
+    if said:    # the house rule (AGENTS.md): a prompt asking isn't enough
+        problems.append(f"\"hosts\" in the {', '.join(said)}")
     out["problems"] = problems
     return out
 
@@ -414,11 +433,11 @@ def run(stream_dir: Path, cfg: dict, missing: bool = False, dry_run: bool = Fals
     credit = credit_line(meta, mc, cfg)
     fixed = {"preshow": cfg["preshow"]["playlist"], "story": cfg["story"]["playlist"]}.get(meta.get("kind"), "")
     playlist = fixed.format(show=mc["show_name"])
-    results = []
+    results, lost = [], []
     for x in assets:
         g = by_id.get(x["id"])
         if not g:
-            print(f"  warning: no metadata returned for {x['id']}")
+            lost.append(x["id"])
             continue
         out = draft(x, g, chapters.get(x["id"], []), credit, playlist, mc, bleeper.mask)
         dst = draft_path(stream_dir, x)
@@ -427,6 +446,11 @@ def run(stream_dir: Path, cfg: dict, missing: bool = False, dry_run: bool = Fals
         x["video"].with_suffix(".srt").write_text(make_srt(words, x["parts"], mc, bleeper.mask),
                                                   encoding="utf-8")
         results.append(out)
+    if lost:    # not done: the next run asks again (the chapters already paid for are kept)
+        saved = jsonstate.read(ckpt, {}) or {}
+        jsonstate.write(ckpt, {**saved, "gen": None})
+        raise ClipperError(f"meta: no metadata came back for {len(lost)} of {len(assets)} videos "
+                           f"({', '.join(lost[:5])}); rerun clippa meta")
     ckpt.unlink(missing_ok=True)
 
     print(f"{len(results)} assets, {len(long_segs)} with transcript chapters; cost ${claude.cost:.3f}")

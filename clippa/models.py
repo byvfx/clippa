@@ -182,6 +182,7 @@ FIXTURES = [
 
 # What each stage asks of its model, by config key; every stage needs "json".
 NEEDS = {"scoring.model_a": ("json", "pass_a"), "segments.model": ("json", "long"),
+         "review.check_model": ("json", "vision"),
          "shorts.layout_model": ("json", "vision"), "cast.label_model": ("json", "vision"),
          "thumbnail.model": ("json", "vision"), "meta.model": ("json", "text")}
 

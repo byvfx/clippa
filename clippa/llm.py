@@ -727,8 +727,8 @@ class LLM:
         import anthropic
 
         try:
-            self.client.messages.create(model=split(model)[1], max_tokens=16,
-                                        messages=[{"role": "user", "content": "Say OK."}])
+            resp = self.client.messages.create(model=split(model)[1], max_tokens=16,
+                                               messages=[{"role": "user", "content": "Say OK."}])
         except anthropic.AuthenticationError as e:
             raise KeyRejected(f"Claude API rejected the key (ANTHROPIC_API_KEY or [paths] anthropic_key)"
                               f" ({e.status_code}): {e.message}") from None
@@ -740,6 +740,7 @@ class LLM:
             if isinstance(e, (anthropic.PermissionDeniedError, anthropic.BadRequestError)):
                 raise ClipperError(f"Claude API unavailable ({e.status_code}): {e.message}") from None
             raise
+        self._claude_meta(model, resp)     # paid like any call: in the cost and the ledger
 
     # ---------- Claude ----------
 
