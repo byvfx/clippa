@@ -104,7 +104,7 @@ COLUMNS = [
     ("Shot", "Score", "number", None),
     # Segments: the model score (#258, segments.json score; 1-10), what the budget ranks by.
     ("Sequence", "Score", "number", None),
-    ("Shot", "Found by", "list", ["chat", "transcript"]),
+    ("Shot", "Found by", "list", ["chat", "transcript", "hand"]),
     # Shorts: the crop layout (a name from [shorts] layouts); edit it and rerun clippa shorts.
     ("Shot", "Layout", "string", None),
     # Shorts: seconds of voices that aren't the show's own people (speaker tags); over

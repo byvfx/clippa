@@ -62,6 +62,7 @@ from . import (
     alerts,
     checkup,
     daemon,
+    jsonstate,
     news,
     preshow,
     repairs,
@@ -156,6 +157,14 @@ def failure_text(args: list[str], code: int, last: str) -> str:
     return f"{cmd} {exit_words(code)} before it finished: {why}" + (f" It had got to: {last[:300]}" if last else "")
 
 
+def has_youtube_upload(path) -> bool:
+    """A video on YouTube in schedule.json (another platform's "uploaded" isn't one)."""
+    sched = jsonstate.read_or(path, {})
+    return isinstance(sched, dict) and any(
+        isinstance(e, dict) and e.get("status") == "uploaded" and e.get("video_id")
+        for e in sched.get("entries") or [])
+
+
 class Job(NamedTuple):
     """A background job: started when its interval has passed and ready() says so."""
     name: str
@@ -206,8 +215,7 @@ class Serve:
     def jobs(self) -> list[Job]:
         """The background jobs, each with its interval, its ready() check and its start()."""
         cfg, paths = self.cfg, self.cfg["paths"]
-        has_upload = lambda: paths["schedule"].exists() \
-            and '"uploaded"' in paths["schedule"].read_text(encoding="utf-8")
+        has_upload = lambda: has_youtube_upload(paths["schedule"])
         task = lambda coro: self.loop.create_task(coro)
         return [
             Job("upload", cfg["youtube"]["auto_upload_minutes"] * 60,

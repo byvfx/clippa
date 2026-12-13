@@ -795,7 +795,7 @@ def online_hindsight() -> None:
     """The claude container's memory (#435): its `hindsight-check` script, which knows the
     server's endpoints. Nothing to check where memory is off or the script isn't there."""
     script = shutil.which("hindsight-check")
-    if not os.environ.get("HINDSIGHT_API_URL") or not script:
+    if os.environ.get("HINDSIGHT_API_URL", "") in ("", "off") or not script:   # deploy.sh ships "off"
         return
     try:
         r = run([script], timeout=30)
