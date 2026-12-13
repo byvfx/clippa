@@ -55,7 +55,8 @@ def name(ref: dict) -> str:
     claim: `an unnamed song (r0006)`, by its reference, so two are never taken for one song)."""
     if ref.get("title"):
         return f'"{ref["title"]}"' + (f", {ref['artist']}" if ref.get("artist") else "")
-    return f"an unnamed song ({ref.get('label') or ref.get('ref') or ref.get('id') or '?'})"
+    key = ref.get("ref") or ref.get("id")  # the reference first: one label can claim several songs
+    return f"an unnamed song ({', '.join(x for x in (ref.get('label'), key) if x) or '?'})"
 
 
 def _print_path(cfg: dict, ref: dict) -> Path:

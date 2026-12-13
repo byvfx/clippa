@@ -98,9 +98,12 @@ DRY RUN: don't run \`clippa alert send\`; put the message at the top of your fin
         cat /tmp/audit-deep.md
     elif ! clippa audit --keep-deep /tmp/audit-deep.md 2>/tmp/audit.err; then
         echo "Deep audit $month: the report wasn't saved: $(tail -n 3 /tmp/audit.err)" | dm
+        return 1
     fi
 }
 
-[ -n "$WEEK" ] && weekly
-[ -n "$DEEP" ] && deep
-exit 0
+# Each returns its last DM's status: one that didn't go out is a failure entrypoint logs.
+rc=0
+if [ -n "$WEEK" ]; then weekly || rc=$?; fi
+if [ -n "$DEEP" ]; then deep || rc=$?; fi
+exit $rc

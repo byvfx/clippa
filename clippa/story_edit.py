@@ -660,10 +660,10 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
     video = seg["signature"]
     text = [video, *(seg[k] for k in ("title", "description", "summary", "figures", "chapters"))]
     done = jsonstate.read(sdir / "story_state.json", {}) or {}
-    meta_stage.run(sdir, cfg, missing=done.get("meta") == text)
+    meta_stage.run(sdir, cfg, missing=not force and done.get("meta") == text)
     done["meta"] = text
     jsonstate.write(sdir / "story_state.json", done)
-    fresh = done.get("thumbs") == video
+    fresh = not force and done.get("thumbs") == video
     thumbs.run(sdir, cfg, force=not fresh, missing=fresh)
     done["thumbs"] = video
     jsonstate.write(sdir / "story_state.json", done)

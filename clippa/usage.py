@@ -183,9 +183,11 @@ def status(cfg: dict) -> dict:
     now = datetime.now(UTC)
     month = now.strftime("%Y-%m")
     ours = logged(cfg, month)
+    day = now.date().isoformat()  # in the key: the old day's (and month's) totals never carry the new one's label
     return {"at": now.isoformat(timespec="seconds"), "month": month,
-            "claude": {**throttled("claude", lambda: claude(cfg)), "logged_usd": round(ours.get("anthropic", 0.0), 2)},
-            "openrouter": {**throttled("openrouter", lambda: openrouter(cfg)),
+            "claude": {**throttled(f"claude:{day}", lambda: claude(cfg)),
+                       "logged_usd": round(ours.get("anthropic", 0.0), 2)},
+            "openrouter": {**throttled(f"openrouter:{day}", lambda: openrouter(cfg)),
                            "logged_usd": round(ours.get("openrouter", 0.0), 2)}}
 
 

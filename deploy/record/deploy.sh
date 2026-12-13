@@ -65,18 +65,25 @@ if [ -z "$FORCE" ]; then
         [ -n "$c" ] && [ -x "$c" ] && { CLIPPA=$c; break; }
     done
     [ -n "$CLIPPA" ] || { echo "no clippa in $ROOT/.venv, on PATH or in $MAIN/.venv: run deploy/bootstrap, or deploy with --force" >&2; exit 1; }
+fi
+# Not with --force; run before the build and again after it, since the build takes minutes and a
+# show can start meanwhile (the restart would cut it into a new part)
+check_live() {
+    [ -z "$FORCE" ] || return 0
+    local rc
     set +e
     (cd "$ROOT" && "$CLIPPA" record status)
     rc=$?
     set -e
     if [ $rc -eq 3 ]; then
-        echo "a show is being recorded: deploy after it ends, or: bash deploy/record/deploy.sh --force" >&2
+        echo "a show is being recorded${1:+ $1}: deploy after it ends, or: bash deploy/record/deploy.sh --force" >&2
         exit 1
     elif [ $rc -ne 0 ]; then
         echo "couldn't read the recorder's state (exit $rc); to deploy anyway: bash deploy/record/deploy.sh --force" >&2
         exit 1
     fi
-fi
+}
+check_live
 
 [ -f "$ENV_LOCAL" ] || env_from_nas "$HOST" "$DIR" "$ENV_LOCAL" || true   # another machine: the NAS's own .env (#498)
 if [ ! -f "$ENV_LOCAL" ]; then
@@ -117,6 +124,7 @@ else
     fi
 fi
 ssh "$HOST" "cd '$DIR' && ${RECORD_SUDO:-} docker compose build"
+check_live "(it started during the build; the new image is built, the old recorder still runs)"
 retire_old "$HOST" clipper-record "$DIR" "${RECORD_SUDO:-}"   # after the build, so the old one records until then
 ssh "$HOST" "cd '$DIR' && ${RECORD_SUDO:-} docker compose up -d --remove-orphans && ${RECORD_SUDO:-} docker compose ps"
 echo "logs: ssh $HOST 'cd $DIR && docker compose logs -f'"

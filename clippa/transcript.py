@@ -32,7 +32,7 @@ def transcript_lines(words: list[dict], a: float, b: float, speakers: bool = Tru
     tags = speakers and bool(words) and "who" in words[0]
     out, cur, seg = [], [], None
     for w in words:
-        if w["end"] < a or w["start"] >= b:
+        if w["start"] >= b or (w["end"] <= a and w["start"] < a):  # one ending at a is the block before
             continue
         if w["seg"] != seg and cur:
             out.append(cur)
@@ -67,7 +67,7 @@ def outside_voice_s(words: list[dict], a: float, b: float, cast: list[str]) -> f
 
     total, line, seg = 0.0, [], None
     for w in words:
-        if w["end"] < a or w["start"] >= b:
+        if w["start"] >= b or (w["end"] <= a and w["start"] < a):  # one ending at a is the block before
             continue
         if w["seg"] != seg and line:
             total += outside(line)

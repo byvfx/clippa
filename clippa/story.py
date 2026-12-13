@@ -698,14 +698,22 @@ def ask(cfg: dict, claude, budget: Budget, model: str, effort: str, system: str,
     return out
 
 
+OUTPUTS = {"triage": "triage.json", "find": "moments.json", "dossier": "dossier.json"}  # a step's file
+INPUT = {"triage": "swarm.json", "find": "triage.json", "dossier": "moments.json"}  # the file it was made from
+
+
 def done(d: Path, step: str) -> bool:
-    if step == "swarm":
-        return bool((jsonstate.read(d / "swarm.json", {}) or {}).get("runs"))
+    if step == "swarm":  # a run an OpenRouter limit cut short left its search unfinished
+        runs = (jsonstate.read(d / "swarm.json", {}) or {}).get("runs") or []
+        return bool(runs) and not runs[-1].get("limit")
     if step == "ingest":
         cat = load_catalog(d)
         return bool(cat) and all((item_dir(d, it) / "words.jsonl").exists() for it in cat.values()) \
             and (d / "index.sqlite").exists()
-    return (d / {"triage": "triage.json", "find": "moments.json", "dossier": "dossier.json"}[step]).exists()
+    # done only if made after its input: a rerun of an earlier step (--from find) that rewrote the
+    # input, then failed on this one, leaves this one to do rather than the old output "done"
+    out, src = d / OUTPUTS[step], d / INPUT[step]
+    return out.exists() and (not src.exists() or out.stat().st_mtime >= src.stat().st_mtime)
 
 
 def run(cfg: dict, slug: str, start: str | None = None, dry_run: bool = False, claude=None) -> float:
@@ -735,7 +743,9 @@ def run(cfg: dict, slug: str, start: str | None = None, dry_run: bool = False, c
                 break
             print(f"--- {step}", flush=True)
             if step == "swarm":
-                run_swarm(cfg, b, d, claude)
+                if limit := run_swarm(cfg, b, d, claude).get("limit"):
+                    raise ClipperError(f"story {slug}: an OpenRouter limit cut the search short ({limit[:200]}); "
+                                       f"once it's raised, clippa story run {slug} finishes it")
                 continue
             budget = budget or Budget(sc["budget_usd"], claude, spent_before=claude.cost)
             if step == "triage":
