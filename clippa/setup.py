@@ -209,7 +209,7 @@ def load_state(cfg: dict) -> dict:
 
 
 def save_state(cfg: dict, st: dict) -> None:
-    state_path(cfg).write_text(json.dumps(st, indent=2) + "\n", encoding="utf-8")
+    jsonstate.write(state_path(cfg), st)
 
 
 def doctor_role(roles: list[str]) -> str:
