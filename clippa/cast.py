@@ -305,6 +305,15 @@ def add(cfg: dict, person: str, data: bytes, source: dict, claude=None, say=prin
     with jsonstate.update(d / INDEX, {}) as idx:
         if pid in idx.get("photos", {}) or source["key"] in idx.get("dropped", []):
             return None  # another find or grab added (or dropped) it meanwhile: leave it as it is
+        # the same photo under another key, added by a run at the same time (checked above
+        # against the index as it was before the crop and the label)
+        twin = next((o for o, ph in idx.get("photos", {}).items()
+                     if ph.get("emb") and float(emb @ ph["emb"]) >= SAME_PHOTO), None)
+        if twin:
+            (d / f"{pid}.jpg").unlink(missing_ok=True)
+            say(f"  {source.get('url') or source['key']}: the same photo as {twin}")
+            return None
+
         if sure(cc, score, entry) and len(kept({"photos": idx.get("photos", {})})) + single < cc["target"]:
             entry["status"], entry["auto_kept"] = "kept", True
         idx.setdefault("photos", {})[pid] = entry

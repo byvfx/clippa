@@ -428,11 +428,15 @@ def take(cfg: dict, c: dict, tags: list[str], say=print) -> dict:
                 raise
             path = download(c["alt"], d / aid, cc["max_mb"], cc["timeout_s"])
     e = _entry(c, aid, path, tags)
-    if old:
-        e.update(status=old["status"], added=old.get("added", e["added"]),
-                 tags=sorted(set(old.get("tags", [])) | set(tags)))
     with jsonstate.update(_index(cfg), {}) as idx:
-        idx.setdefault("art", {})[aid] = e
+        # the entry as it is now, not as read before the download: a find at the same time may
+        # have added it, and a keep or tags given meanwhile stay
+        now = idx.setdefault("art", {}).get(aid) or old
+        if now:
+            e.update(status=now["status"], added=now.get("added", e["added"]),
+                     tags=sorted(set(now.get("tags", [])) | set(tags)))
+        idx["art"][aid] = e
+
     size = f"{e['width']}x{e['height']}" if e["width"] else path.suffix[1:]
     say(f"  {aid}: {(c['title'] or path.stem)[:70]} ({size})")
     return e

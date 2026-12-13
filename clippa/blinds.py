@@ -337,6 +337,8 @@ def store(db: sqlite3.Connection, src: dict, items: list[dict], since: datetime 
         bid, text = blind_id(src, kind, e), text_of(e["html"])
         if not text:
             continue
+        before = edited
+
         # OR IGNORE: a check by hand and serve's can store the same post at once.
         if db.execute("INSERT OR IGNORE INTO blinds (id, source, kind, title, url, published, day, seen_at, text, "
                       "status, guesses, history) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]')",
@@ -357,6 +359,13 @@ def store(db: sqlite3.Connection, src: dict, items: list[dict], since: datetime 
                 db.execute("UPDATE blinds SET history = json_insert(COALESCE(history, '[]'), '$[#]', "
                            "json_object('at', ?, 'what', 'unrevealed', 'reveal', ?, 'was', revealed)), "
                            "revealed = NULL, reveal_id = NULL, revealed_at = NULL, reveal_told = NULL WHERE reveal_id = ?", (t, bid, bid))
+        # A post retitled into the other kind (a blind's title now says "Revealed"): only Blogger's
+        # ids carry the kind, so elsewhere it is the same row, which takes the new kind and title
+        retitled = db.execute("UPDATE blinds SET kind = ?, title = ?, "
+                              "status = CASE WHEN ? = 'reveal' THEN 'reveal' "
+                              "WHEN status = 'reveal' THEN 'unread' ELSE status END "
+                              "WHERE id = ? AND kind != ?", (kind, e["title"], kind, bid, kind)).rowcount
+        edited += 1 if retitled and edited == before else 0
     return new, edited
 
 
@@ -1254,6 +1263,20 @@ def start_digest(cfg: dict, day: str) -> tuple[list[dict], int]:
         db.close()
 
 
+def undo_digest(cfg: dict, day: str) -> None:
+    """The day's digest couldn't be posted at all (its first message failed): the claim goes, and
+    the blinds start_digest set aside for it, so the next pass posts it again."""
+    db = connect(cfg)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM blinds WHERE digest_day = ?", (day,)).fetchone() is None:
+            db.execute("UPDATE blinds SET digest_day = NULL WHERE digest_day IN (?, ?)", (f"left:{day}", f"twin:{day}"))
+            db.execute("DELETE FROM digests WHERE day = ?", (day,))
+        db.commit()
+    finally:
+        db.close()
+
+
 def mark_digested(cfg: dict, bid: str, day: str, thread: str = "") -> None:
     """A blind was posted in the day's digest (thread: the digest's thread id, kept on the day)."""
     db = connect(cfg)
@@ -1372,11 +1395,16 @@ def reveal_text(b: dict) -> str:
     return f"{head}\n{said}\n{line or 'You had no idea'}."
 
 
-def mark_told(cfg: dict, bid: str) -> None:
-    """Its reveal was posted in Discord (or can't be: it is not asked again)."""
+def mark_told(cfg: dict, bid: str, posted: dict | None = None) -> None:
+    """Its reveal was posted in Discord (or can't be: it is not asked again). posted: the row
+    as it was posted; a reveal corrected while that post went out is left untold, to go next."""
     db = connect(cfg)
     try:
-        db.execute("UPDATE blinds SET reveal_told = ? WHERE id = ?", (news.iso(news.now()), bid))
+        where, args = "id = ?", [bid]
+        if posted is not None:
+            where += " AND reveal_id IS ? AND revealed IS ?"
+            args += [posted.get("reveal_id"), posted.get("revealed")]
+        db.execute(f"UPDATE blinds SET reveal_told = ? WHERE {where}", (news.iso(news.now()), *args))
         db.commit()
     finally:
         db.close()

@@ -43,6 +43,7 @@ import contextlib
 import io
 import logging
 import os
+import re
 import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
@@ -272,7 +273,16 @@ def view_for(components: list[dict]) -> discord.ui.View:
     return view
 
 
+def first_allowed(dc: dict) -> int:
+    """The first of [discord] allowed_user_ids as written (0 for none): who gets the DMs when
+    [notify] user_id is empty. notify.user_ids is a set, which has no first."""
+    ids = dc["allowed_user_ids"]
+    ids = ids.replace(",", " ").split() if isinstance(ids, str) else list(ids)
+    return int(ids[0]) if ids else 0
+
+
 class Bot(discord.Client):
+
     def __init__(self, cfg: dict):
         super().__init__(intents=discord.Intents(guilds=True))
         self.cfg = cfg
@@ -457,7 +467,11 @@ class Bot(discord.Client):
         todo, more = await asyncio.to_thread(blinds.start_digest, cfg, day)
         if not todo:  # nothing new today: no digest
             return
-        head = await channel.send(blinds.digest_head(day, len(todo), more), allowed_mentions=quiet)
+        try:
+            head = await channel.send(blinds.digest_head(day, len(todo), more), allowed_mentions=quiet)
+        except discord.HTTPException:   # nothing of it went out: the day isn't used up
+            await asyncio.to_thread(blinds.undo_digest, cfg, day)
+            raise
         try:
             where = await head.create_thread(name=f"Blinds {day}", auto_archive_duration=10080)
         except discord.HTTPException as e:  # no Create Public Threads: the channel itself
@@ -495,7 +509,8 @@ class Bot(discord.Client):
                 except discord.HTTPException as e2:  # tried again next pass; the digest still goes
                     log.warning(f"blinds: reveal of {b['id']} not posted ({e2.text or e2.status})")
                     continue
-            await asyncio.to_thread(blinds.mark_told, cfg, b["id"])
+            await asyncio.to_thread(blinds.mark_told, cfg, b["id"], b)
+
         log.info(f"blinds: {len(todo)} reveal follow-up(s)")
 
     async def blind_answer(self, interaction: discord.Interaction, bid: str, name: str = "", why: str = "",
@@ -517,7 +532,7 @@ class Bot(discord.Client):
         """DM the queued notifications (#22, clippa/alerts.py) every minute."""
         await self.wait_until_ready()
         nc = self.cfg["notify"]
-        uid = int(nc["user_id"] or min(self.allowed, default=0))
+        uid = int(nc["user_id"] or first_allowed(self.cfg["discord"]))
         if not uid:
             log.warning("notify: no [notify] user_id or [discord] allowed_user_ids; no DMs")
             return
@@ -631,7 +646,7 @@ class Bot(discord.Client):
         cfg, quiet = self.cfg, discord.AllowedMentions.none()
         show = ""
         try:
-            if ref.startswith("s"):
+            if re.fullmatch(r"s\d+", ref):   # a suggestion; a show key may start with s too (studio.42)
                 show, ids = await asyncio.to_thread(news.suggestion, cfg, int(ref[1:]))
             else:
                 show, _, ids_text = ref.rpartition(".")
@@ -657,7 +672,7 @@ class Bot(discord.Client):
                 text, used = news.context_block(found)  # what Add queues, whole (at most CONTEXT_MAX)
                 show = show or (await asyncio.to_thread(news.story_show, cfg, found[0]) if found else "")
                 view = discord.ui.View(timeout=None)
-                add_ref = ref if ref.startswith("s") else f"{show or '-'}.{'-'.join(map(str, used))}"
+                add_ref = ref if re.fullmatch(r"s\d+", ref) else f"{show or '-'}.{'-'.join(map(str, used))}"
                 view.add_item(CardButton("newsadd", add_ref, "Add it", discord.ButtonStyle.success))
                 await interaction.response.send_message(
                     f"For {news.show_names(cfg).get(show, show) or 'which show? (`clippa news context --show`)'}'s "
@@ -776,7 +791,7 @@ class Bot(discord.Client):
         if row.get("unreviewed"):
             await interaction.followup.send(note, ephemeral=True)
             return
-        embed, _ = notify.card(row)
+        embed, comps = notify.card(row)
         if interaction.message and not offered:
             kwargs = {}
             thumb = action == "thumbtext" and row["thumbnail"] is not None
@@ -785,8 +800,12 @@ class Bot(discord.Client):
                     *(a for a in interaction.message.attachments
                       if not a.filename.lower().endswith(".jpg")),
                     discord.File(row["thumbnail"])]
-            await interaction.edit_original_response(embed=discord.Embed.from_dict(embed), **kwargs)
+            # the buttons too: remember_row signs embed and buttons, so a card whose buttons
+            # changed (a resplit, a YouTube link) must show them or no pass would ever fix it
+            await interaction.edit_original_response(embed=discord.Embed.from_dict(embed),
+                                                     view=view_for(comps), **kwargs)
             with contextlib.suppress(Exception):  # so the next refresh pass skips this card
+
                 cardsync.remember_row(row, interaction.message.id, thumb)
         verb = actions.done_word(action, row)   # #499: the same words as the war room and chat
         if action == "details":
