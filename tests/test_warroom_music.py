@@ -168,7 +168,7 @@ def test_a_queued_music_retake_runs_once_without_a_model(cfg, sdir, monkeypatch)
     monkeypatch.setattr(retake, "plan", lambda *a: pytest.fail("no model for a music retake"))
     monkeypatch.setattr(retake, "pending", lambda c, s=None: [])
     monkeypatch.setattr(retake, "review_dirs", lambda c: [sdir])
-    monkeypatch.setattr(retake, "apply", lambda c, d, k, st, p, who: (["muted 1:40-2:10 music"], ["c01_t20"]))
+    monkeypatch.setattr(retake, "apply", lambda c, d, k, st, p, who, **kw: (["muted 1:40-2:10 music"], ["c01_t20"]))
     published = []
     monkeypatch.setattr(retake, "publish_retake", lambda c, d, k, e: published.append(e))
     out = retake.run(cfg, sync=False)

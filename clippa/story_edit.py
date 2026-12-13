@@ -432,6 +432,13 @@ def loud(lufs: float) -> list:
     return ["lufs", lufs]
 
 
+def bleep_mark(bleeper) -> list:
+    """What the parts are bleeped with, for the cut's signature and the parts' file names (with
+    loud()): bleeping turned on, off or given other words renders the parts again. Nothing
+    while it is off, so cuts made before this was kept are kept."""
+    return ["bleep", bleeper.mode, bleeper.rx.pattern] if bleeper.on else []
+
+
 def signature(data: dict, used: list[dict], seq: list[dict] | None = None, nc: dict | None = None,
               timing: list | None = None, lufs: list | None = None) -> list:
     sig = [[p["item"], p["start"], p["end"], p["channel"], p["date"], p["title"]] for p in used]
@@ -565,7 +572,7 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
                            "rewrite it (tldr, the part's lead_in or close) and cut again")
     nc = narrator(cfg) if any("card" in x for x in seq) else None
     timing = [rc["card_s"], rc["vo_pad_s"], sc["read_wpm"], bleeper.rx and bleeper.rx.pattern]   # and what cards mask
-    lufs = loud(sc["lufs"])
+    lufs = loud(sc["lufs"]) + bleep_mark(bleeper)   # #17: in the parts' names and the signature
     sig = signature(data, used, seq, nc, timing, lufs)
     work = sdir / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -606,14 +613,20 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
             dst = part_file(work, p, lufs)
             if force or not dst.exists():
                 pdir = part_dir(cfg, p)
+                # rendered beside it and moved into place whole: a failed encode leaves no
+                # partial part that the next cut would take as rendered (#9)
+                tmp = dst.with_name(dst.stem + ".rendering.mp4")
                 if p["ours"]:  # our own stream: its source video on the share, read from start
                     bleeps[dst.name] = clip(cfg, pdir, p, media.source_file(pdir), fonts,
-                                            bug, bleeper, dst, label="", seek=True)
+                                            bug, bleeper, tmp, label="", seek=True)
                 else:
-                    bleeps[dst.name] = clip(cfg, pdir, p, src, fonts, bug, bleeper, dst, label="")
+                    bleeps[dst.name] = clip(cfg, pdir, p, src, fonts, bug, bleeper, tmp, label="")
+                tmp.replace(dst)
                 jsonstate.write(work / "bleeps.json", bleeps)
             rendered.append(dst)
-        join(rendered, work / "concat.txt", final)
+        joined = work / f"{final.stem}.joining.mp4"   # #9: the old video stays until the new one is whole
+        join(rendered, work / "concat.txt", joined)
+        joined.replace(final)
         sig = signature(data, used, seq, nc, timing, lufs)   # with the channels yt-dlp filled in, so the next cut matches
     # where each piece starts in the video, from the rendered pieces' own lengths; a chapter
     # starts at each card, and at each part not set up by a card of its own
@@ -676,10 +689,12 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
 def pieces(cfg: dict, sdir: Path, data: dict) -> list[dict]:
     """The cut video in order, as it was rendered: each card or part with where it starts and
     ends in the video (t0, t1), from the rendered files' lengths (as cut's chapters are)."""
+    from .bleep import Bleeper
     from .config import for_stream
 
-    sc = for_stream(cfg, sdir)["story"]
-    work, lufs = sdir / "work", loud(sc["lufs"])
+    scfg = for_stream(cfg, sdir)
+    sc = scfg["story"]
+    work, lufs = sdir / "work", loud(sc["lufs"]) + bleep_mark(Bleeper(scfg["bleep"]))
     out, t = [], 0.0
     for x in sequence(data, [p for p in data["parts"] if p["use"]], sc["narrate"]):
         f = work / f"{x['card']}.mp4" if "card" in x else part_file(work, x["part"], lufs)

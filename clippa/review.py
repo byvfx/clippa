@@ -860,7 +860,19 @@ def fill_columns(gazu, proj: dict, todo: list[dict], state: dict, state_path: Pa
             filled += 1
         written = {n for (e, n), fid in fmap.items() if e == etype and fid in missing}
         st["fields"] = proposals_to_keep(it["fields"], st.get("fields", {}), written)
-    state = jsonstate.merge(state_path, state, [it["key"] for it in todo if it["key"] in state])
+    # Only what this pass changed (the proposals, the cover text), into the entries as they
+    # are now: a retake may have published a newer revision of the same item meanwhile, and a
+    # whole stale entry would put the old preview and video back over it.
+    keys = [it["key"] for it in todo if it["key"] in state]
+    with jsonstate.update(state_path, {}) as fresh:
+        for k in keys:
+            if k not in fresh:
+                fresh[k] = state[k]
+                continue
+            fresh[k]["fields"] = state[k].get("fields", {})
+            if "thumbnail_text" in state[k]:
+                fresh[k]["thumbnail_text"] = state[k]["thumbnail_text"]
+    state = fresh
     print(f"custom columns filled on {filled} items")
     return state
 
@@ -1260,7 +1272,13 @@ def sync(stream_dir: Path, cfg: dict, keys: list[str] | None = None,
         for k, cur in have.items():
             if k in out and (cur.get("updated_at") or "") > (out[k].get("updated_at") or ""):
                 out[k] = cur
-        out = {k: out[k] for k in state if k in out}  # state order; drops items no longer published
+        # Published items as they are now, not when this sync began: one published and synced
+        # meanwhile (the worker, another sync) keeps the decision that sync wrote.
+        now_state = jsonstate.read(stream_dir / "review_state.json", state)
+        for k in now_state:
+            if k not in out and k in have:
+                out[k] = have[k]
+        out = {k: out[k] for k in now_state if k in out}  # state order; drops items no longer published
         jsonstate.write(review_path, out)
     if quiet:
         return out

@@ -264,7 +264,17 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                           "earliest": earliest, "entity": None, "override_text": "",
                           "segment_keys": seg_keys(comp), "priority": priority,
                           "budget": budget.get("compilation"), "expires": expires})
+        drop_unsplit(items, skipped, sdir.name)
     return items, skipped
+
+
+def drop_unsplit(items: list[dict], skipped: list[dict], stream: str) -> None:
+    """A compilation published to review but gone from segments.json (a re-split) has no
+    segments to wait for: left out rather than guessed at (after_segments needs them)."""
+    for it in [it for it in items if it["stream"] == stream and it["kind"] == "compilation"
+               and "segment_keys" not in it]:
+        items.remove(it)
+        skipped.append({"key": it["key"], "reason": "gone from segments.json"})
 
 
 def compilations_of(stream: str, seg_data: dict) -> dict[str, list[str]]:
@@ -356,10 +366,11 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
         for state in sorted(streams_dir.glob("*/review_state.json")):
             review.sync(state.parent, cfg)
 
-    items, skipped = candidates(cfg, streams_dir, sc, tz)
-    # Locked from reading the old plan to writing the new one, so an upload recorded
-    # meanwhile can't be planned back to "scheduled" (and uploaded twice).
+    # Locked from reading the decisions and the old plan to writing the new one, so an upload
+    # recorded meanwhile can't be planned back to "scheduled" (and uploaded twice), nor an
+    # overlapping replan with older decisions write a hold back out.
     with jsonstate.locked(out_path):
+        items, skipped = candidates(cfg, streams_dir, sc, tz)
         old, platforms = previous(out_path)
         placed, skipped = plan(items, skipped, old, platforms, sc, tz, now, start, reshuffle,
                                lead=timedelta(minutes=cfg["youtube"]["min_lead_minutes"]))
@@ -442,10 +453,10 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
     than this ([youtube] min_lead_minutes: `clippa upload` would call it missed)."""
     p = Placed(old, platforms)
     keep_uploaded(p, items)
-    place_pinned(p, items, skipped, sc, tz, now)
+    place_pinned(p, items, skipped, sc, tz, now, lead)
     place_asap(p, items, now)
     over_budget(p, items, skipped)
-    jump = keep_earlier(p, items, tz, now, reshuffle)
+    jump = keep_earlier(p, items, skipped, sc, tz, now, reshuffle)
     queue = queues(p, items, skipped, sc, tz, now)
     # Freed slots can be today's: refill from today then, or they stay empty. With
     # stale_days, today's open slots count too: windows are short.
@@ -460,6 +471,8 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
                      else f"no free {kind} slot in {sc['horizon_days']} days"} for it in rest]
     if sc["backfill"]:
         skipped = backfill(p, items, skipped, all_slots, sc, now, now + lead, reshuffle)
+    # an uploaded item now held or rejected keeps its entry (keep_uploaded): not both rows
+    skipped = [s for s in skipped if s["key"] not in p]
     keep_platforms(p, platforms, skipped)
     return p.entries, skipped
 
@@ -484,8 +497,9 @@ def keep_uploaded(p: Placed, items: list[dict]) -> None:
 
 
 def place_pinned(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: ZoneInfo,
-                 now: datetime) -> None:
-    """1. Pinned by you in Kitsu. A Publish at that doesn't parse marks the item bad."""
+                 now: datetime, lead: timedelta = timedelta(0)) -> None:
+    """1. Pinned by you in Kitsu. A Publish at that doesn't parse marks the item bad. A pin
+    before the item may go out (kick_first_hours) moves to that time."""
     for it in items:
         if it["key"] in p:
             continue
@@ -498,6 +512,13 @@ def place_pinned(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz
             print(f"  note: {it['key']} was pinned for {when:%a %m-%d %H:%M}, which has passed: "
                   "it takes the next free slot (clear or change Publish at in Kitsu)")
         elif when:
+            if when < it["earliest"]:
+                print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M}, before it may go out: "
+                      f"moved to {it['earliest'].astimezone(tz):%a %m-%d %H:%M}")
+                when = it["earliest"].astimezone(tz)
+            if when < now + lead:
+                print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M}, inside the upload "
+                      "lead time: the upload may call it missed")
             if not fits(when, p.taken, sc):
                 print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M} breaks the spacing rules")
             p.place(it, when, "pinned")
@@ -531,18 +552,27 @@ def over_budget(p: Placed, items: list[dict], skipped: list[dict]) -> None:
                             "reason": f"over the stream's {kind} budget ({group[0]['budget']})"})
 
 
-def keep_earlier(p: Placed, items: list[dict], tz: ZoneInfo, now: datetime,
-                 reshuffle: bool) -> set[str]:
+def keep_earlier(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: ZoneInfo,
+                 now: datetime, reshuffle: bool) -> set[str]:
     """2. Keep earlier assignments that are still ahead of us (or already uploaded) and
     current. A newly approved priority item frees the automatic slots of other streams'
-    items of its kind. Returns those kinds."""
+    items of its kind. Returns those kinds. Not kept: a slot a pin placed earlier now takes
+    (or that breaks the spacing rules with what's placed), a cleared pin's time (it was
+    yours, not a slot), and a compilation one of whose segments was rejected since."""
     jump = {it["kind"] for it in items if it["priority"] and it["key"] not in p.old}
+    rejected = {s["key"] for s in skipped if s["reason"] == "rejected"}
     for it in items:
         prev = p.old.get(it["key"])
         if it["key"] in p or it.get("bad") or it.get("over") or not prev or (prev["source"] in ("auto", "backfill") and (
                 reshuffle or (it["kind"] in jump and not it["priority"]))):
             continue
+        if prev["source"] == "pinned" and not it["override_text"]:
+            continue   # the pin was cleared: take a slot like anything else
+        if any(k in rejected for k in it.get("segment_keys", [])):
+            continue   # after_segments blocks it, as a fresh plan would
         when = datetime.fromisoformat(prev["publish_at"]).astimezone(tz)
+        if when in p.taken or not fits(when, p.taken, sc):
+            continue
         if when > now and when >= it["earliest"] and current(it, when):
             p.place(it, when, prev["source"] if prev["source"] not in ("pinned", "backfill") else "auto")
     return jump
@@ -724,6 +754,22 @@ def needs_push(value: str, seen: str | None, last: dict | None, eid: str) -> boo
     return known is None or known != value
 
 
+def forget_synced(memo_path: Path, seen: dict[str, str]) -> dict:
+    """schedule_kitsu.json without the entries a sync has since read back (the column showed
+    what the push wrote): the memo has done its job. Kept, a blank typed in Kitsu later would
+    look like the blank from before that push and never be put right (needs_push)."""
+    memo = jsonstate.read(memo_path, {})
+    synced = [k for k, m in memo.items() if k in seen and seen[k] == (m or {}).get("value")]
+    if synced:
+        with jsonstate.update(memo_path, {}) as m:
+            for k in synced:
+                if (m.get(k) or {}).get("value") == seen[k]:
+                    del m[k]
+        for k in synced:
+            del memo[k]
+    return memo
+
+
 def push_to_kitsu(cfg: dict, items: list[dict], placed: dict, tz: ZoneInfo,
                   every: bool = False) -> None:
     """Write each item's slot to its Kitsu "Scheduled" column (blank when unscheduled).
@@ -748,7 +794,7 @@ def push_to_kitsu(cfg: dict, items: list[dict], placed: dict, tz: ZoneInfo,
             if "Scheduled" in (r.get("fields") or {}):
                 seen[f"{sname}/{key}"] = r["fields"]["Scheduled"] or ""
     memo_path = cfg["paths"]["schedule"].with_name("schedule_kitsu.json")
-    memo = jsonstate.read(memo_path, {})
+    memo = forget_synced(memo_path, seen)
     todo = []
     for (etype, eid), it in by_entity.items():
         e = placed.get(it["key"])

@@ -469,6 +469,8 @@ def item_spans(it: dict, segs: dict[str, dict]) -> list[tuple[float, float]]:
         return [(m["in_s"], m["out_s"])]
     if it["kind"] == "segment":
         return [(m.get("cut_start_s", m["start_s"]), m["end_s"])]
+    if m.get("parts"):   # the compilation as cut: a part may keep its own points (parts_override)
+        return [(float(p[0]), float(p[1])) for p in m["parts"]]
     return [(s.get("cut_start_s", s["start_s"]), s["end_s"]) for sid in it.get("segments", [])
             if (s := segs.get(sid))]
 
@@ -954,11 +956,17 @@ EDITABLE = ("YouTube title", "YouTube description", "Hashtags", "Tags", "Thumbna
 
 def as_edited(sdir: Path, todo: list[dict]) -> list[dict]:
     """The items as they'll upload: a title, description, hashtags or tags a reviewer changed in
-    Kitsu (review.json, as of the last sync) over the draft's. Copies; todo is left alone."""
+    Kitsu (review.json, as of the last sync) over the draft's. A synced value that is only what
+    Clippa proposed last (review_state.json) is no edit: a newer draft replaces it in Kitsu.
+    Copies; todo is left alone."""
     fields = {k: (r.get("fields") or {}) for k, r in jsonstate.read_or(sdir / "review.json", {}).items()}
+    proposed = {k: (st.get("fields") or {}) for k, st in jsonstate.read_or(sdir / "review_state.json", {}).items()
+                if isinstance(st, dict)}
     out = []
     for it in todo:
-        got = {n: v for n in EDITABLE if isinstance(v := fields.get(it["key"], {}).get(n), str) and v.strip()}
+        mine = proposed.get(it["key"], {})
+        got = {n: v for n in EDITABLE if isinstance(v := fields.get(it["key"], {}).get(n), str) and v.strip()
+               and v != mine.get(n)}
         if not got:
             out.append(it)
             continue

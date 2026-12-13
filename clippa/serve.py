@@ -191,6 +191,7 @@ class Serve:
         self.last: dict[str, float] = {}   # job -> monotonic time it last started
         self.state: dict[str, dict] = {}   # job -> running, started, last_at, last_exit, last_line
         self.retake_again = False
+        self.retake_active = False   # from start_retake until its run ends (procs has it only once started)
         self.started_at = datetime.now(UTC).isoformat(timespec="seconds")
         self.loop: asyncio.AbstractEventLoop | None = None
 
@@ -324,14 +325,18 @@ class Serve:
         """`clippa retake` in the background: act on retake notes, republish for review.
         A request while one runs makes it run once more when it ends. The timer and the
         bot check [retake] auto; an explicit POST /api/retake runs either way."""
-        if self.running("retake"):
+        if self.retake_active or self.running("retake"):
             self.retake_again = True
             return
+        self.retake_active = True   # before the child exists: a second request now waits its turn
         self.last["retake"] = time.monotonic()
         self.loop.create_task(self._retake())
 
     async def _retake(self) -> None:
-        await self.run_clipper("retake", ["retake"])
+        try:
+            await self.run_clipper("retake", ["retake"])
+        finally:
+            self.retake_active = False
         if self.retake_again:
             self.retake_again = False
             self.start_retake()
