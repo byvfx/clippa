@@ -69,7 +69,7 @@ from pathlib import Path
 
 from . import jsonstate
 from .archive import load_catalog, subject_dir
-from .errors import ClipperError, OpenRouterLimit
+from .errors import ClipperError, OpenRouterLimit, stops_run
 from .llm import Budget, OverBudget, estimate  # [investigate] budget_usd
 from .receipts import tokens
 
@@ -235,6 +235,16 @@ def numbers(toks: list[str]) -> set[str]:
     return {t for t in toks if t.isdigit() or t in NUM_WORDS}
 
 
+def number_seq(toks: list[str]) -> list[str]:
+    return [t for t in toks if t.isdigit() or t in NUM_WORDS]
+
+
+def in_order(sub: list[str], seq: list[str]) -> bool:
+    """Whether sub's items come up in seq in the same order (a subsequence)."""
+    it = iter(seq)
+    return all(x in it for x in sub)
+
+
 def negated(toks: list[str]) -> bool:
     return any(t in NEG or t.endswith("n't") for t in toks)
 
@@ -260,6 +270,8 @@ def locate(ws: Words, quote: str, lo: float | None = None, hi: float | None = No
     at = max(0, off)
     core, near = ws.toks[at:at + len(q)], ws.toks[max(0, at - 2):at + len(q) + 2]
     if not (numbers(q) <= numbers(near) and numbers(core) <= numbers(q)) or negated(q) != negated(core):
+        return None
+    if not in_order(number_seq(core), number_seq(q)):     # "ten ... twenty" said as "twenty ... ten"
         return None
     return at
 
@@ -301,10 +313,31 @@ def item_facts(cfg: dict, subject: str, it: dict, claude, system: str, budget: B
                 continue
             kept.append({**f, "id": f"{it['id']}:{len(kept)}", "t": round(ws.starts[at], 2),
                          "quote": ws.text(at, len(tokens(f["quote"])))})
-    return {"item": it["id"], "key": sig, "model": ic["facts_model"], "prompt_version": ic["prompt_version"],
+    # a refused chunk wasn't read: no signature, so the next run reads the item again
+    return {"item": it["id"], "key": sig if not refused else None, "model": ic["facts_model"], "prompt_version": ic["prompt_version"],
             "read_at": datetime.now(UTC).isoformat(timespec="seconds"),
             **{k: it[k] for k in ("date", "title", "channel", "url", "source", "duration_s")},
             "chunks": len(chunks), "dropped": dropped, "refused": refused, "facts": kept}
+
+
+def facts_floor(cfg: dict, subject: str, since: str | None, new: bool, every: list[dict] | None = None) -> str | None:
+    """The first date facts reads: since, or [investigate] since_days back; in new mode from the
+    newest item read on (that day again: the cache skips what's done). After a facts run that a
+    budget or a limit stopped, new mode starts where that run started, so the older items it
+    didn't reach are read rather than left below the floor for good."""
+    ic = cfg["investigate"]
+    if not since and ic["since_days"]:
+        since = (date.today() - timedelta(days=ic["since_days"])).isoformat()
+    if not new:
+        return since
+    runs = jsonstate.read(inv_dir(cfg, subject) / "runs.json", []) or []
+    last = next((r for r in reversed(runs) if r.get("step") == "facts"), None)
+    if last and last.get("stopped") and "floor" in last:
+        return last["floor"]
+    d = inv_dir(cfg, subject) / "facts"
+    done = [it["date"] for it in (every if every is not None else items(cfg, subject))
+            if it["date"] and (d / f"{it['id']}.json").exists()]
+    return max([since or "", *done]) or None
 
 
 def facts_todo(cfg: dict, subject: str, since: str | None, before: str | None, limit: int | None,
@@ -312,12 +345,8 @@ def facts_todo(cfg: dict, subject: str, since: str | None, before: str | None, l
     """(items whose facts are missing or stale, items already current in the range)."""
     ic = cfg["investigate"]
     d = inv_dir(cfg, subject) / "facts"
-    if not since and ic["since_days"]:
-        since = (date.today() - timedelta(days=ic["since_days"])).isoformat()
     every = items(cfg, subject)
-    if new:  # from the newest item read on (that day again: the cache skips what's done)
-        done = [it["date"] for it in every if it["date"] and (d / f"{it['id']}.json").exists()]
-        since = max([since or "", *done]) or None
+    since = facts_floor(cfg, subject, since, new, every)
     picked = [it for it in every if in_range(it["date"], since, before)]
     todo, current = [], 0
     root = subject_dir(cfg, subject)
@@ -351,11 +380,18 @@ def facts_estimate(cfg: dict, subject: str, todo: list[dict]) -> tuple[float, in
     return tok_in, calls, estimate(cfg, ic["facts_model"], tok_in, talk * OUT_RATIO + calls * OUT_PER_CALL)
 
 
+def why_stopped(refused: BaseException | None) -> str:
+    if refused is None:
+        return "over budget"
+    return "an OpenRouter limit" if isinstance(refused, OpenRouterLimit) else type(refused).__name__
+
+
 def run_facts(cfg: dict, subject: str, since: str | None = None, before: str | None = None,
               limit: int | None = None, new: bool = False, dry_run: bool = False) -> float:
     """Read the items not read yet; returns what it spent."""
     ic = cfg["investigate"]
     d = inv_dir(cfg, subject)
+    floor = facts_floor(cfg, subject, since, new)
     todo, current = facts_todo(cfg, subject, since, before, limit, new)
     hours = sum(it["duration_s"] or 0 for it in todo) / 3600
     span = f"{todo[-1]['date'] or '?'} to {todo[0]['date'] or '?'}" if todo else ""
@@ -373,7 +409,7 @@ def run_facts(cfg: dict, subject: str, since: str | None = None, before: str | N
     (d / "facts").mkdir(parents=True, exist_ok=True)
     stop = threading.Event()
     t0, done, n_facts, n_dropped, failed, why = time.time(), 0, 0, 0, 0, ""
-    refused: OpenRouterLimit | None = None  # a spending limit stopped it
+    refused: BaseException | None = None  # a spending limit, a rejected key or no credits stopped it
 
     def one(it: dict) -> dict | None:
         if stop.is_set():
@@ -399,6 +435,12 @@ def run_facts(cfg: dict, subject: str, since: str | None = None, before: str | N
                     print(f"stopping: {e}", flush=True)
                 continue
             except Exception as e:  # noqa: BLE001  # one bad item doesn't end the run
+                if stops_run(e):    # every other call would meet it too: stop, and exit with it
+                    stop.set()
+                    if refused is None:
+                        why, refused = str(e), e
+                        print(f"stopping: {e}", flush=True)
+                    continue
                 failed += 1
                 print(f"  {it['id']} failed: {e}", flush=True)
                 continue
@@ -413,8 +455,8 @@ def run_facts(cfg: dict, subject: str, since: str | None = None, before: str | N
                       flush=True)
     left = len(todo) - done - failed
     print(f"{subject}: {done} items read, {n_facts} facts kept, {n_dropped} dropped (quote not in the "
-          f"words), {failed} failed; ~${claude.cost:.2f}" + (f"; {left} left ({'an OpenRouter limit' if refused else 'over budget'})" if why else ""))
-    log_run(d, {"step": "facts", "since": since, "before": before, "items": done, "facts": n_facts,
+          f"words), {failed} failed; ~${claude.cost:.2f}" + (f"; {left} left ({why_stopped(refused)})" if why else ""))
+    log_run(d, {"step": "facts", "since": since, "floor": floor, "before": before, "items": done, "facts": n_facts,
                 "dropped": n_dropped, "failed": failed, "usd": round(claude.cost, 4), "stopped": why})
     if refused is not None:
         raise refused
@@ -763,10 +805,11 @@ def still_silent(cfg: dict, subject: str, cands: list[dict]) -> list[dict]:
             try:
                 later = hits(db, f'"{name}"', after, None, 1)
             except sqlite3.OperationalError:
-                later = []
+                later = None    # the search didn't run: no claim either way
             if later:
                 continue
-            c["why"] += "; not in any later transcript"
+            if later is not None:
+                c["why"] += "; not in any later transcript"
         out.append(c)
     db.close()
     return out
@@ -888,9 +931,11 @@ def run_leads(cfg: dict, subject: str, about: str | None = None, since: str | No
     if why:
         print(f"stopped early: {why}")
     leads = rank(leads, max_leads or ic["max_leads"])
-    p = d / "leads.json"
+    p, stamp = d / "leads.json", f"{datetime.now():%Y%m%d-%H%M%S}"
     if p.exists():
-        p.replace(p.with_name(f"leads.{datetime.now():%Y%m%d-%H%M%S}.json"))
+        p.replace(p.with_name(f"leads.{stamp}.json"))
+    if (d / "swarm").is_dir():   # the old leads' checks go with them: lead ids start at L01 again
+        (d / "swarm").replace(d / f"swarm.{stamp}")
     data = {"subject": subject, "about": about or "", "since": since or "", "before": before or "",
             "made_at": datetime.now(UTC).isoformat(timespec="seconds"), "model": ic["leads_model"],
             "candidates": len(cands), "cost_usd": round(claude.cost, 3), "leads": leads,
@@ -932,6 +977,9 @@ def run_confirm(cfg: dict, subject: str, only: str | None = None) -> float:
             break
         try:
             picks = answer(cfg, subject, f"{lead['headline']}. {lead['confirm_or_kill']}", None, None, claude)
+        except Exception:
+            save_leads(cfg, subject, data)  # the confirmations already made (and paid for) are kept
+            raise
         finally:
             budget.release(0.02)
         seen = {(r["item"], int(r["t"] // 30)) for r in lead["receipts"]}
@@ -1171,8 +1219,10 @@ def run_check(cfg: dict, subject: str, only: str | None = None) -> float:
             verdict = out or {"coverage": "unchecked", "note": "the model declined to judge", "matches": []}
         matched = [found[k] for k in verdict["matches"] if 0 <= k < len(found)]
         cut_short = str(errors.get("swarm", "")).startswith("stopped by an OpenRouter limit")
-        if cut_short and (not found or verdict["coverage"] == "fresh"):
-            verdict = {"coverage": "unchecked", "note": "an OpenRouter limit cut the search short", "matches": []}
+        # no search finished (his own titles may still be in found): nobody covering it isn't shown
+        if "swarm" in errors and (not found or verdict["coverage"] == "fresh"):
+            verdict = {"coverage": "unchecked", "matches": [],
+                       "note": "an OpenRouter limit cut the search short" if cut_short else "no search finished"}
         elif errors and not found:
             verdict = {"coverage": "unchecked", "note": "every search failed", "matches": []}
         lead["coverage"] = {"label": verdict["coverage"], "note": verdict["note"],
