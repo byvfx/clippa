@@ -423,7 +423,10 @@ def approve_due(cfg: dict, sdir: Path, keys: list[str], say=print) -> list[str]:
             # wait a person's touch allows (and the lock's stale age), and the re-read of the
             # item happens after the lock is let go.
             with jsonstate.locked(path(sdir)):
-                if load(sdir, strict=True).get(key, {}).get("out"):
+                cur = load(sdir, strict=True).get(key, {})
+                # a person took it, or an overlapping pass (serve's job, the worker's pre-show)
+                # approved it while this one waited for the lock
+                if cur.get("out") or cur.get("approved_at"):
                     continue
                 with jsonstate.update(path(sdir), {}) as data:
                     data.setdefault(key, {})["claimed_at"] = now_iso()

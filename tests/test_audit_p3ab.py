@@ -502,3 +502,61 @@ def test_an_unchanged_short_still_gets_its_draft_voice_and_layout_owner(defaults
     assert draft["description"].startswith("New words")
     assert jsonstate.load(dst.with_suffix(".json")) == {"key": "v01_t20", "layout_by": "cli", "source_audio_s": 12.5}
     assert jsonstate.load(state)["v01_t20"] == {"layout": "watch", "layout_by": "cli", "sig": "s", "words_sig": "w1"}
+
+
+# ---------- worker, auto-approve ----------
+
+def test_a_short_reframed_after_faces_goes_to_review(tmp_path, defaults, monkeypatch):   # #64
+    from clippa import worker
+
+    slow = ["signals", "transcribe", "score", "segments", "faces", "cut", "meta", "thumbs", "shorts", "review"]
+    cam = {"panels": [{"src": [0.7, 0.6, 0.3, 0.4], "focus": "face"}]}
+    c = {**defaults, "worker": {**defaults["worker"], "fast_lane": True, "stages": slow},
+         "shorts": {**defaults["shorts"], "layouts": {"cam": cam}}}
+    jsonstate.write(tmp_path / "shorts.json", {"v01_t01": {"sig": "before"}})   # the fast lane's
+    calls = []
+
+    def call(cmd, **kw):
+        calls.append(cmd[3])
+        if cmd[3] == "shorts":   # the face crop moved it
+            jsonstate.write(tmp_path / "shorts.json", {"v01_t01": {"sig": "after"}})
+        return 0
+    monkeypatch.setattr(worker.subprocess, "call", call)
+    monkeypatch.setattr(worker, "keep_awake", lambda on: None)
+    monkeypatch.setattr(worker, "kitsu_on", lambda cfg, d: True)
+    assert worker.run_stream(c, tmp_path, lane="slow")
+    assert calls[:2] == ["faces", "shorts"] and calls[-1] == "review"
+
+
+def test_an_approval_made_by_an_overlapping_pass_isnt_sent_again(defaults, tmp_path, monkeypatch):   # #49
+    from clippa import actions, review_auto, review_check
+
+    jsonstate.write(tmp_path / "review_state.json", {"v01_t01": {"kind": "short", "id": "t01"}})
+    jsonstate.write(review_auto.path(tmp_path), {"v01_t01": {"approved_at": "2026-12-13T10:00:00+00:00"}})
+    monkeypatch.setattr(review_auto, "for_stream", lambda c, d: c)
+    monkeypatch.setattr(review, "sync", lambda *a, **kw: {})
+    monkeypatch.setattr(review_check, "run", lambda *a, **kw: {})
+    monkeypatch.setattr(review_auto, "verdicts", lambda *a, **kw: {"v01_t01": review_auto.Verdict("v01_t01", "due")})
+    monkeypatch.setattr(review_auto, "_remember", lambda *a: None)
+    monkeypatch.setattr(actions, "approve", lambda *a, **kw: pytest.fail("approved twice"))
+    assert review_auto.approve_due(defaults, tmp_path, ["v01_t01"], say=lambda m: None) == []
+
+
+def test_two_quick_retake_requests_start_one_child(defaults, monkeypatch):   # #74
+    import asyncio
+
+    from clippa import serve
+
+    s = serve.Serve(defaults)
+    started = []
+    s.loop = SimpleNamespace(create_task=lambda c: (started.append(c), c.close()))
+    s.start_retake()
+    s.start_retake()   # before the first child exists
+    assert len(started) == 1 and s.retake_again
+
+    async def finished(*a, **kw):
+        return 0
+    monkeypatch.setattr(s, "run_clipper", finished)
+    s.retake_again = False
+    asyncio.run(s._retake())
+    assert not s.retake_active
