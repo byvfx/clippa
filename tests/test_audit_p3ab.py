@@ -349,3 +349,96 @@ def test_a_retake_dry_run_doesnt_sync(defaults, monkeypatch):   # #73
     monkeypatch.setattr(retake, "review_dirs", lambda c: [defaults["paths"]["streams"]])
     monkeypatch.setattr(retake, "pending", lambda c, s=None: [])
     assert retake.run(defaults, dry_run=True) == []
+
+
+# ---------- scoring ----------
+
+class _Prompts:
+    version = "v5"
+
+    def get(self, name, **fill):
+        return name
+
+
+class _Claude:
+    def __init__(self, picks=None, cost=0.0):
+        self.picks, self.cost, self.calls = picks or [], cost, 0
+
+    def json_call(self, *a, **k):
+        self.calls += 1
+        return {"picks": self.picks, "rejected": []}, {}
+
+    def text_call(self, *a, **k):
+        self.calls += 1
+        return "a summary", {}
+
+
+def _kept(i):
+    return {"id": i, "in_s": 0, "out_s": 10, "short_in_s": 0, "short_out_s": 5, "category": "c",
+            "score": 8, "heat": 1.0, "hook": "h", "title": "t", "why": "w"}
+
+
+def test_pass_b_keeps_to_max_picks(defaults, monkeypatch):   # #82
+    from clippa import analytics, scoring
+
+    monkeypatch.setattr(analytics, "feedback_block", lambda cfg, key: "")
+    defaults["scoring"]["max_picks"] = 1
+    out = scoring.run_pass_b([_kept("t01"), _kept("t02")], [], [], defaults,
+                             _Claude([{"id": "t01", "title": "a"}, {"id": "t02", "title": "b"}]), _Prompts())
+    assert [p["id"] for p in out["picks"]] == ["t01"] and out["dropped"] == ["t02 (over max_picks 1)"]
+
+
+def test_a_refused_pass_b_writes_no_score_and_keeps_pass_a(defaults, tmp_path, monkeypatch):   # #23
+    from clippa import scoring
+
+    ckpt = tmp_path / "pass_a_v5.json"
+    jsonstate.write(ckpt, {"pass_a": []})
+    monkeypatch.setattr(scoring, "run_pass_b", lambda *a: {"pass": "B", "status": "refused"})
+    with pytest.raises(ClipperError, match="refused Pass B"):
+        scoring._finish(tmp_path, defaults, {}, _Prompts(), _Claude(), [], [], [{"id": "w01", "status": "kept"}],
+                        ckpt, 0.0)
+    assert ckpt.exists() and not (tmp_path / "candidates.json").exists()
+
+
+def test_a_resumed_score_keeps_what_it_asked_again_and_what_it_paid(defaults, tmp_path, monkeypatch):   # #79, #80
+    from clippa import scoring
+
+    jsonstate.write(tmp_path / "meta.json", {"duration_s": 60})
+    jsonstate.write(tmp_path / "windows.json", {"windows": [{"rank": 1, "start_s": 0, "end_s": 30}]})
+    jsonstate.write(tmp_path / "pass_a_v5.json", {"pass_a": [{"id": "w01", "status": "error"}], "cost_usd": 5.0})
+    for name, fn in {"for_stream": lambda c, d: c, "for_length": lambda c, h: c, "stream_hours": lambda d: 1,
+                     "Prompts": lambda c: _Prompts(), "Claude": lambda c: _Claude(cost=0.5),
+                     "preflight": lambda c, m: None, "load_words": lambda d: [], "load_signals": lambda d: {},
+                     "stream_summary": lambda *a: [],
+                     "run_pass_a": lambda ws, *a: [{"id": "w01", "status": "kept"}]}.items():
+        monkeypatch.setattr(scoring, name, fn)
+    seen = {}
+
+    def finish(*a):
+        seen["prior"] = a[-1]
+        raise ClipperError("Pass B failed")
+    monkeypatch.setattr(scoring, "_finish", finish)
+    with pytest.raises(ClipperError):
+        scoring.run(tmp_path, defaults)
+    saved = jsonstate.load(tmp_path / "pass_a_v5.json")
+    assert saved["pass_a"] == [{"id": "w01", "status": "kept"}] and saved["cost_usd"] == 5.5
+    assert seen["prior"] == 5.0
+
+
+def test_summary_and_scan_caches_follow_the_transcript(defaults, tmp_path):   # #81
+    from clippa import scoring
+
+    words = [{"word": "hi", "start": 1.0, "end": 2.0, "seg": 0}]
+    claude = _Claude()
+    scoring.stream_summary(tmp_path, words, 60, defaults, claude, _Prompts())
+    scoring.stream_summary(tmp_path, words, 60, defaults, claude, _Prompts())
+    assert claude.calls == 1                                 # cached
+    scoring.stream_summary(tmp_path, [{**words[0], "word": "hello"}], 60, defaults, claude, _Prompts())
+    assert claude.calls == 2                                 # transcribed again: summed up again
+    assert not list(tmp_path.glob("summary_v*words*"))       # pick.py reads every summary_v*.json
+    path = tmp_path / "scan_v5.json"
+    jsonstate.write(path, {"prompt_sha": "p", "words_sha": scoring.words_sha(words), "moments": [{"m": 1}]})
+    assert scoring.cached_scan(path, "p", scoring.words_sha(words)) == [{"m": 1}]
+    assert scoring.cached_scan(path, "p", scoring.words_sha([{**words[0], "start": 3.0}])) is None
+    jsonstate.write(path, {"prompt_sha": "p", "moments": []})   # kept before the digest: still used
+    assert scoring.cached_scan(path, "p", "anything") == []
