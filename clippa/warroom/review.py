@@ -115,31 +115,47 @@ def _inverse(cfg: dict, item: actions.Item, action: str, before: dict, values: d
         return actions.thumbtext(cfg, item, before["thumb_text"], who)
     raise ClipperError(f"{action} can't be undone")
 
+def _replan_after(cfg: dict) -> str:
+    """The replan after a batch whose Kitsu writes landed: a failure is a note, so the undo
+    record (written after it) isn't lost."""
+    try:
+        schedule.run(cfg, sync_first=False)
+    except Exception as e:  # noqa: BLE001
+        return f"not replanned ({str(e)[:150]}); the next hourly run will"
+    return ""
+
 def do_undo(cfg: dict, uid: str) -> dict:
-    d = jsonstate.read(undo_path(cfg), {"actions": []})
-    entry = next((a for a in d["actions"] if a["id"] == uid), None)
-    if not entry:
-        raise ClipperError(f"that action is too old to undo here (only the last {UNDO_MAX} are kept)")
-    if entry["undone"]:
-        raise ClipperError("already undone")
     who = f"{WHO} (undo)"
-    ok, failed, rows = 0, [], []
+    ok, failed, rows, undone, note = 0, [], [], [], ""
+    # Read, checked and marked under LOCK: a double click (or the chat) undoes it once.
     with LOCK:
-        for x in entry["items"]:
+        d = jsonstate.read(undo_path(cfg), {"actions": []})
+        entry = next((a for a in d["actions"] if a["id"] == uid), None)
+        if not entry:
+            raise ClipperError(f"that action is too old to undo here (only the last {UNDO_MAX} are kept)")
+        if entry["undone"]:
+            raise ClipperError("already undone")
+        for n, x in enumerate(entry["items"]):
+            if x.get("undone"):   # undone by an earlier try that failed on others
+                continue
             try:
                 item = actions.resolve(cfg, x["ref"])
                 rows.append(row_json(item.stream_dir, _inverse(cfg, item, entry["action"], x["before"],
                                                                x.get("values") or {}, who)))
+                undone.append(n)
                 ok += 1
             except Exception as e:  # noqa: BLE001  # report each, undo the rest
                 failed.append({"ref": x["ref"], "error": str(e)[:200]})
         if ok and cfg["discord"]["replan"] and entry["action"] in REPLANS:
-            schedule.run(cfg, sync_first=False)
-    with jsonstate.update(undo_path(cfg), {"actions": []}) as d:
-        for a in d["actions"]:
-            if a["id"] == uid:
-                a["undone"] = not failed
-    return {"undone": ok, "failed": failed, "rows": rows, "note": _undo_note(entry)}
+            note = _replan_after(cfg)
+        with jsonstate.update(undo_path(cfg), {"actions": []}) as d:
+            for a in d["actions"]:
+                if a["id"] == uid:
+                    for n in undone:
+                        a["items"][n]["undone"] = True
+                    a["undone"] = not failed
+    note = "; ".join(x for x in (_undo_note(entry), note) if x)
+    return {"undone": ok, "failed": failed, "rows": rows, "note": note}
 
 
 def _undo_note(entry: dict) -> str:
@@ -164,7 +180,11 @@ def do_action(cfg: dict, body: dict) -> dict:
     with LOCK:
         item = actions.resolve(cfg, ref)
         before = _before(cfg, item)
-        row, note = actions.replan(cfg, item, action, _apply(cfg, item, action, body, WHO))
+        row = _apply(cfg, item, action, body, WHO)
+        try:  # a failed replan mustn't lose the undo record of a decision Kitsu has
+            row, note = actions.replan(cfg, item, action, row)
+        except Exception as e:  # noqa: BLE001
+            note = f"not replanned ({str(e)[:150]}); the next hourly run will"
     uid = remember(cfg, action, f"{action} {item.short}",
                    [{"ref": item.ref, "before": before, "values": body.get("values") or {}}])
     goto = ""
@@ -221,13 +241,13 @@ def do_bulk(cfg: dict, body: dict) -> dict:
                 done.append({"ref": item.ref, "before": before})
             except Exception as e:  # noqa: BLE001  # report each, do the rest
                 failed.append({"ref": ref, "error": str(e)[:200]})
-        if done and cfg["discord"]["replan"] and action in REPLANS:
-            schedule.run(cfg, sync_first=False)
+        note = _replan_after(cfg) if done and cfg["discord"]["replan"] and action in REPLANS else ""
     uid = remember(cfg, action, f"{action} {len(done)} items", done) if done else ""
     if done and action == "changes" and cfg["retake"]["auto"]:
         start_retake(cfg)
     word = actions.done_word(action, {"hold": bool(body.get("on", True)), "publish_at": body.get("text")})
-    return {"done": len(done), "failed": failed, "rows": rows, "undo": uid, "word": word}  # word: #499
+    return {"done": len(done), "failed": failed, "rows": rows, "undo": uid, "word": word,  # word: #499
+            "note": note}
 
 SLOT_KINDS = ("clip", "short", "segment")  # a compilation waits for its segments: pin it by hand
 
@@ -244,7 +264,6 @@ def slot_plan(cfg: dict, refs: list[str] | None = None, kind: str = "") -> dict:
         refs = [ref for ref, r in rows.items() if RELEASE_KIND[r["kind"]] == kind
                 and r["decision"] == "approved" and not r["scheduled"] and not r["hold"]]
     entries = (jsonstate.read_or(cfg["paths"]["schedule"], {}) or {}).get("entries", [])
-    mine = set(refs)
     lead = now + timedelta(minutes=cfg["youtube"]["min_lead_minutes"])
     windows: dict[str, tuple] = {}
     refused, todo = [], []
@@ -258,6 +277,7 @@ def slot_plan(cfg: dict, refs: list[str] | None = None, kind: str = "") -> dict:
             refused.append({"ref": ref, "title": r["title"] if r else ref, "why": why})
         else:
             todo.append(r)
+    mine = {r["ref"] for r in todo}   # a refused item (one that's up) keeps its slot
     keeps, full = None, set()  # full: streams where a pin would bump an automatic entry
     while True:
         # a backfilled entry not up yet gives its slot to anything current (#483)
@@ -325,11 +345,10 @@ def do_slot(cfg: dict, body: dict, who: str = WHO, tag: str = "") -> dict:
                 done.append({"ref": item.ref, "before": before})
             except Exception as e:  # noqa: BLE001  # report each, do the rest
                 failed.append({"ref": p["ref"], "error": str(e)[:200]})
-        if done and cfg["discord"]["replan"]:
-            schedule.run(cfg, sync_first=False)
+        note = _replan_after(cfg) if done and cfg["discord"]["replan"] else ""
     uid = remember(cfg, "pin", f"pin {len(done)} to the next open slot{'s' * (len(done) > 1)}"
                    + (f" {tag}" if tag else ""), done) if done else ""
-    return {**out, "done": len(done), "failed": failed, "rows": rows, "undo": uid}
+    return {**out, "done": len(done), "failed": failed, "rows": rows, "undo": uid, "note": note}
 
 def replace_plan(rows: list[dict], fields: list[str], find: str, repl: str, regex: bool,
                  case: bool, word: bool = False) -> list[dict]:
@@ -383,9 +402,17 @@ def do_replace(cfg: dict, body: dict) -> dict:
             try:
                 item = actions.resolve(cfg, p["ref"])
                 before = _before(cfg, item)
-                out_rows.append(row_json(item.stream_dir, actions.edit_meta(cfg, item, p["values"], WHO,
+                # planned again on the texts as they are now: an edit since the cached rows (or
+                # since the preview) isn't overwritten by whole-field values made from older ones
+                now = replace_plan([{**before, "ref": p["ref"], "short": p["short"]}],
+                                   body.get("fields") or [], body.get("find", ""), body.get("replace", ""),
+                                   bool(body.get("regex")), bool(body.get("case")), bool(body.get("word")))
+                if not now:
+                    continue   # nothing left to replace in it
+                values = now[0]["values"]
+                out_rows.append(row_json(item.stream_dir, actions.edit_meta(cfg, item, values, WHO,
                                                                             rename_live=True)))
-                done.append({"ref": item.ref, "before": before, "values": p["values"]})
+                done.append({"ref": item.ref, "before": before, "values": values})
             except Exception as e:  # noqa: BLE001
                 failed.append({"ref": p["ref"], "error": str(e)[:200]})
     uid = remember(cfg, "replace", f"replace {body.get('find', '')!r} in {len(done)} items", done) if done else ""
