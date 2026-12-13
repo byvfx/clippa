@@ -915,7 +915,9 @@ def _management_lookup(mgmt: str, label: str) -> tuple[dict | None, str | None, 
 
 
 def _cache_key(cfg: dict) -> str:
-    return str((cfg.get("paths") or {}).get("streams") or "")
+    # by the key too: after a rotation the old key's listing (and its hash, which an edit
+    # patches) is not this key's
+    return f"{(cfg.get('paths') or {}).get('streams') or ''}|{mask_secret(inference_key(cfg))}"
 
 
 def _finish(cfg: dict, raw: dict, now: datetime | None = None) -> dict:

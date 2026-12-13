@@ -15,6 +15,7 @@ from there.
 
 from __future__ import annotations
 
+import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -359,12 +360,15 @@ def draft(x: dict, g: dict, ch: list[dict], credit: str, playlist: str, mc: dict
 
 def checkpoint(stream_dir: Path, mc: dict, assets: list[dict]) -> tuple[Path, dict]:
     """The metadata checkpoint (#75): the calls an earlier run already paid for, when its asset
-    ids are these; else a fresh one. (its path, {ids, gen, chapters})."""
+    ids, their cuts (parts) and the model are these; else a fresh one. (its path, {ids, model,
+    parts, gen, chapters})."""
     ckpt = stream_dir / "metadata" / f".checkpoint_{mc['prompt_version']}.json"
     ids = sorted(x["id"] for x in assets)
+    # a recut or another model since the failed run: what it drafted is for something else
+    parts = json.loads(json.dumps({x["id"]: x.get("parts") for x in assets}))
     saved = jsonstate.read(ckpt) or {}
-    if saved.get("ids") != ids:
-        saved = {"ids": ids, "gen": None, "chapters": {}}
+    if saved.get("ids") != ids or saved.get("model") != mc["model"] or saved.get("parts") != parts:
+        saved = {"ids": ids, "model": mc["model"], "parts": parts, "gen": None, "chapters": {}}
     return ckpt, saved
 
 
@@ -442,9 +446,10 @@ def run(stream_dir: Path, cfg: dict, missing: bool = False, dry_run: bool = Fals
         out = draft(x, g, chapters.get(x["id"], []), credit, playlist, mc, bleeper.mask)
         dst = draft_path(stream_dir, x)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        jsonstate.write(dst, out)
+        # the .srt first: --missing goes by the draft, so a draft is there only with its captions
         x["video"].with_suffix(".srt").write_text(make_srt(words, x["parts"], mc, bleeper.mask),
                                                   encoding="utf-8")
+        jsonstate.write(dst, out)
         results.append(out)
     if lost:    # not done: the next run asks again (the chapters already paid for are kept)
         saved = jsonstate.read(ckpt, {}) or {}

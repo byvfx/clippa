@@ -135,6 +135,21 @@ def used_media(b: dict) -> dict[str, str]:
     return {n: b["media"][n] for n in names}
 
 
+def add_tracks(tl, name: str) -> None:
+    """The build's video and audio tracks, named; a track Resolve won't add is an error (the
+    count would never grow)."""
+    while tl.GetTrackCount("video") < V_TEXT:
+        if not tl.AddTrack("video"):
+            raise ClipperError(f"{name}: Resolve refused to add a video track; delete it and build again")
+    while tl.GetTrackCount("audio") < A_TONE:
+        if not tl.AddTrack("audio", A_TRACKS[tl.GetTrackCount("audio")][1]):
+            raise ClipperError(f"{name}: Resolve refused to add an audio track; delete it and build again")
+    for i, n in enumerate(V_NAMES, 1):
+        tl.SetTrackName("video", i, n)
+    for i, (n, _) in enumerate(A_TRACKS, 1):
+        tl.SetTrackName("audio", i, n)
+
+
 def build(resolve, b: dict, project_name: str = "") -> str:
     """A new timeline from a build; returns its name. Read back afterwards: every row must be
     on its track at its frame with its length."""
@@ -150,16 +165,7 @@ def build(resolve, b: dict, project_name: str = "") -> str:
         raise ClipperError(f"Resolve wouldn't open the new timeline {name!r}; delete it and build again")
     tl.SetStartTimecode("00:00:00:00")
     t0 = tl.GetStartFrame()
-    while tl.GetTrackCount("video") < V_TEXT:
-        if not tl.AddTrack("video"):
-            raise ClipperError(f"{name}: Resolve refused to add a video track; delete it and build again")
-    while tl.GetTrackCount("audio") < A_TONE:
-        if not tl.AddTrack("audio", A_TRACKS[tl.GetTrackCount("audio")][1]):
-            raise ClipperError(f"{name}: Resolve refused to add an audio track; delete it and build again")
-    for i, n in enumerate(V_NAMES, 1):
-        tl.SetTrackName("video", i, n)
-    for i, (n, _) in enumerate(A_TRACKS, 1):
-        tl.SetTrackName("audio", i, n)
+    add_tracks(tl, name)
     for key in ("sync", "v1", "v2", "v3", "audio"):
         rows = []
         for r in b[key]:

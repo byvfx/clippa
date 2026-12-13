@@ -126,7 +126,8 @@ def head_record(path: Path) -> dict | None:
 
 def backfill(cfg: dict) -> None:
     path = Path(cfg["paths"]["modal_runs"])
-    have = {r.get("what") for r in read_runs(path) if r.get("event") == "end"}
+    # by kind too: a stream's music runs log its id as well, and aren't its transcription
+    have = {(r.get("kind"), r.get("what")) for r in read_runs(path) if r.get("event") == "end"}
     todo = []
     streams = Path(cfg["paths"]["streams"])
     for t in sorted(streams.glob("*/transcript.json")):
@@ -139,7 +140,7 @@ def backfill(cfg: dict) -> None:
                          cat_path.parent / iid / "transcript.json", it.get("duration_s")))
     added = 0
     for kind, what, t, dur in todo:
-        if what in have:
+        if (kind, what) in have:
             continue
         rec = head_record(t)
         if not rec:
