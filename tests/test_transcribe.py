@@ -61,7 +61,7 @@ def test_a_wav_older_than_its_source_is_extracted_again(tmp_path, monkeypatch):
 
     monkeypatch.setattr(transcribe.subprocess, "run", run)
     assert transcribe.extract_audio(d) == d / "audio.wav"
-    assert ran and ran[0][0] == "ffmpeg" and ran[0][-1].endswith("audio.tmp.wav")
+    assert ran and ran[0][0] == "ffmpeg" and Path(ran[0][-1]).name.startswith("audio.") and ran[0][-1].endswith(".tmp.wav")
     assert (d / "audio.wav").read_bytes() == b"the wav of this source"
     assert not (d / "audio.tmp.wav").exists()
 
@@ -820,6 +820,7 @@ def test_a_link_at_the_decodes_temp_is_dropped_before_ffmpeg(tmp_path, monkeypat
     elsewhere = tmp_path / "someone.wav"
     elsewhere.write_bytes(b"someone else's audio")
     link_or_skip(elsewhere, d / "audio.tmp.wav")
+    monkeypatch.setattr(transcribe, "decode_tmp", lambda wav: wav.with_name("audio.tmp.wav"))
 
     def run(cmd, check):
         assert not (d / "audio.tmp.wav").is_symlink()  # dropped before ffmpeg was given the name

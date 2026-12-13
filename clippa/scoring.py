@@ -453,7 +453,8 @@ def estimate(stream_dir: Path, cfg: dict, prompts: Prompts, windows: list[dict],
     scan_system = prompts.get("scan") if sc["transcript_scan"] else ""
     ckpt_sha = prompt_sha(prompts.get("score_a"), scan_system)
     saved = jsonstate.read(stream_dir / f"pass_a_{prompts.version}.json")
-    if saved and saved.get("prompt_sha", ckpt_sha) != ckpt_sha:
+    wsha = file_sha(stream_dir / "windows.json")
+    if saved and (saved.get("prompt_sha", ckpt_sha) != ckpt_sha or saved.get("windows_sha", wsha) != wsha):
         saved = None
     if saved:
         by_id = {w.get("id") or f"w{w['rank']:02d}": w for w in windows + saved.get("scan_windows", [])}
@@ -514,8 +515,12 @@ def run(stream_dir: Path, cfg: dict, dry_run: bool = False, force: bool = False)
     ckpt = stream_dir / f"pass_a_{prompts.version}.json"
     ckpt_sha = prompt_sha(prompts.get("score_a"), prompts.get("scan") if sc["transcript_scan"] else "")
     saved = jsonstate.read(ckpt)
+    windows_sha = file_sha(stream_dir / "windows.json")
     if saved and saved.get("prompt_sha", ckpt_sha) != ckpt_sha:
         print(f"{ckpt.name} was saved with other prompt settings: scoring every window again")
+        saved = None
+    elif saved and saved.get("windows_sha", windows_sha) != windows_sha:
+        print(f"{ckpt.name} was saved for another windows.json (signals ran again): scoring every window again")
         saved = None
     if saved:
         summary = stream_summary(stream_dir, words, n, cfg, claude, prompts)
@@ -542,8 +547,8 @@ def run(stream_dir: Path, cfg: dict, dry_run: bool = False, force: bool = False)
                                  cfg["signals"]["chat_lag_s"])
             print(f"transcript scan: {len(moments)} moments, {len(extra)} new windows")
             results += run_pass_a(extra, words, sig, cfg, claude, prompts)
-    jsonstate.write(ckpt, {"prompt_version": prompts.version, "prompt_sha": ckpt_sha, "pass_a": results,
-                           "scan_windows": extra, "cost_usd": round(claude.cost, 4)})
+    jsonstate.write(ckpt, {"prompt_version": prompts.version, "prompt_sha": ckpt_sha, "windows_sha": windows_sha,
+                           "pass_a": results, "scan_windows": extra, "cost_usd": round(claude.cost, 4)})
     return _finish(stream_dir, cfg, meta, prompts, claude, summary, words, results, ckpt, t0)
 
 

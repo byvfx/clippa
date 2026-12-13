@@ -252,7 +252,7 @@ def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], se
         if not own_file(s, a, b):
             out.append({**s, "path": seg_dir / s["file"], "file_end_s": s["end_s"], "end_s": min(b, s["end_s"])})
             continue
-        dst = out_dir / PARTS_DIR / f"{slug(comp['topic'])}.{s['id']}.mp4"
+        dst = out_dir / PARTS_DIR / f"{Path(comp['file']).stem}.{s['id']}.mp4"
         side = jsonstate.read_or(dst.with_suffix(".json"), {}) or {}
         if src is None:
             src, bleep, fx = source_file(stream_dir), make_bleep(stream_dir, cfg), music.fixes(stream_dir, cfg)
@@ -267,8 +267,8 @@ def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], se
             write_sidecar(dst, side)
         out.append({**s, "path": dst, "start_s": a, "end_s": b, "cut_start_s": side["cut_start_s"],
                     "file_end_s": b})
-    keep = {f"{slug(comp['topic'])}.{i}" for i in over}
-    for f in (out_dir / PARTS_DIR).glob(f"{slug(comp['topic'])}.*"):   # an override that's gone
+    keep = {f"{Path(comp['file']).stem}.{i}" for i in over}
+    for f in (out_dir / PARTS_DIR).glob(f"{Path(comp['file']).stem}.*"):   # an override that's gone
         if f.name.removesuffix(".json").removesuffix(".mp4") not in keep:
             f.unlink(missing_ok=True)
     return out
@@ -299,9 +299,9 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
             lines.append(f"file '{s['path'].resolve().as_posix()}'\n")
             if end < s["file_end_s"]:
                 lines.append(f"outpoint {end - b:.3f}\n")
-        listing = out_dir / f"{slug(topic)}.txt"
+        listing = out_dir / f"{Path(comp['file']).stem}.txt"
         listing.write_text("".join(lines), encoding="utf-8")
-        dst = out_dir / f"{slug(topic)}.mp4"
+        dst = out_dir / comp["file"]   # <slug>.mp4, or <slug>-2.mp4 (segments.py)
         part = dst.with_name(dst.name + ".part")  # B15: a crashed join leaves no half .mp4 behind
         drop_output_link(part, stream_dir.name)
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat",

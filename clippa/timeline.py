@@ -335,7 +335,9 @@ def _remux(path: Path, tmp: Path) -> None:
     tmp is the caller's to remove)."""
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts",
            "-protocol_whitelist", "file", "-f", "mpegts", "-i", str(path),
-           "-c", "copy", "-f", "mpegts", str(tmp)]
+           # every video and audio track (ffmpeg's default keeps one of each); data tracks such
+           # as ID3 metadata stay out, the mpegts muxer may refuse to copy them
+           "-map", "0:v?", "-map", "0:a?", "-c", "copy", "-f", "mpegts", str(tmp)]
     out = _run(cmd, "ffmpeg")
     try:
         wrote = tmp.stat().st_size > 0  # the temp is made empty before ffmpeg opens it

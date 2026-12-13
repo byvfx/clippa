@@ -79,12 +79,17 @@ def load(sdir: Path) -> dict:
     return jsonstate.load(p)
 
 
-def save(sdir: Path, data: dict) -> None:
+def save(sdir: Path, data: dict, keys: tuple[str, ...] | None = None) -> None:
+    """receipts.json through jsonstate: the whole file (a new find), or only `keys` of data,
+    re-read under its lock, so a command run alongside (an upload during a cut) keeps what it
+    wrote meanwhile."""
     p = out_dir(sdir) / "receipts.json"
     p.parent.mkdir(exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(p)
+    if keys is None:
+        with jsonstate.locked(p):
+            jsonstate.write(p, data)
+    else:
+        jsonstate.merge(p, data, keys)
 
 
 def about_subject(seg: dict, rc: dict) -> bool:
@@ -401,7 +406,7 @@ def script(sdir: Path, cfg: dict) -> None:
         by = {r["id"]: r["vo"] for r in got.get("receipts", [])}
         for r in rs:
             r["vo"] = by.get(r["id"], "")
-    save(sdir, data)
+    save(sdir, data, ("script", "stories"))
     print(f"script by {rc['script_model']} (~${claude.cost:.2f}):\n")
     print_script(data)
 
@@ -542,7 +547,7 @@ def cut(sdir: Path, cfg: dict) -> Path:
     host_warning(data["title"], desc)
     data.update(cut_at=datetime.now(UTC).isoformat(timespec="seconds"), duration_s=round(t, 1),
                 chapters=[[round(at, 3), name] for at, name in chapters])   # upload describes it again from these
-    save(sdir, data)
+    save(sdir, data, ("cut_at", "duration_s", "chapters"))
     print(f"{final} ({clock(t)}, {len(chapters)} stories, {time.time() - t0:.0f} s); "
           f"title and description in {out_dir(sdir) / 'description.txt'}")
     return final
@@ -592,5 +597,5 @@ def upload(sdir: Path, cfg: dict, again: bool = False) -> None:
     data["youtube"] = {"id": vid, "url": f"https://youtu.be/{vid}", "privacy": "private",
                        "studio": f"https://studio.youtube.com/video/{vid}/edit",
                        "uploaded_at": datetime.now(UTC).isoformat(timespec="seconds")}
-    save(sdir, data)
+    save(sdir, data, ("youtube",))
     print(f"  {data['youtube']['url']} (private; Studio: {data['youtube']['studio']})")

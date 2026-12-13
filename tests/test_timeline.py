@@ -181,7 +181,7 @@ def test_a_jumping_file_is_remuxed_and_its_growth_returned(tmp_path, monkeypatch
     remux = calls[3]
     assert remux[:13] == ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-fflags",
                           "+genpts", "-protocol_whitelist", "file", "-f", "mpegts", "-i", str(src)]
-    assert remux[13:-1] == ["-c", "copy", "-f", "mpegts"]
+    assert remux[13:-1] == ["-map", "0:v?", "-map", "0:a?", "-c", "copy", "-f", "mpegts"]
     tmp = Path(remux[-1])
     assert tmp.parent == tmp_path and tmp.name.startswith(".timeline-") and tmp.suffix == ".part"
     assert Path(calls[4][-1]) == tmp  # the tmp's length was the one checked
