@@ -19,7 +19,7 @@ RUNS_ELSEWHERE = {"clippa.modal_app", "clippa.modal_lipsync"}
 # Take a name off this set when you give the module a test. Never add one.
 STILL_UNTESTED = {
     "clippa.oauth",
-    "clippa.tiktok", "clippa.record.client",
+    "clippa.record.client",
     "clippa.thumbs.classic", "clippa.warroom.search",
 }
 

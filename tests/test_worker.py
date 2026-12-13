@@ -65,9 +65,11 @@ def test_cut_before():
 
 
 def test_without_fast_lane_shorts_follow_the_cut(tmp_path):
-    """B17: Shorts are cut from clips/, which only the slow cut makes then."""
+    """B17: Shorts are cut from clips/, which only the slow cut makes then; and after meta,
+    which titles those clips (a Short's draft takes its clip's title)."""
     order = worker.plan(cfg(fast_lane=False), tmp_path)
-    assert order.index("shorts") == order.index("cut") + 1
+    assert order.index("cut") < order.index("meta") < order.index("shorts")
+    assert order.index("shorts") == order.index("meta") + 1
     assert order[-1] == "review"
 
 
@@ -159,7 +161,7 @@ def test_run_from_follows_the_planned_order():
     `--from shorts` doesn't recut."""
     from clippa import stages
     off, on = cfg(fast_lane=False)["worker"], cfg()["worker"]
-    assert stages.from_stage("cut", off)[:2] == ["cut", "shorts"]
+    assert stages.from_stage("cut", off)[:3] == ["cut", "meta", "shorts"]
     assert "cut" not in stages.from_stage("shorts", off)
     assert stages.from_stage("cut", on) == ["cut", "meta", "thumbs", "review"]
     assert stages.from_stage("shorts", on)[0] == "shorts" and "cut" in stages.from_stage("shorts", on)

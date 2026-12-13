@@ -98,11 +98,16 @@ def from_stage(name: str, wc: dict) -> list[str]:
 
 def order(names, wc: dict) -> list[str]:
     """`names` in pipeline order, each one after the cut it waits on (#B17: without the
-    fast lane, Shorts come after the slow cut that makes their clips)."""
+    fast lane, Shorts come after the slow cut that makes their clips, and after meta, which
+    titles those clips: a Short's draft takes its clip's title, as clips_meta gives it in the
+    fast lane)."""
     out = [n for n in NAMES if n in names]
     for n in list(out):
         before = cut_before(n, wc)
         if before and before[0] in out and out.index(before[0]) > out.index(n):
             out.remove(n)
             out.insert(out.index(before[0]) + 1, n)
+    if not wc["fast_lane"] and "shorts" in out and "meta" in out and out.index("meta") > out.index("shorts"):
+        out.remove("shorts")
+        out.insert(out.index("meta") + 1, "shorts")
     return out

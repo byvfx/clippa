@@ -58,6 +58,7 @@ SCOPES = "user.info.basic,video.upload"
 MB = 1024 * 1024
 CHUNK = 32 * MB      # TikTok: chunks 5-64 MB, the last one up to 128 MB
 SINGLE_MAX = 64 * MB
+CLAIM_S = 3600       # a "sending" claim older than this is a run that died mid-upload
 
 
 # ---------- auth ----------
@@ -173,6 +174,33 @@ def sent_last_24h(sched: dict, exclude: set[str] = frozenset()) -> int:
                and datetime.fromisoformat(tiktok_of(e)["sent_at"]) > since)
 
 
+def claim(cfg: dict, key: str, resend: bool) -> tuple[str, dict]:
+    """Take `key` for this run under the schedule's lock (as `clippa x` does), so an
+    overlapping run (serve's --auto and a hand --items) can't send it twice or past
+    max_per_24h. ("" when claimed, else why not; the record as it was before the claim)."""
+    now = datetime.now(UTC)
+    limit = cfg["tiktok"]["max_per_24h"]
+    with jsonstate.update(cfg["paths"]["schedule"]) as sched:
+        e = next((e for e in sched["entries"] + sched.get("unscheduled", []) if e["key"] == key), None)
+        if e is None:
+            return "gone from schedule.json", {}
+        t = tiktok_of(e)
+        if t.get("status") == "sending":
+            if (now - datetime.fromisoformat(t["claimed_at"])).total_seconds() < CLAIM_S:
+                return "being sent by another run", t
+            t = t.get("before") or {}   # that run died: as it was before its claim
+        if t.get("status") == "posted" or (t.get("status") == "sent" and not resend):
+            return f"already {t['status']} on TikTok ({t.get('sent_at', '')})", t
+        again = {key} if t.get("status") == "sent" else set()
+        if sent_last_24h(sched, exclude=again) >= limit:
+            return (f"not sent, {limit} drafts in the last 24 h "
+                    "([tiktok] max_per_24h; TikTok allows 5 pending)"), t
+        stamp = now.isoformat(timespec="seconds")
+        e.setdefault("platforms", {})["tiktok"] = {"status": "sending", "claimed_at": stamp,
+                                                   "sent_at": stamp, "before": t}
+    return "", t
+
+
 def upload_file(paths: dict, video: Path) -> str:
     size = video.stat().st_size
     chunk = size if size <= SINGLE_MAX else CHUNK
@@ -226,7 +254,9 @@ def send(cfg: dict, items: list[str], stream: str | None = None, dry_run: bool =
     tc = cfg["tiktok"]
     paths = cfg["paths"]
     sched = rumble.load_schedule(cfg)
-    todo = [rumble.resolve(sched, r if "/" in r or not stream else f"{stream}/{r}") for r in items]
+    # one entry once, however many of the refs name it
+    todo = list({e["key"]: e for e in (rumble.resolve(sched, r if "/" in r or not stream else f"{stream}/{r}")
+                                       for r in items)}.values())
     again = {e["key"] for e in todo if resend and tiktok_of(e).get("status") == "sent"}
     room = tc["max_per_24h"] - sent_last_24h(sched, exclude=again)
     if not dry_run:
@@ -259,10 +289,18 @@ def send(cfg: dict, items: list[str], stream: str | None = None, dry_run: bool =
             continue
         if long:
             print(f"  {e['key']}: warning{long}")
-        publish_id = upload_file(paths, video)
+        why, t = claim(cfg, e["key"], e["key"] in again)
+        if why:
+            print(f"  {e['key']}: {why}")
+            continue
+        try:
+            publish_id = upload_file(paths, video)
+        except BaseException:
+            rumble.save_platform(cfg, {e["key"]: t or None}, "tiktok")   # give the claim back
+            raise
         rec = {"status": "sent", "publish_id": publish_id, "caption": text,
                "sent_at": datetime.now(UTC).isoformat(timespec="seconds")}
-        if e["key"] in again:
+        if t.get("status") == "sent":
             old = {k: v for k, v in t.items() if k != "previous"}
             rec["previous"] = (t.get("previous") or []) + [{**old, "status": "expired"}]
         rumble.save_platform(cfg, {e["key"]: rec}, "tiktok")
@@ -328,7 +366,7 @@ def status(cfg: dict, stream: str | None = None, check: bool = True, quiet: bool
                      "checked_at": datetime.now(UTC).isoformat(timespec="seconds")}
                 updates[e["key"]] = t
         if not quiet or e["key"] in updates:
-            print(f"  {t.get('sent_at', '')[:16]}  {t['status']:<7} {e['key']:<34} {e['title'][:50]}"
+            print(f"  {t.get('sent_at', '')[:16]}  {t['status']:<7} {e['key']:<34} {e.get('title', '')[:50]}"
                   + (f"  ({t['fail_reason']})" if t.get("fail_reason") else ""))
     if updates:
         rumble.save_platform(cfg, updates, "tiktok")

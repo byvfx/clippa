@@ -38,7 +38,7 @@ from pathlib import Path
 
 from . import jsonstate, media, music, tighten
 from .bleep import Bleeper
-from .config import for_stream
+from .config import DEFAULTS, for_stream
 from .cut import encode_args, ffmpeg_cut, keyframe_before
 from .errors import ClipperError
 from .llm import Claude
@@ -196,6 +196,9 @@ def panel_heights(layout: dict, out_h: int) -> list[int]:
     free = [p for p in panels if not p.get("h")]
     rest = (out_h - fixed) // max(1, len(free))
     heights = [p.get("h") or rest for p in panels]
+    if free and rest > 0:   # the floor division's remainder goes to the last free panel
+        last = max(i for i, p in enumerate(panels) if not p.get("h"))
+        heights[last] += out_h - fixed - rest * len(free)
     if sum(heights) != out_h:
         raise ClipperError(f"layout panels add up to {sum(heights)} px, not {out_h}")
     # Even heights, the last panel taking the difference: vstack of odd-height 4:2:0
@@ -466,11 +469,15 @@ def choose_layout(layout: str | None, rv: dict, prev: dict, layouts: dict, a: fl
     moved = prev.get("in_s") is not None and not same_window
     if prev.get("layout") in layouts and not (by_model and (again or moved)):
         return [[0.0, dur, prev["layout"]]], prev.get("layout_by", "model")
-    if prev.get("scenes") and same_window and not again:
+    if (prev.get("scenes") and same_window and not again
+            and all(n in layouts for _s, _e, n in prev["scenes"])):   # a layout since removed: label again
         return prev["scenes"], prev.get("layout_by", "model")
     if len(pickable(layouts)) == 1:
         return [[0.0, dur, next(iter(pickable(layouts)))]], "only"
     return None, ""
+
+
+SIG_SETTINGS = ("crf", "cut_crf", "fade_in_s", "fade_out_s", "true_peak", "lra", "fps")
 
 
 def short_signature(sc: dict, codec: str, a: float, b: float, scenes: list[list],
@@ -490,6 +497,11 @@ def short_signature(sc: dict, codec: str, a: float, b: float, scenes: list[list]
         sig_base["tighten"] = tight
     if music:
         sig_base["music"] = music
+    # the encode and audio settings, those changed from the defaults only: Shorts made before
+    # they were in the signature keep theirs until one of them is changed
+    enc = {k: sc[k] for k in SIG_SETTINGS if k in sc and sc[k] != DEFAULTS["shorts"].get(k)}
+    if enc:
+        sig_base["enc"] = enc
     # A panel's `cam` mark is for the review checks (#259), not the picture: left out, so
     # marking a layout's webcams doesn't render every Short again.
     def drawn(lay: dict) -> dict:

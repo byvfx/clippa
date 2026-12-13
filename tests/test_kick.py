@@ -273,7 +273,7 @@ def test_fixup_remuxes_a_fresh_download_and_stores_the_jump(defaults, tmp_path, 
     assert remux[0][:13] == ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-fflags",
                              "+genpts", "-protocol_whitelist", "file", "-f", "mpegts", "-i",
                              str(tmp_path / "source.ts")]
-    assert remux[0][13:-1] == ["-c", "copy", "-f", "mpegts"]
+    assert remux[0][13:-1] == ["-map", "0:v?", "-map", "0:a?", "-c", "copy", "-f", "mpegts"]
     assert Path(remux[0][-1]).name.startswith(".timeline-")  # a temp of its own, then replaced
     assert (tmp_path / "source.ts").read_bytes() == b"remuxed"
     assert not temps(tmp_path)
