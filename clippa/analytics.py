@@ -94,14 +94,22 @@ def credentials(cfg: dict, sign_in: bool = False):
     return creds, ANALYTICS_SCOPE in granted
 
 
-def entry_details(cfg: dict, e: dict) -> dict:
+def entry_details(cfg: dict, e: dict, old: dict | None = None) -> dict:
+    """The video's show and review fields; what `old` (its record so far) has stands where the
+    stream folder or its review item is gone, rather than the base show and blanks."""
+    old = old or {}
     sdir = cfg["paths"]["streams"] / e["stream"]
     key = split_key(e["key"])[1]
-    fields = (jsonstate.read(sdir / "review.json", {}).get(key) or {}).get("fields") or {}
-    sc = for_stream(cfg, sdir) if sdir.exists() else cfg
-    return {"show": sc["show"]["key"], "show_name": sc["meta"]["show_name"],
-            "category": fields.get("Category") or "", "score": fields.get("Score") or "",
-            "topic": fields.get("Topic") or ""}
+    item = (jsonstate.read(sdir / "review.json", {}) or {}).get(key)
+    fields = (item or {}).get("fields") or {}
+    here = sdir.exists()
+    sc = for_stream(cfg, sdir) if here else cfg
+    out = {"show": sc["show"]["key"], "show_name": sc["meta"]["show_name"],
+           "category": fields.get("Category") or "", "score": fields.get("Score") or "",
+           "topic": fields.get("Topic") or ""}
+    kept = (() if here else ("show", "show_name")) + (() if item else ("category", "score", "topic"))
+    out.update({k: old[k] for k in kept if k in old})
+    return out
 
 
 def run(cfg: dict, sign_in: bool = False) -> dict:
@@ -134,7 +142,12 @@ def run(cfg: dict, sign_in: bool = False) -> dict:
             except Exception as e:  # noqa: BLE001  # the per-video numbers still count
                 print(f"  channel totals: {short(e)} (the last ones stay; next run tries again)")
     finally:  # what came in before an error still counts
-        jsonstate.write(p, data)
+        # merged per video under the lock: a hand run and serve's at once both keep what they got
+        # (a 7-day number one fetched isn't written away by the other's older copy)
+        with jsonstate.update(p, {}) as cur:
+            for vid, rec in data.items():
+                cur[vid] = {**(cur.get(vid) or {}), **rec}
+        data = cur
     d7 = sum(1 for r in data.values() if r.get("d7"))
     print(f"{len(data)} videos in {p.name} ({d7} with 7-day numbers"
           + ("" if has_analytics else "; run `clippa analytics --sign-in` for those") + ")")
@@ -174,7 +187,7 @@ def refresh_counts(cfg: dict, data: dict, by_id: dict, yt, now: datetime) -> Non
                         "url": e.get("url") or f"https://youtu.be/{v['id']}",
                         "views": int(st.get("viewCount", 0)), "likes": int(st.get("likeCount", 0)),
                         "comments": int(st.get("commentCount", 0)),
-                        "checked_at": now.isoformat(timespec="seconds"), **entry_details(cfg, e)})
+                        "checked_at": now.isoformat(timespec="seconds"), **entry_details(cfg, e, rec)})
             rec.pop("missing", None)  # listed again (private, then public): back in feedback and reports
     gone = [vid for vid in ids if vid in data and data[vid].get("checked_at") != now.isoformat(timespec="seconds")]
     for vid in gone:
@@ -242,6 +255,8 @@ def feedback_block(cfg: dict, show_key: str) -> str:
         return ""
     rows.sort(key=lambda r: -r["d7"].get("views", 0))
     n = ac["examples"]
+    if n <= 0:   # rows[-0:] would be every row
+        return ""
     pick = rows[:n] + [r for r in rows[-n:] if r not in rows[:n]]
 
     def line(r: dict) -> str:

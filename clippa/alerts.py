@@ -134,7 +134,10 @@ def quiet(cfg: dict, now: datetime) -> bool:
     q = cfg["notify"]["quiet_hours"].strip()
     if not q:
         return False
-    a, b = (_hm(x) for x in q.split("-"))
+    parts = q.split("-")
+    if len(parts) != 2:   # "23:00" alone: a ValueError would stop every DM, not say what is wrong
+        raise ClipperError(f"[notify] quiet_hours: {q!r} isn't HH:MM-HH:MM")
+    a, b = (_hm(x) for x in parts)
     t = (now.hour, now.minute)
     return a <= t < b if a <= b else t >= a or t < b  # "23:00-07:00" wraps midnight
 
@@ -144,9 +147,11 @@ def _state_path(cfg: dict) -> Path:
 
 
 def load_state(cfg: dict) -> dict:
+    """A missing or broken file starts afresh; a share that won't read it raises (OSError), so
+    the pass is skipped rather than writing every cooldown away."""
     try:
         st = jsonstate.load(_state_path(cfg))
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
         st = {}
     return {"sent": {}, "digest": "", "disk_at": 0.0, **st}
 
@@ -207,19 +212,23 @@ def pending(cfg: dict, link: str = "", digest=None) -> tuple[list[dict], list[Pa
     if not files or quiet(cfg, now):
         save_state(cfg, st)
         return [], [], st
-    payloads, linked = _payloads(files, nc, st, now, tz)
+    payloads, linked, handled = _payloads(files, nc, st, now, tz)
     if linked and link:
         _attach_link(payloads, link)
-    return payloads, files, st
+    return payloads, handled, st
 
 
-def _payloads(files: list[Path], nc: dict, st: dict, now: datetime, tz: ZoneInfo) -> tuple[list[dict], bool]:
-    """One payload per embed, text kinds batched. Marks each sent key on st."""
+def _payloads(files: list[Path], nc: dict, st: dict, now: datetime,
+              tz: ZoneInfo) -> tuple[list[dict], bool, list[Path]]:
+    """One payload per embed, text kinds batched. Marks each sent key on st. The files handled
+    (sent, or skipped by kind or cooldown) come back for done() to drop: one the share wouldn't
+    read this pass is left for the next, never deleted unread."""
     from .notify import dm_embed
 
     payloads: list[dict] = []
     text: list[str] = []
     linked = False
+    handled: list[Path] = []
 
     def flush() -> None:
         nonlocal text
@@ -230,8 +239,12 @@ def _payloads(files: list[Path], nc: dict, st: dict, now: datetime, tz: ZoneInfo
     for f in files:
         try:
             ev = jsonstate.load(f)
-        except (OSError, ValueError):
+        except OSError:   # gone meanwhile, or the share wouldn't read it: kept for the next pass
             continue
+        except ValueError:   # broken for good: dropped, as before
+            handled.append(f)
+            continue
+        handled.append(f)
         if ev["kind"] not in nc["kinds"] and ev["kind"] != "test":
             continue
         last = st["sent"].get(ev["key"])
@@ -253,7 +266,7 @@ def _payloads(files: list[Path], nc: dict, st: dict, now: datetime, tz: ZoneInfo
             text.append(f"{ICON.get(ev['kind'], '•')} {when}{ev['text']}")
         linked |= ev["kind"] in ("ready", "digest", "test")
     flush()
-    return payloads, linked
+    return payloads, linked, handled
 
 
 def _batch(lines: list[str]) -> list[str]:

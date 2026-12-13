@@ -154,6 +154,9 @@ def copy_cut(stream_dir: Path, src: Path, dst: Path, start: float, end: float,
     # has to clear the back-off or it copies a whole extra GOP ahead of the audio.
     n = ffmpeg_cut(src, dst, k + (0.005 if src.suffix == ".ts" else 0.15), end, "copy", 0,
                    bleep=bleep, fixes=fixes)
+    # the new file is in place: the old sidecar goes before the checks, so a cut that fails
+    # them doesn't leave it vouching for this file
+    dst.with_suffix(".json").unlink(missing_ok=True)
     check_sync(dst)
     got = stream_durations(dst).get("video", 0)
     if abs(got - (end - k)) > 0.5:
@@ -286,7 +289,8 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         if topics is not None and topic not in topics:
             continue
         segs = [by_id[i] for i in comp["segments"]]
-        missing = [s["id"] for s in segs if not (seg_dir / s["file"]).with_suffix(".json").exists()]
+        missing = [s["id"] for s in segs if not (seg_dir / s["file"]).with_suffix(".json").exists()
+                   or not (seg_dir / s["file"]).exists()]
         if missing:
             cut_segments(stream_dir, cfg, missing)
         # The real cut starts (keyframes) live in each segment's sidecar.
@@ -296,7 +300,8 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         spans, chapters, t = compilation_parts(parts)
         lines = []
         for s, (b, end) in zip(parts, spans):
-            lines.append(f"file '{s['path'].resolve().as_posix()}'\n")
+            quoted = s["path"].resolve().as_posix().replace("'", "'\\''")   # concat's own quoting
+            lines.append(f"file '{quoted}'\n")
             if end < s["file_end_s"]:
                 lines.append(f"outpoint {end - b:.3f}\n")
         listing = out_dir / f"{slug(topic)}.txt"
@@ -324,10 +329,12 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         print(f"{topic}: {len(segs)} segments, {t / 60:.0f} min -> {dst.name}")
 
 
-def unchanged_pick(dst: Path, p: dict, c: dict, fixed: list[dict] | None = None) -> bool:
-    """The clip is there and its sidecar has the same in/out and music fixes (`fixed`, as
-    music.Fixes.within gives them): nothing to redo (a hand `clippa cut` used to re-encode
-    every pick, and `thumbs` then re-paid every cover)."""
+def unchanged_pick(dst: Path, p: dict, c: dict, fixed: list[dict] | None = None,
+                   policy: dict | None = None) -> bool:
+    """The clip is there and its sidecar has the same in/out, music fixes (`fixed`, as
+    music.Fixes.within gives them) and bleep policy (Bleeper.policy; a sidecar from before it
+    was kept passes): nothing to redo (a hand `clippa cut` used to re-encode every pick, and
+    `thumbs` then re-paid every cover)."""
     side = dst.with_suffix(".json")
     if not dst.exists() or not side.exists():
         return False
@@ -336,7 +343,8 @@ def unchanged_pick(dst: Path, p: dict, c: dict, fixed: list[dict] | None = None)
     except (OSError, ValueError):
         return False
     return (s.get("in_s") == c["in_s"] and s.get("out_s") == c["out_s"] and s.get("id") == p["id"]
-            and (s.get("music") or []) == (fixed or []))
+            and (s.get("music") or []) == (fixed or [])
+            and ("bleep_policy" not in s or s["bleep_policy"] == policy))
 
 
 def cut_picks(stream_dir: Path, cfg: dict, ids: list[str] | None = None, force: bool = False) -> None:
@@ -352,30 +360,37 @@ def cut_picks(stream_dir: Path, cfg: dict, ids: list[str] | None = None, force: 
     out_dir.mkdir(exist_ok=True)
     cc = cfg["cut"]
     bleep, fx = make_bleep(stream_dir, cfg), music.fixes(stream_dir, cfg)
+    policy = bleep[0].policy if bleep else None
     for i, p in numbered_picks(data["pass_b"].get("picks", [])):
         if ids is not None and p["id"] not in ids:
             continue
         c = by_id[p["id"]]
         dst = out_dir / f"{i:02d}_{p['id']}_{slug(p['title'])}.mp4"
         fixed = fx.within(c["in_s"], c["out_s"]) if fx else []
-        if not force and unchanged_pick(dst, p, c, fixed):
+        if not force and unchanged_pick(dst, p, c, fixed, policy):
             # The video stands; the sidecar's text (hook, reason, category, score) is refreshed
             # from this score, since meta reads it from here.
             old = jsonstate.load(dst.with_suffix(".json"))
             write_sidecar(dst, {**p, "in_s": c["in_s"], "out_s": c["out_s"],
                                 "short_in_s": c["short_in_s"], "short_out_s": c["short_out_s"],
                                 "category": c["category"], "score_a": c["score"], "bleeps": old.get("bleeps", 0),
+                                **({"bleep_policy": old["bleep_policy"]} if "bleep_policy" in old else {}),
                                 **({"music": fixed} if fixed else {})})
             print(f"{p['id']} unchanged -> {dst.name} kept, sidecar refreshed (--force re-cuts)")
             continue
         t = time.time()
         n = ffmpeg_cut(src, dst, c["in_s"], c["out_s"], cc["clip_codec"], cc["crf"],
                        keyframe=keyframe_before(stream_dir, src, c["in_s"]), bleep=bleep, fixes=fx)
+        # the new file is in place: the old sidecar goes before the sync check, so a recut that
+        # fails it isn't kept next run as unchanged
+        dst.with_suffix(".json").unlink(missing_ok=True)
         check_sync(dst)
+
         write_sidecar(dst, {**p, "in_s": c["in_s"], "out_s": c["out_s"],
                             "short_in_s": c["short_in_s"], "short_out_s": c["short_out_s"],
                             "category": c["category"], "score_a": c["score"], "bleeps": n,
-                            **({"music": fixed} if fixed else {})})
+                            "bleep_policy": policy, **({"music": fixed} if fixed else {})})
+
         print(f"{p['id']} {c['out_s'] - c['in_s']:5.0f}s -> {dst.name} "
               f"({n} bleeps{music.applied_note(fixed)}, {time.time() - t:.0f}s)")
 

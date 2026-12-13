@@ -135,10 +135,15 @@ def digest(diff: str) -> str:
     """The fingerprint of a PR's own changes: its added and removed lines, the files and their
     modes, with no context, hunk positions or a text file's blob ids. Merging main into the
     branch moves those but not these, so a catch-up merge isn't reviewed (and paid for) again.
-    A binary file has no lines, so its new blob id (--full-index) stands in for them."""
+    A binary file has no lines, so its new blob id (--full-index) stands in for them. A hunk's
+    function context (the text after its second @@) is kept: a line moved to another function
+    is a change of its own, not the one already reviewed."""
     own, blob = [], ""
     for line in diff.splitlines():
-        if line.startswith("index "):
+        if line.startswith("@@"):
+            own.append("@@ " + line.split("@@", 2)[-1].strip())
+        elif line.startswith("index "):
+
             blob = line.split()[1].split("..")[-1]
         elif line.startswith("Binary files "):
             own.append(f"{line} {blob}")

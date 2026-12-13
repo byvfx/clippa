@@ -48,7 +48,18 @@ class Items(argparse.Action):
     def __call__(self, parser, ns, values, option_string=None):
         got = getattr(ns, self.dest) or []
         values = values if isinstance(values, list) else [values]
-        setattr(ns, self.dest, got + [x.strip() for v in values for x in v.split(",") if x.strip()])
+        names = [x.strip() for v in values for x in v.split(",") if x.strip()]
+        if not names:   # `--items ","`: no names, which a command would read as "every item"
+            raise argparse.ArgumentError(self, f"{', '.join(map(repr, values))} names no items")
+        setattr(ns, self.dest, got + names)
+
+
+def positive(value: str) -> int:
+    """--limit N: 0 or less would read as no limit at all (a whole catalog paid for)."""
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, not {n}")
+    return n
 
 
 def add_stream(p, optional: bool = False, help: str = STREAM_HELP) -> None:
@@ -940,7 +951,7 @@ def cmd_retake(cfg: dict, args: argparse.Namespace) -> None:
     from . import retake
 
     items = args.items or [None]
-    if args.comment and len(items) != 1:
+    if args.comment and (not args.items or len(items) != 1):   # no item: the comment would be dropped
         raise ClipperError("--comment needs exactly one item in --items")
     stop_on_sigterm()   # a stopped run lets go of .retake.lock (#515)
     for n, item in enumerate(items):  # one Kitsu sync is enough
@@ -1084,8 +1095,11 @@ def cmd_tiktok(cfg: dict, args: argparse.Namespace) -> None:
     elif args.auto:
         tiktok.auto(cfg, dry_run=args.dry_run)
     elif args.caption:
-        tiktok.repost_caption(cfg, args.caption if "/" in args.caption or not args.stream
-                              else f"{args.stream}/{args.caption}")
+        ref = args.caption if "/" in args.caption or not args.stream else f"{args.stream}/{args.caption}"
+        if args.dry_run:
+            print(f"would post {ref}'s TikTok caption to Discord again (--dry-run: nothing posted)")
+        else:
+            tiktok.repost_caption(cfg, ref)
     elif not args.sign_in:
         tiktok.status(cfg, args.stream, check=not args.dry_run)
 
@@ -1099,7 +1113,10 @@ def cmd_x(cfg: dict, args: argparse.Namespace) -> None:
     if args.items:
         xpost.post(cfg, args.items, args.stream, dry_run=args.dry_run)
     elif args.mark:
+        if args.dry_run:
+            raise ClipperError("--mark writes the record, so it has no --dry-run")
         xpost.mark(cfg, *args.mark)
+
     elif args.issue:
         xpost.post_issue(cfg, None if args.issue == "latest" else args.issue, dry_run=args.dry_run)
     elif args.auto:
@@ -1476,7 +1493,8 @@ def cmd_cookies(cfg: dict, args: argparse.Namespace) -> None:
     if not spec:
         raise ClipperError("no browser profile: set [youtube] cookies_from_browser or pass --browser; "
                            + wiki.page("Archives", "keeping-the-nas-hubs-cookies-fresh"))
-    out = cfg["_dir"] / Path(args.to).expanduser() if args.to else cfg["paths"]["youtube_cookies"]  # as [paths]
+    out = (config.base(cfg)["_dir"] / Path(args.to).expanduser() if args.to   # --show: a show's has no _dir
+           else cfg["paths"]["youtube_cookies"])  # as [paths]
     n = ytdl.export_browser_cookies(spec, out)
     print(f"{n} YouTube cookies from {spec} -> {out}")
 
@@ -2119,7 +2137,7 @@ def add_extras(sub) -> None:
     r = rsub.add_parser("video", help="keep catalog items' videos and captions (YouTube, heinetwork.tv)")
     add_subject(r)
     add_items(r, "just these items (default: every one not kept yet)", many=True)
-    r.add_argument("--limit", type=int, help="at most this many items")
+    r.add_argument("--limit", type=positive, help="at most this many items")
     r.add_argument("--oldest", action="store_true", help="oldest first (default newest first)")
     r.add_argument("--parallel", type=int, help="downloads at once (default [archive] video_parallel)")
     r.add_argument("--dry-run", action="store_true", help="say how many hours and roughly how many GB")
@@ -2130,7 +2148,7 @@ def add_extras(sub) -> None:
     r.add_argument("url", help="the sheet's link")
     r = rsub.add_parser("transcribe", help="transcribe catalog items not done yet, on Modal")
     add_subject(r)
-    r.add_argument("--limit", type=int, help="at most this many items")
+    r.add_argument("--limit", type=positive, help="at most this many items")
     r.add_argument("--oldest", action="store_true", help="oldest first (default newest first)")
     r.add_argument("--gpu", help="Modal GPU (default [archive] gpu)")
     r.add_argument("--parallel", type=int, help="items at once (default [archive] parallel)")
@@ -2148,7 +2166,7 @@ def add_extras(sub) -> None:
     add_items(r, "just these items (default: not checked in [archive] link_recheck_days)",
               old=("--ids",), many=True)
     r.add_argument("--all", action="store_true", help="every item, however recently checked")
-    r.add_argument("--limit", type=int, help="at most this many items")
+    r.add_argument("--limit", type=positive, help="at most this many items")
     r = rsub.add_parser("links", help="items by link status (default: every link not alive)")
     add_subject(r)
     r.add_argument("--status", choices=["dead", "restricted", "alive", "all"],

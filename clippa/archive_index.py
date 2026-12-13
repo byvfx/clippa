@@ -81,13 +81,24 @@ def build(cfg: dict, subject: str, rebuild: bool) -> None:
     have = dict(db.execute("SELECT id, indexed_mtime FROM items"))
     size_s = cfg["archive"]["index_window_s"]
     t0, added, n_win = time.time(), 0, 0
-    todo = []
+    todo, there = [], set()
     for i, it in cat.items():
         tp = item_dir(d, it) / "transcript.json"
-        if tp.exists() and have.get(i) != tp.stat().st_mtime:
-            todo.append((i, tp))
-    print(f"{subject}: {len(todo)} items to index ({len(have)} already in index.sqlite)")
-    for k, (i, tp) in enumerate(todo, 1):
+        try:
+            mtime = tp.stat().st_mtime   # once: stored with the text read below, never a later one
+        except FileNotFoundError:
+            continue
+        there.add(i)
+        if have.get(i) != mtime:
+            todo.append((i, tp, mtime))
+    # an item gone from the catalog, or whose transcript is, isn't found by a search any more
+    gone = [i for i in have if i not in there]
+    for i in gone:
+        db.execute("DELETE FROM windows WHERE item = ?", (i,))
+        db.execute("DELETE FROM items WHERE id = ?", (i,))
+    print(f"{subject}: {len(todo)} items to index ({len(have)} already in index.sqlite"
+          + (f", {len(gone)} gone, dropped" if gone else "") + ")")
+    for k, (i, tp, mtime) in enumerate(todo, 1):
         segs = jsonstate.load(tp).get("segments") or []
         # a linked stream's meta.json is a stream's (its "source" is the m3u8): the catalog's wins
         meta = cat[i] if cat[i].get("dir") else {**cat[i], **jsonstate.read(d / i / "meta.json", {})}
@@ -98,15 +109,16 @@ def build(cfg: dict, subject: str, rebuild: bool) -> None:
         db.execute("INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                    (i, meta.get("title") or "", meta.get("date") or "", meta.get("channel") or "",
                     meta.get("url") or "", meta.get("source") or "", meta.get("duration_s") or 0,
-                    tp.stat().st_mtime))
+                    mtime))
         added += 1
         n_win += len(wins)
         if k % 500 == 0:
             db.commit()
             print(f"[{k}/{len(todo)}] {n_win} windows, {time.time() - t0:.0f} s", flush=True)
     db.commit()
-    if added:
+    if added or gone:
         db.execute("INSERT INTO windows(windows) VALUES ('optimize')")
+
         db.commit()
     total = db.execute("SELECT count(*) FROM items").fetchone()[0]
     db.close()

@@ -46,8 +46,15 @@ def folder(cfg: dict, to: str | Path | None = None) -> Path:
     return p if p.is_absolute() else Path(cfg["_dir"]) / p
 
 
-def _walk(top: Path):
-    for dirpath, dirnames, filenames in os.walk(top):
+UNREAD = "could not read"
+
+
+def _walk(top: Path, notes: list[str] | None = None):
+    def onerror(e: OSError) -> None:   # a share that refuses a listing: say so, never a silent gap
+        if notes is not None:
+            notes.append(f"{UNREAD} {e.filename} ({e.strerror or e}); left out of this backup")
+
+    for dirpath, dirnames, filenames in os.walk(top, onerror=onerror):
         dirnames[:] = [n for n in dirnames if n not in SKIP_DIRS]
         for n in filenames:
             yield Path(dirpath) / n
@@ -92,7 +99,7 @@ def plan(cfg: dict, with_secrets: bool = False, dest: Path | None = None,
         p = Path(p)
         if not p.exists():
             return
-        for f in _walk(p) if p.is_dir() else [p]:
+        for f in _walk(p, notes) if p.is_dir() else [p]:
             f = f.resolve()
             if f in seen or not f.is_file() or is_archive(f.name) or (skip and skip in f.parents):
                 continue
@@ -158,6 +165,11 @@ def _run(cfg: dict, to: str | Path | None, with_secrets: bool | None, dry_run: b
          snap_dir: Path) -> list[str]:
     cfg = base(cfg)
     dest = folder(cfg, to)
+    root = Path(cfg["_dir"]).resolve()
+    if dest.resolve() == root or dest.resolve() in root.parents:
+        # every file under dest is skipped (no backup inside a backup), so this one would be empty
+        raise ClipperError(f"--to {dest} holds the config folder {root}; pick a folder outside it, "
+                           f"or one inside it such as {root / 'backups'}")
     secrets = cfg["backup"]["with_secrets"] if with_secrets is None else with_secrets
     notes: list[str] = []
     files = plan(cfg, secrets, dest, None if dry_run else snap_dir, notes)
@@ -171,7 +183,7 @@ def _run(cfg: dict, to: str | Path | None, with_secrets: bool | None, dry_run: b
         g[0] += 1
         g[1] += f.stat().st_size
     lines = [f"  {top:<22} {n:>5} files {_mb(b):>9}" for top, (n, b) in sorted(groups.items())]
-    stamp = datetime.now().strftime("%Y-%m-%d-%H%M")
+    stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")   # seconds: serve's and a hand run in one minute
     target = dest / f"{PREFIX}{stamp}.zip"
     if dry_run:
         return [f"would write {target} ({len(files)} files, {_mb(size)} before compression"
@@ -183,7 +195,8 @@ def _run(cfg: dict, to: str | Path | None, with_secrets: bool | None, dry_run: b
         with jsonstate.locked(dest / "backup", wait_s=5):
             # a damaged or busy store: drop no older zip, one of them may hold the last good copy
             hold = ("the blinds store is damaged" if any(n == "blinds/blinds.damaged.sqlite" for n, _ in files)
-                    else "the blinds store was left out" if any(x.startswith(BUSY) for x in notes) else "")
+                    else "the blinds store was left out" if any(x.startswith(BUSY) for x in notes)
+                    else "a folder could not be read" if any(x.startswith(UNREAD) for x in notes) else "")
             return _write(cfg, dest, target, files, secrets, hold=hold) + notes
     except TimeoutError:
         raise ClipperError(f"another backup is writing to {dest} now; try again when it is done") from None

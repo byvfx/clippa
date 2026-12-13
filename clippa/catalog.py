@@ -43,7 +43,7 @@ FORBIDDEN = ("upload", "schedule", "config", "setup", "services", "record", "ser
 FORBIDDEN_VERBS = ("publish", "invite", "auto", "sync")  # `clippa review <verb>` a chat never runs
 
 # Fields a card snapshots when it is made; a tap refuses when any of them changed meanwhile.
-SNAPSHOT = ("decision", "hold", "publish_at", "title", "thumb_text", "uploaded")
+SNAPSHOT = ("decision", "hold", "publish_at", "title", "thumb_text", "uploaded", "revision")
 
 
 @dataclass
@@ -543,7 +543,8 @@ def recheck(cfg: dict, card: dict) -> tuple[actions.Item, dict, str]:
         return item, row, ""
     what = {"decision": f"it is {row['decision'].replace('_', ' ')} now",
             "hold": "its hold changed", "publish_at": "its pin changed", "title": "its title changed",
-            "thumb_text": "its cover words changed", "uploaded": "it went up to YouTube"}
+            "thumb_text": "its cover words changed", "uploaded": "it went up to YouTube",
+            "revision": "a retake made a new cut"}
     return item, row, f"{row['short']} changed since I asked ({', '.join(what[k] for k in changed)}): nothing done."
 
 
@@ -689,7 +690,7 @@ def _bulk_prepare(cfg: dict, args: dict) -> Plan:
     verb = str(args.get("verb") or "")
     if verb not in BULK_VERBS:
         return Plan("answer", text=f"I can do {', '.join(BULK_VERBS)} to several items at once.")
-    if not any(args.get(k) for k in ("items", "kind", "stream", "query")):
+    if not (names_of(args) or any(args.get(k) for k in ("kind", "stream", "query"))):   # items [""] names none
         return Plan("answer", text=f"{BULK_VERBS[verb][3]} which ones? Name them, a kind (all comps) or a stream.")
     reason = " ".join(str(args.get("reason") or "").split())
     if verb == "reject" and not reason:

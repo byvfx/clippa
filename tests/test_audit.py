@@ -95,6 +95,8 @@ def test_backups_none_set_up_old_and_fresh(cfg, tmp_path):
     cfg["backup"]["folder"] = str(tmp_path / "backup")
     assert todo() == ["backups:old"]              # an empty folder is not a backup
     (tmp_path / "backup" / "state.tar").write_text("x", encoding="utf-8")
+    assert todo() == ["backups:old"]              # nor a stray file: only a backup zip counts
+    (tmp_path / "backup" / "taste-2026-12-13-120000.zip").write_text("x", encoding="utf-8")
     assert todo() == []
 
 

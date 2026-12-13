@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import os
 import re
 import subprocess
 import time
@@ -80,8 +81,15 @@ def _index(cfg: dict) -> Path:
 
 def clip_id(source: str, key: str, start: float | None = None, end: float | None = None) -> str:
     """Stable for a source item and range: the same find or add never makes a second copy."""
-    rng = "" if start is None and end is None else f"|{start or 0:g}-{end or 0:g}"
+    rng = "" if start is None and end is None else f"|{_t(start or 0)}-{_t(end or 0)}"
     return f"{source}-{hashlib.sha1((key + rng).encode()).hexdigest()[:8]}"
+
+
+def _t(x: float) -> str:
+    """A time in a clip id: :g as before (the ids made so far stay), but :g keeps 6 digits, so a
+    time it can't hold exactly (12345.6 vs 12345.9 s) is written to the millisecond instead."""
+    s = f"{x:g}"
+    return s if float(s) == x else f"{x:.3f}"
 
 
 def licence_code(text: str) -> str:
@@ -478,7 +486,7 @@ def encode(cfg: dict, src: str, dst: Path, start: float | None = None, end: floa
         vf += ",format=nv12"
     seek = ["-ss", f"{start:.3f}"] if start else []
     length = ["-t", f"{end - (start or 0):.3f}"] if end else []
-    tmp = dst.with_suffix(".part.mp4")
+    tmp = dst.with_suffix(f".{os.getpid()}.part.mp4")   # two adds of one clip at once: a file each
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *src_opts(src), *seek, "-i", src, *length,
            "-vf", vf, *args, *([] if bc["audio"] else ["-an"]), "-movflags", "+faststart", str(tmp)]
     try:
@@ -687,7 +695,7 @@ def _candidate(cfg: dict, target: str, credit: str, licence: str) -> dict:
 def _inside(start: float | None, end: float | None, span: float | None, what: str) -> None:
     """A part's times against the clip they're taken from; with no length known, only a part
     with both ends (nothing unbounded is downloaded)."""
-    if start is not None and end is not None and end <= start:
+    if end is not None and end <= (start or 0):   # --to 0 alone would read as no end at all
         raise ClipperError("--to must be after --from")
     if span is None:
         if end is None:

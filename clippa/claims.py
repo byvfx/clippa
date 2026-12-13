@@ -23,6 +23,7 @@ Studio gives them. Step 4 maps them to stream time to learn the songs.
 from __future__ import annotations
 
 import csv
+import math
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -67,7 +68,8 @@ def _secs(value, what: str) -> float:
         parts = [float(x) for x in text.split(":")]
     except ValueError:
         raise ClipperError(f"{what}: not a time: {text!r} (seconds, M:SS or H:MM:SS)") from None
-    if len(parts) > 3 or any(p < 0 for p in parts):
+    if len(parts) > 3 or any(p < 0 or not math.isfinite(p) for p in parts):   # nan, inf
+
         raise ClipperError(f"{what}: not a time: {text!r} (seconds, M:SS or H:MM:SS)")
     return float(sum(p * 60 ** i for i, p in enumerate(reversed(parts))))
 
@@ -133,16 +135,18 @@ def _read_csv(path: Path) -> list[dict]:
     with path.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.reader(f)
         header = [h.strip().lower() for h in next(reader, [])]
-        rows = [(reader.line_num, dict(zip(header, (x.strip() for x in r), strict=False)))
+        rows = [(reader.line_num, len(r), dict(zip(header, (x.strip() for x in r), strict=False)))
                 for r in reader if any(x.strip() for x in r)]   # line_num: a quoted newline counts
     if missing := [k for k in CSV_FIELDS if k not in header]:
         # A file that names a video speaks for its claims: a header that hides them would release them all.
         raise ClipperError(f"{path.name}: the header needs {', '.join(CSV_FIELDS)} (missing {', '.join(missing)})")
     videos: dict[str, dict] = {}
-    for n, row in rows:
+    for n, width, row in rows:
         vid = (row.get("video_id") or "").strip()
         if not vid:
             raise ClipperError(f"{path.name} line {n}: no video_id")
+        if width < len(header):   # a short row reads as "no claims", which would release them all
+            raise ClipperError(f"{path.name} line {n}: {width} fields, the header has {len(header)}")
         v = videos.setdefault(vid, {"video_id": vid, "claims": [], "err": None})
         if (row.get("type") or "").strip():
             v["claims"].append(_claim(row, f"{path.name} line {n}"))

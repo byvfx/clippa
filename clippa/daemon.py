@@ -44,10 +44,11 @@ def setup_logging(path) -> None:
         root.addHandler(h)
 
 
-def single_instance(cfg: dict, name: str):
-    """Hold a lock on <streams>/.<name>.lock for the process's life; refuse a second copy
-    (two bots would race to answer every button, two serves would upload twice)."""
-    path = cfg["paths"]["streams"] / f".{name}.lock"
+def single_instance(cfg: dict, name: str, path: Path | None = None):
+    """Hold a lock on <streams>/.<name>.lock (or `path`) for the process's life; refuse a second
+    copy (two bots would race to answer every button, two serves would upload twice)."""
+    path = path or cfg["paths"]["streams"] / f".{name}.lock"
+
     path.parent.mkdir(parents=True, exist_ok=True)
     f = open(path, "a+")  # held open for the process's life: it is the single-instance lock
     try:
@@ -118,8 +119,9 @@ def heartbeat(cfg: dict, name: str, now: datetime | None = None) -> dict:
     at = data.get("at") or ""
     try:
         age = ((now or datetime.now(UTC)) - datetime.fromisoformat(at)).total_seconds()
-    except ValueError:
+    except (ValueError, TypeError):   # TypeError: a hand-edited time with no zone, or not a string
         age = None
+
     return {"up": age is not None and age < HEARTBEAT_S, "age_s": age, "at": at,
             "host": data.get("host", ""), "data": data, "path": str(path), "error": error}
 
