@@ -98,7 +98,10 @@ def walk(folder):
 
 
 def same(path: str) -> str:
-    return str(path).replace("\\", "/").lower()
+    """A path as Resolve's pool and the build compare it: case folded only where the file
+    system folds it (Windows, macOS)."""
+    p = str(path).replace("\\", "/")
+    return p.lower() if sys.platform in ("win32", "darwin") else p
 
 
 def pool_items(pool, media: dict[str, str]) -> dict:
@@ -143,13 +146,16 @@ def build(resolve, b: dict, project_name: str = "") -> str:
     tl = pool.CreateEmptyTimeline(name)
     if tl is None:
         raise ClipperError(f"Resolve refused to make the timeline {name!r}")
-    project.SetCurrentTimeline(tl)
+    if not project.SetCurrentTimeline(tl):
+        raise ClipperError(f"Resolve wouldn't open the new timeline {name!r}; delete it and build again")
     tl.SetStartTimecode("00:00:00:00")
     t0 = tl.GetStartFrame()
     while tl.GetTrackCount("video") < V_TEXT:
-        tl.AddTrack("video")
+        if not tl.AddTrack("video"):
+            raise ClipperError(f"{name}: Resolve refused to add a video track; delete it and build again")
     while tl.GetTrackCount("audio") < A_TONE:
-        tl.AddTrack("audio", A_TRACKS[tl.GetTrackCount("audio")][1])
+        if not tl.AddTrack("audio", A_TRACKS[tl.GetTrackCount("audio")][1]):
+            raise ClipperError(f"{name}: Resolve refused to add an audio track; delete it and build again")
     for i, n in enumerate(V_NAMES, 1):
         tl.SetTrackName("video", i, n)
     for i, (n, _) in enumerate(A_TRACKS, 1):
@@ -180,6 +186,8 @@ def build(resolve, b: dict, project_name: str = "") -> str:
     if unset:
         raise ClipperError(f"{name}: Resolve refused {unset} gains or fades, so its mix isn't the plan's; delete the "
                            "timeline and build again")
+    if not saved:
+        raise ClipperError(f"{name}: Resolve didn't save the project; save it in Resolve (Ctrl+S) before rendering")
     return name
 
 
@@ -222,7 +230,8 @@ def render(resolve, name: str, folder: Path, dc: dict, project_name: str = "") -
     tl = timelines(project).get(name)
     if tl is None:
         raise ClipperError(f"no timeline {name!r} in {project.GetName()}")
-    project.SetCurrentTimeline(tl)
+    if not project.SetCurrentTimeline(tl):
+        raise ClipperError(f"Resolve wouldn't open the timeline {name!r} to render it")
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
     project.SetCurrentRenderFormatAndCodec(dc["render_format"], dc["render_codec"])
     if not project.SetRenderSettings({"SelectAllFrames": True, "TargetDir": str(folder), "CustomName": stem,
