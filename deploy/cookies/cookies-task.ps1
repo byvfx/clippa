@@ -32,6 +32,12 @@ $log = Join-Path $ClipperLogs 'cookies.log'
 function Invoke-Export {
     New-Item -ItemType Directory -Force $ClipperLogs | Out-Null
     Limit-Log $log 1
+    # Missing, the call below is a command-not-found that leaves $LASTEXITCODE empty: exit 0
+    if (-not (Test-Path $ClipperExe)) {
+        "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') exit 1 no $ClipperExe" | Add-Content -Encoding utf8 $log
+        Write-Host "no $ClipperExe"
+        exit 1
+    }
     Set-Location $ClipperRoot
     # 5.1 turns a native command's redirected stderr into a terminating error under 'Stop'.
     $ErrorActionPreference = 'Continue'

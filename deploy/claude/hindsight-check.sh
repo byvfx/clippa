@@ -4,10 +4,12 @@
 # with the fix and exits 1. The entrypoint runs it at start, checkup.sh each night.
 set -u
 URL=${HINDSIGHT_API_URL:-}
-[ -n "$URL" ] || exit 0
+[ -n "$URL" ] && [ "$URL" != off ] || exit 0   # deploy.sh ships "off" for memory turned off
 URL=${URL%/}
+# printed without any user:password@ the URL may carry (this line goes to logs and the DM)
+SHOWN=$(printf '%s' "$URL" | sed -E 's#^([a-z+]+://)[^/@]*@#\1#')
 if ! curl -fsS -m 10 -o /dev/null "$URL/health" 2>/dev/null; then
-    echo "Hindsight doesn't answer at $URL/health: is its container up on the NAS?"
+    echo "Hindsight doesn't answer at $SHOWN/health: is its container up on the NAS?"
     exit 1
 fi
 code=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' \

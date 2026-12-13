@@ -20,6 +20,21 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ENV_LOCAL=$HERE/env.local
 source "$HERE/../tarsend.sh"   # pack_dir: no Mac xattrs in the tar (#498)
 
+# No env.local here (a fresh checkout, another machine) but a stack on the NAS: its env file is
+# copied back, never a new set of secrets that would lock Zou out of its own database.
+# test's 1 is "no file"; anything else (ssh's 255) is a failed check, never a missing file.
+if [ ! -f "$ENV_LOCAL" ]; then
+    has=0; ssh "$HOST" "test -f '$DIR/env.clipper'" || has=$?
+    if [ "$has" -gt 1 ]; then
+        echo "couldn't check for $DIR/env.clipper on $HOST (ssh exit $has): nothing done" >&2; exit 1
+    elif [ "$has" -eq 0 ]; then
+        (umask 077; ssh "$HOST" "cat '$DIR/env.clipper'" > "$ENV_LOCAL.tmp") \
+            || { rm -f "$ENV_LOCAL.tmp"; echo "couldn't copy $HOST:$DIR/env.clipper" >&2; exit 1; }
+        mv "$ENV_LOCAL.tmp" "$ENV_LOCAL"
+        chmod 600 "$ENV_LOCAL"
+        echo "copied $HOST:$DIR/env.clipper to $ENV_LOCAL (the running stack's secrets)"
+    fi
+fi
 if [ ! -f "$ENV_LOCAL" ]; then
     rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-32}"; }
     sed -e "s/@DB_PASSWORD@/$(rnd)/" -e "s/@INDEXER_KEY@/$(rnd)/" -e "s/@SECRET_KEY@/$(rnd 48)/" \

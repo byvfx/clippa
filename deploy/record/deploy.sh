@@ -67,14 +67,28 @@ if [ -z "$FORCE" ]; then
     [ -n "$CLIPPA" ] || { echo "no clippa in $ROOT/.venv, on PATH or in $MAIN/.venv: run deploy/bootstrap, or deploy with --force" >&2; exit 1; }
 fi
 # Not with --force; run before the build and again after it, since the build takes minutes and a
-# show can start meanwhile (the restart would cut it into a new part)
+# show can start meanwhile (the restart would cut it into a new part). The heartbeat is read on
+# $HOST, the recorder this deploy restarts (not whatever this machine's config points at), and
+# judged by this checkout's `clippa record status` from a copy.
 check_live() {
     [ -z "$FORCE" ] || return 0
-    local rc
+    local rc hb hbw beat
+    hb=$(mktemp -d)
+    # No .record folder: a recorder that never ran (nothing printed). A folder whose file can't be
+    # read on three tries (the writer replaces it every few seconds) is unknown, never quiet.
+    if ! beat=$(ssh "$HOST" "d='$DATA/streams/.record'; [ -d \"\$d\" ] || exit 0; \
+            for i in 1 2 3; do cat \"\$d/status.json\" 2>/dev/null && exit 0; sleep 0.3; done; exit 4"); then
+        rm -rf "$hb"
+        echo "couldn't read the recorder's heartbeat on $HOST ($DATA/streams/.record); to deploy anyway: bash deploy/record/deploy.sh --force" >&2
+        exit 1
+    fi
+    if [ -n "$beat" ]; then mkdir -p "$hb/.record" && printf '%s\n' "$beat" > "$hb/.record/status.json"; fi
+    hbw=$(cygpath -m "$hb" 2>/dev/null || echo "$hb")   # a Windows clippa.exe reads a Windows path
     set +e
-    (cd "$ROOT" && "$CLIPPA" record status)
+    (cd "$ROOT" && CLIPPA_PATHS_STREAMS="$hbw" "$CLIPPA" record status)
     rc=$?
     set -e
+    rm -rf "$hb"
     if [ $rc -eq 3 ]; then
         echo "a show is being recorded${1:+ $1}: deploy after it ends, or: bash deploy/record/deploy.sh --force" >&2
         exit 1
@@ -83,7 +97,6 @@ check_live() {
         exit 1
     fi
 }
-check_live
 
 [ -f "$ENV_LOCAL" ] || env_from_nas "$HOST" "$DIR" "$ENV_LOCAL" || true   # another machine: the NAS's own .env (#498)
 if [ ! -f "$ENV_LOCAL" ]; then
@@ -92,6 +105,7 @@ if [ ! -f "$ENV_LOCAL" ]; then
     echo "created $ENV_LOCAL (add CLIPPA_ALERT_WEBHOOK for Discord alerts; an older env.local's CLIPPER_ALERT_WEBHOOK works too)"
 fi
 DATA=$(data_dir "$ENV_LOCAL")   # CLIPPA_DATA, or an older env.local's CLIPPER_DATA
+check_live
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT

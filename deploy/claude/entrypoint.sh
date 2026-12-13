@@ -16,7 +16,8 @@ fi
 if [ ! -d /app/.git ]; then
     REPO=${CLIPPA_REPO:-${CLIPPER_REPO:-}}   # the old spelling, from an env.local before #286 pass 3
     [ -n "$REPO" ] || { echo "CLIPPA_REPO is empty: set it in deploy/claude/env.local" >&2; exit 1; }
-    echo "cloning $REPO into /app"
+    # shown without any user:token@ a URL may carry
+    echo "cloning $(printf '%s' "$REPO" | sed -E 's#^([a-z+]+://)[^/@]*@#\1#') into /app"
     GIT_TERMINAL_PROMPT=0 git clone "$REPO" /app \
         || { echo "clone failed: a private repo needs GH_TOKEN in deploy/claude/env.local" >&2; exit 1; }
 fi
@@ -44,6 +45,9 @@ fi
 # `docker compose exec` session wouldn't see the variable below, and the plugin's default
 # server is Hindsight Cloud).
 HS_INSTALLER=/opt/hindsight-coding-agents/dist/installer.js
+# deploy.sh ships "off" literally (an empty value would be refilled from the laptop's server by
+# a deploy from a machine without env.local): the same as unset here
+[ "${HINDSIGHT_API_URL:-}" != off ] || unset HINDSIGHT_API_URL
 if [ -n "${HINDSIGHT_API_URL:-}" ]; then
     node "$HS_INSTALLER" install claude-code </dev/null >/tmp/hindsight-install.log 2>&1 \
         || echo "Hindsight plugin install failed, see /tmp/hindsight-install.log" >&2
@@ -61,13 +65,21 @@ fi
 # something, a read-only `claude -p` that DMs one report.
 if [ -n "${CHECKUP_AT:-}" ]; then
     (
+        case "$CHECKUP_AT" in
+            [0-9]:[0-5][0-9]|[01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;;
+            *) echo "CHECKUP_AT=$CHECKUP_AT isn't HH:MM: no checkup" >&2; exit 0 ;;
+        esac
         while :; do
             now=$(date +%s)
-            next=$(date -d "today $CHECKUP_AT" +%s) || { echo "CHECKUP_AT=$CHECKUP_AT isn't HH:MM: no checkup" >&2; exit 0; }
-            [ "$next" -gt "$now" ] || next=$(date -d "tomorrow $CHECKUP_AT" +%s)
+            # A time the clock skips that night (the spring DST change) doesn't parse: try again
+            # in an hour rather than end the clock
+            next=$(date -d "today $CHECKUP_AT" +%s) || { sleep 3600; continue; }
+            [ "$next" -gt "$now" ] || next=$(date -d "tomorrow $CHECKUP_AT" +%s) || { sleep 3600; continue; }
             sleep $((next - now))
+            wd=$(date +%u) md=$(date +%-d)   # the audit's day is the checkup's start, whenever it ends
             clippa-checkup >>/tmp/checkup.log 2>&1 || echo "checkup failed, see /tmp/checkup.log" >&2
-            clippa-audit >>/tmp/audit.log 2>&1 || echo "audit failed, see /tmp/audit.log" >&2   # its days only
+            AUDIT_ON_WEEKDAY=$wd AUDIT_ON_MONTHDAY=$md clippa-audit >>/tmp/audit.log 2>&1 \
+                || echo "audit failed, see /tmp/audit.log" >&2   # its days only
         done
     ) &
 fi
