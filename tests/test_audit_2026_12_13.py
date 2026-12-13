@@ -172,3 +172,50 @@ def test_old_sound_compilation_waits_until_approved_again(tmp_path):
     assert retake.old_sound(sdir) == {"c01_t20"} and "c01_t20" in retake.music_held(sdir)
     jsonstate.write(sdir / "review.json", {"c01_t20": {"decision": "approved", "updated_at": "2026-12-13T11:00:00"}})
     assert retake.old_sound(sdir) == set() and retake.music_held(sdir) == set()
+
+
+def test_a_card_being_posted_by_another_run_is_left_alone(tmp_path):
+    """Review of the latent fixes: the upload happens outside discord.json's lock."""
+    from clippa import notify
+
+    dpath = tmp_path / "discord.json"
+    assert notify.claim_card(dpath, "c01", 2, force=False) is None          # taken
+    assert notify.claim_card(dpath, "c01", 2, force=False) == {}            # another run: left alone
+    notify.unclaim_card(dpath, "c01")
+    assert "posting" not in jsonstate.read(dpath)
+    jsonstate.write(dpath, {"messages": {"c01": {"id": "m1", "revision": 2}}})
+    assert notify.claim_card(dpath, "c01", 2, force=False) == {"id": "m1", "revision": 2}
+    assert notify.claim_card(dpath, "c01", 3, force=False) is None          # a new revision goes
+
+
+def test_no_score_is_never_the_text_none():
+    assert review.proposals_to_keep({"Topic": "x", "Score": None}, {}, set()) == {"Topic": "x"}
+
+
+def test_stems_no_span_names_are_pruned_once_old(tmp_path):
+    from clippa import music
+
+    for n in ("s1.0-1000", "s1.0-2000", "s2.0-500"):
+        for k in ("voice", "music"):
+            (tmp_path / f"{n}.{k}.flac").write_bytes(b"x")
+    old = time.time() - 7200
+    for f in tmp_path.glob("s1.0-1000.*"):
+        os.utime(f, (old, old))
+    music.prune_stems(tmp_path, [{"stems": {"voice": "s1.0-2000.voice.flac", "music": "s1.0-2000.music.flac"}}])
+    left = sorted(f.name for f in tmp_path.iterdir())
+    assert "s1.0-1000.voice.flac" not in left and "s1.0-2000.voice.flac" in left
+    assert "s2.0-500.voice.flac" in left   # unnamed but fresh: another run's split
+
+
+def test_a_tiktok_send_that_died_waits_for_a_hand_check(defaults, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from clippa import tiktok
+
+    old = (datetime.now(UTC) - timedelta(seconds=tiktok.CLAIM_S + 60)).isoformat(timespec="seconds")
+    defaults["paths"]["schedule"] = tmp_path / "schedule.json"
+    jsonstate.write(defaults["paths"]["schedule"], {"entries": [
+        {"key": "kick-1/v01", "platforms": {"tiktok": {"status": "sending", "claimed_at": old, "before": {}}}}]})
+    why, _ = tiktok.claim(defaults, "kick-1/v01", resend=False)
+    assert "TikTok inbox" in why
+    assert tiktok.claim(defaults, "kick-1/v01", resend=True)[0] == ""

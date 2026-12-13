@@ -188,7 +188,10 @@ def claim(cfg: dict, key: str, resend: bool) -> tuple[str, dict]:
         if t.get("status") == "sending":
             if (now - datetime.fromisoformat(t["claimed_at"])).total_seconds() < CLAIM_S:
                 return "being sent by another run", t
-            t = t.get("before") or {}   # that run died: as it was before its claim
+            if not resend:   # it died, maybe after TikTok took the draft: not sent again by itself
+                return ("a run died while sending it: check the TikTok inbox, then send it again with "
+                        "--resend if it isn't there"), t
+            t = t.get("before") or {}   # as it was before that claim
         if t.get("status") == "posted" or (t.get("status") == "sent" and not resend):
             return f"already {t['status']} on TikTok ({t.get('sent_at', '')})", t
         again = {key} if t.get("status") == "sent" else set()
@@ -289,7 +292,7 @@ def send(cfg: dict, items: list[str], stream: str | None = None, dry_run: bool =
             continue
         if long:
             print(f"  {e['key']}: warning{long}")
-        why, t = claim(cfg, e["key"], e["key"] in again)
+        why, t = claim(cfg, e["key"], resend)
         if why:
             print(f"  {e['key']}: {why}")
             continue

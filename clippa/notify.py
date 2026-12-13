@@ -562,6 +562,31 @@ def save_state(dpath: Path, dstate: dict, key: str | None = None) -> None:
             fresh["starter"] = dstate["starter"]
 
 
+POSTING_S = 900   # a card claim older than this was left by a run that died mid-upload
+
+
+def claim_card(dpath: Path, key: str, revision, force: bool) -> dict | None:
+    """Take card `key` (this revision) for this run, under discord.json's lock. None when taken;
+    else the card as recorded or being posted by another run, which this one leaves alone."""
+    now = time.time()
+    with jsonstate.update(dpath, {}) as fresh:
+        done = (fresh.get("messages") or {}).get(key) or {}
+        if done.get("revision") == revision and not force:
+            return done
+        going = (fresh.get("posting") or {}).get(key) or {}
+        if going.get("revision") == revision and now - going.get("at", 0) < POSTING_S:
+            return done   # {} while it posts: nothing to record here
+        fresh.setdefault("posting", {})[key] = {"revision": revision, "at": now}
+    return None
+
+
+def unclaim_card(dpath: Path, key: str) -> None:
+    with jsonstate.update(dpath, {}) as fresh:
+        (fresh.get("posting") or {}).pop(key, None)
+        if "posting" in fresh and not fresh["posting"]:
+            del fresh["posting"]
+
+
 def stream_thread(api: Rest, cfg: dict, sdir: Path, dstate: dict, rows: list[dict]) -> tuple[str, dict | None]:
     """The stream's review thread, made on the first post, and Discord's channel object for it
     when it was there already (None for a new one: old_thread reads it). Its starter says how
@@ -741,19 +766,26 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
         if note:
             content = note + (f"\n{content}" if content else "")
         files = [file] + ([r["thumbnail"]] if r["thumbnail"] else [])
-        with jsonstate.locked(dpath):
-            # another post of this revision (the worker and a retake at once) may have gone first
-            done = (jsonstate.read(dpath, {}).get("messages") or {}).get(r["key"]) or {}
-            if done.get("revision") == r["revision"] and not force:
+        # Another post of this revision (the worker and a retake at once) may have gone first, or
+        # be going: claimed under the lock, posted outside it (an upload can take minutes, longer
+        # than others may wait for discord.json), recorded under it again.
+        done = claim_card(dpath, r["key"], r["revision"], force)
+        if done is not None:
+            if done:
                 dstate["messages"][r["key"]] = done
-                continue
+            continue
+        try:
             msg = api("POST", f"/channels/{thread_id}/messages",
                       {"content": content, "embeds": [embed], "components": components,
                        "attachments": [{"id": i, "filename": f.name} for i, f in enumerate(files)]},
                       files=files)
-            dstate["messages"][r["key"]] = {"id": msg["id"], "revision": r["revision"],
-                                            "thumb": r["thumb_mtime"]}
-            save_state(dpath, dstate, r["key"])
+        except BaseException:
+            unclaim_card(dpath, r["key"])
+            raise
+        dstate["messages"][r["key"]] = {"id": msg["id"], "revision": r["revision"],
+                                        "thumb": r["thumb_mtime"]}
+        save_state(dpath, dstate, r["key"])
+        unclaim_card(dpath, r["key"])
         posted += 1
         first, shorts = first or msg["id"], [*shorts, r["short"]]
         print(f"discord {r['short']}: {file.stat().st_size / 1e6:.1f} MB"

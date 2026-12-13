@@ -170,11 +170,12 @@ def test_a_tiktok_send_is_claimed_once(defaults, tmp_path):   # 13
     assert tiktok.claim(cfg, "kick-1/v01_t1", False)[0] == "being sent by another run"
     assert tiktok.claim(cfg, "kick-1/v02_t2", False)[0] == ""
     assert tiktok.claim(cfg, "kick-1/v03_t3", False)[0].startswith("not sent, 2 drafts")   # the allowance
-    with jsonstate.update(cfg["paths"]["schedule"]) as sched:   # a run that died mid-upload
+    with jsonstate.update(cfg["paths"]["schedule"]) as sched:   # a run that died mid-upload: a hand check, then --resend
         sched["entries"][0]["platforms"]["tiktok"]["claimed_at"] = "2026-01-01T00:00:00+00:00"
         sched["entries"][1]["platforms"]["tiktok"]["claimed_at"] = "2026-01-01T00:00:00+00:00"
         sched["entries"][1]["platforms"]["tiktok"]["sent_at"] = "2026-01-01T00:00:00+00:00"
-    assert tiktok.claim(cfg, "kick-1/v01_t1", False)[0] == ""
+    assert "TikTok inbox" in tiktok.claim(cfg, "kick-1/v01_t1", False)[0]
+    assert tiktok.claim(cfg, "kick-1/v01_t1", True)[0] == ""
 
 
 def test_a_failed_tiktok_upload_gives_the_claim_back(defaults, tmp_path, monkeypatch):   # 13

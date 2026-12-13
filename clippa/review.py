@@ -312,7 +312,7 @@ def items(stream_dir: Path, include: list[str], cfg: dict | None = None) -> list
                         "description": d["description"], "duration_s": d["duration_s"],
                         # its best segment's model score, as the scheduler ranks it (auto_min_compilation)
                         "fields": {"Topic": d["topic"],
-                                   "Score": max((scores[i] for i in d["segments"] if i in scores), default=None)},
+                                   "Score": max((scores[i] for i in d["segments"] if i in scores), default="")},
                         "meta": {**d, "id": key},
                         "segments": d["segments"]})
     ls = Listing()
@@ -836,7 +836,7 @@ def proposals_to_keep(fields: dict, before: dict, written: set[str],
     a person's (columns_to_fill writes over our own), even one a new draft happens to match:
     the earlier proposal stays, so it is never taken for ours and replaced by a later one. An
     OWNED column with no earlier proposal keeps none (a Hold put on a clean Short by hand)."""
-    out = {n: str(v) for n, v in fields.items()}
+    out = {n: str(v) for n, v in fields.items() if v is not None}
     for n in list(out) if columns is None else [n for n in out if n in columns]:
         if n not in written and before.get(n) != out[n]:
             if n in before:
@@ -857,7 +857,8 @@ def fill_columns(gazu, proj: dict, todo: list[dict], state: dict, state_path: Pa
             continue
         etype = ENTITY[it["kind"]]
         current = entity_data(gazu, etype, st["entity_id"])
-        values = {fmap[(etype, n)]: str(v) for n, v in it["fields"].items() if (etype, n) in fmap}
+        values = {fmap[(etype, n)]: str(v) for n, v in it["fields"].items()
+                  if (etype, n) in fmap and v is not None}   # None: no value, never the text "None"
         before = {fmap[(etype, n)]: str(v) for n, v in st.get("fields", {}).items()
                   if (etype, n) in fmap}
         tf = fmap.get((etype, THUMB_COL))

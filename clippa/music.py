@@ -739,8 +739,22 @@ def run(stream_dir: Path, cfg: dict, *, force: bool = False, dry_run: bool = Fal
             old = json_copy(cur)
     else:
         raise ClipperError(f"{stream_dir.name}: music.json kept changing by hand while this ran; run it again")
+    prune_stems(sdir, data["spans"])
     print(report(data))
     return data
+
+
+def prune_stems(sdir: Path, spans: list[dict], min_age_s: float = 3600) -> None:
+    """Delete the stems no span names any more (a span whose bounds moved was split again under a
+    new name). Only those an hour old: another run's fresh splits aren't in music.json yet."""
+    keep = {n for s in spans for n in ((s.get("stems") or {}).get("voice"), (s.get("stems") or {}).get("music")) if n}
+    now = time.time()
+    for f in [*sdir.glob("*.voice.flac"), *sdir.glob("*.music.flac")]:
+        try:
+            if f.name not in keep and now - f.stat().st_mtime > min_age_s:
+                f.unlink()
+        except OSError:   # gone meanwhile, or the share is busy: the next run tries again
+            pass
 
 
 def json_copy(x):
