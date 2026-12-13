@@ -28,7 +28,7 @@ except ImportError:  # the local path: no Modal client here
 
 APP_NAME = "clippa-music"
 DEFAULT_GPU = "L4"
-GPU_PRICES = {"T4": 0.59, "L4": 0.80, "A10G": 1.10, "L40S": 1.95}  # $ per hour, as modal_app.py
+GPU_PRICES = {"T4": 0.59, "L4": 0.80, "A10": 1.10, "A10G": 1.10, "L40S": 1.95}  # $ per hour, as modal_app.py
 TAG_SR = 32000     # the tagger's sample rate
 SPLIT_SR = 44100   # Demucs's
 HOP_S = 0.5        # one music score and one speech score per half second

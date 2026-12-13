@@ -70,6 +70,7 @@ def save(cfg: dict, show: str, values: dict, who: str) -> dict:
                  if k == "allow" or (v is not None and not tile_value(k, v)))
     if bad:
         raise ClipperError(f"not a Music tile setting: {', '.join(bad)}")
+    _path(cfg).parent.mkdir(parents=True, exist_ok=True)   # the lock goes beside it
     with jsonstate.update(_path(cfg), {}) as data:
         data.setdefault("version", 1)
         own = data.setdefault("shows", {}).setdefault(show, {})
@@ -86,6 +87,7 @@ def allow(cfg: dict, show: str, add: list[str] = (), remove: list[str] = (), who
     """Add to / take from the tile's own [music] allow for a show; returns that list. One from
     clipper.toml can't be taken out here."""
     show = _show(cfg, show)
+    _path(cfg).parent.mkdir(parents=True, exist_ok=True)   # the lock goes beside it
     with jsonstate.update(_path(cfg), {}) as data:
         data.setdefault("version", 1)
         own = data.setdefault("shows", {}).setdefault(show, {})
@@ -144,11 +146,21 @@ def mark(cfg: dict, sdir: Path, marks: dict, who: str) -> list[dict]:
         for f in found.values():   # none half-made: a Save again would add them twice
             songs.remove(cfg, f["ref"])
         raise
-    if cleared:
-        allow(cfg, show, add=cleared, who=who)
-    mc = for_stream(cfg, sdir)["music"]   # with the new allow
     out = []
     with jsonstate.update(music.music_json(sdir), {}) as data:
+        # A rescan while the references were made may have moved or replaced a span: what was
+        # marked is no longer there, so nothing is kept (nothing is written when this raises).
+        now = {music._sid(s): s for s in data.get("spans") or []}
+        moved = sorted(k for k in marks if k not in now or (now[k].get("start_s"), now[k].get("end_s"))
+                       != (spans[k].get("start_s"), spans[k].get("end_s")))
+        if moved:
+            for f in found.values():
+                songs.remove(cfg, f["ref"])
+            raise ClipperError(f"{sdir.name}: music span {', '.join(moved)} changed while saving "
+                               f"(a music rerun): reload and try again")
+        if cleared:
+            allow(cfg, show, add=cleared, who=who)
+        mc = for_stream(cfg, sdir)["music"]   # with the new allow
         for s in data.get("spans") or []:
             sid = music._sid(s)
             if sid not in marks:

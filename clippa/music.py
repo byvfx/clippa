@@ -17,7 +17,7 @@ A span is a stretch of music in stream time, in the shape the editor (#408) read
 
 `fix` comes from [music] strip and the default handling (under_talk, music_only, mute_max_s);
 a span set by hand (state "hand") wins and survives reruns. Erase and replace need the
-voice stem: Demucs splits those spans only, cached in music/<id>.voice.flac and .music.flac.
+voice stem: Demucs splits those spans only, cached in music/<id>.<start ms>-<end ms>.voice.flac and .music.flac.
 The scores are cached too (music/scores.json), so a change of settings re-reads them
 without a model call; --force scores again. Nothing here changes the sound: the cut applies
 the fixes (Fixes, below: mute, and erase with the voice stem; a Short drops a cut stretch, the
@@ -127,11 +127,13 @@ def talk_share(words: list[dict], a: float, b: float) -> float:
     when `clippa speakers` named one) not counted."""
     if b <= a:
         return 0.0
-    said = 0.0
-    for w in words:
-        if w.get("speaker") == "music" or "start" not in w or "end" not in w:
-            continue
-        said += max(0.0, min(b, w["end"]) - max(a, w["start"]))
+    said, upto = 0.0, a
+    # two speakers' words over the same moment count once
+    for ws, we in sorted((max(a, w["start"]), min(b, w["end"])) for w in words
+                         if w.get("speaker") != "music" and "start" in w and "end" in w):
+        if we > max(ws, upto):
+            said += we - max(ws, upto)
+            upto = we
     return round(min(1.0, said / (b - a)), 3)
 
 
@@ -591,10 +593,13 @@ def split_spans(src: Path, spans: list[dict], sdir: Path, mc: dict, runs_log: Pa
             stems[i] = (mm.encode_flac(voice, mm.SPLIT_SR), mm.encode_flac(music, mm.SPLIT_SR))
         print(f"split {len(need)} spans ({secs:.0f}s) here", flush=True)
     for s in need:
-        names = {"voice": f"{s['id']}.voice.flac", "music": f"{s['id']}.music.flac"}
+        a, b = bounds[s["id"]]
+        # Named by their bounds too: until music.json takes this run's spans, the stems the old
+        # one points at stay as they were (a run that fails at its lock leaves them right).
+        at = f"{s['id']}.{round(a * 1000)}-{round(b * 1000)}"
+        names = {"voice": f"{at}.voice.flac", "music": f"{at}.music.flac"}
         for k, data in zip(("voice", "music"), stems[s["id"]]):
             _write_bytes(sdir / names[k], data)
-        a, b = bounds[s["id"]]
         s["stems"] = {"start_s": round(a, 3), "end_s": round(b, 3), **names}
     return cost
 
@@ -962,7 +967,12 @@ def held_songs(sdir: Path, mc: dict, files: dict[str, Path]) -> dict[str, str]:
 
     if not mc["block_upload"] or not files:
         return {}
-    spans = spans_of(sdir)
+    path = music_json(sdir)
+    try:   # not read_or: a music.json that can't be read holds everything, not nothing
+        data = jsonstate.read(path, {}) if path.exists() else {}
+    except (OSError, ValueError):
+        return {k: "music.json can't be read; [music] block_upload" for k in files}
+    spans = [s for s in (data.get("spans") if isinstance(data, dict) else None) or [] if isinstance(s, dict)]
     if not spans:
         return {}
     out = {}
