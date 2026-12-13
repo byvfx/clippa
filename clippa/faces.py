@@ -361,8 +361,10 @@ def video_faces(data: dict, parts: list[tuple], people: int, per: int) -> list[t
                 at.setdefault(f["t"], []).append({"person": named[f["group"]], "face": box})
     seen = Counter(x["person"] for found in at.values() for x in found)
     picks: list[dict] = []
+    # only the usable faces go in: a better one outside the grab would hide those near it
+    ok = {**data, "faces": [f for f in data["faces"] if id(f) in usable]}
     for person, _ in seen.most_common(people):
-        best = [f for a, b, _ in parts for f in best_faces(data, person, a, b, 3 * per) if id(f) in usable]
+        best = [f for a, b, _ in parts for f in best_faces(ok, person, a, b, 3 * per)]
         picks += sorted(best, key=quality, reverse=True)[:per]
     out, done = [], set()
     for f in sorted(picks, key=quality, reverse=True):
@@ -432,13 +434,15 @@ def scan(sdir: Path, cfg: dict) -> dict:
                 "every_s": round(float(np.median(np.diff(times))), 2) if len(times) > 1 else 0,
                 "groups": groups, "faces": faces}
         name_by_known(data, load_known(cfg), cfg)  # so a group named by face gets a sheet too
-        out = sdir / "faces"
-        out.mkdir(exist_ok=True)
-        for old_sheet in out.glob("F*.jpg"):
-            old_sheet.unlink()
+        # The new sheets wait beside the old ones until faces.json has their groups: a hand
+        # name given meanwhile still sees the sheets of the groups it names.
+        stage = sdir / "faces.new"
+        stage.mkdir(exist_ok=True)
+        for p in stage.glob("*.jpg"):
+            p.unlink()
         for key in [k for k in groups][:fc["sheets"]] + [k for k, g in groups.items() if g.get("name")]:
-            if not (out / f"{key}.jpg").exists():
-                draw_sheet(sheet_faces(data, key), frames, out / f"{key}.jpg")
+            if not (stage / f"{key}.jpg").exists():
+                draw_sheet(sheet_faces(data, key), frames, stage / f"{key}.jpg")
     for f in faces:
         del f["i"]
     with jsonstate.update(sdir / "faces.json", {}, indent=None) as cur:
@@ -450,6 +454,13 @@ def scan(sdir: Path, cfg: dict) -> dict:
         carry_names(groups, cur.get("groups", {}))
         cur.clear()
         cur.update(data)
+    out = sdir / "faces"
+    out.mkdir(exist_ok=True)
+    for old_sheet in out.glob("F*.jpg"):
+        old_sheet.unlink()
+    for p in stage.glob("*.jpg"):
+        os.replace(p, out / p.name)
+    stage.rmdir()
     print(f"{len(rows)} faces -> {len(groups)} groups of {fc['min_faces']}+")
     return apply(sdir, cfg)
 

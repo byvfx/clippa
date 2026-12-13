@@ -201,6 +201,9 @@ def save(img: Image.Image, dst: Path, max_bytes: int) -> int:
         img.save(buf, "JPEG", quality=q, optimize=True, progressive=True, subsampling=0 if q >= 88 else 2)
         if buf.tell() <= max_bytes:
             break
+    else:   # YouTube refuses a thumbnail over its limit: one that is says so here, not at upload
+        raise ClipperError(f"{dst.name}: {buf.tell() / 1e6:.1f} MB at JPEG quality 60, over the "
+                           f"{max_bytes / 1e6:.1f} MB limit")
     # Unchanged output keeps its mtime, so Kitsu doesn't get the same picture again.
     if not dst.exists() or dst.read_bytes() != buf.getvalue():
         dst.write_bytes(buf.getvalue())

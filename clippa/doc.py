@@ -449,6 +449,7 @@ def process_take(raw: Path, dst: Path, dc: dict, keep: float) -> float:
     import numpy as np
 
     tmp = dst.with_suffix(".tmp.wav")
+    part = dst.with_suffix(".part.wav")   # the take whole or not at all: voice() skips one that exists
     _run(["ffmpeg", "-v", "error", "-y",
           "-protocol_whitelist", "file", "-i", str(raw), *(["-af", dc["vo_filter"]] if dc["vo_filter"] else []),
           "-ar", str(RATE), "-ac", "1", "-c:a", "pcm_s16le", str(tmp)])
@@ -462,11 +463,12 @@ def process_take(raw: Path, dst: Path, dc: dict, keep: float) -> float:
         parts.append(x[at:int(a * RATE)])
         at = int(b * RATE)
     y = np.concatenate([*parts, x[at:]])
-    with wave.open(str(dst), "wb") as w:
+    with wave.open(str(part), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(RATE)
         w.writeframes(y.tobytes())
+    os.replace(part, dst)
     return len(y) / RATE
 
 
@@ -636,7 +638,10 @@ def layout(plan: dict, vo: dict[int, dict], dur: dict[str, float], dc: dict, lab
             v2.append(_over(key, at, k, V_LABELS))
             at, n = at + k, n - k
 
-    def under(kind: str, name: str, reel: str, start: float, length: float, record: int) -> None:
+    def under(kind: str, name: str, reel: str, start: float, length: float, record: int,
+              mute: list = ()) -> None:
+        if any(min(start + length, m1) > max(start, m0) for m0, m1 in mute):
+            return                          # the clip's muted sound stays out of its blends too
         b = {"name": f"{kind}_{name}_{key_of(reel, stamps.get(reel), round(start, 3), length)[:8]}", "reel": reel,
              "start": round(start, 4),
              "dur": length, "kind": "out" if kind in ("out", "xo") else "in", "record": record}
@@ -670,9 +675,9 @@ def layout(plan: dict, vo: dict[int, dict], dur: dict[str, float], dc: dict, lab
             if before and before["kind"] == "clip" and not before["hard_out"]:   # clip into clip: the sounds overlap a moment
                 pb = fr(before["end"]) / fps
                 if pb + 0.5 < dur[before["reel"]] - 0.2:
-                    under("xo", before["name"], before["reel"], pb, 0.5, f)
+                    under("xo", before["name"], before["reel"], pb, 0.5, f, before["mute"])
                 if e["start"] >= 0.4:
-                    under("xi", e["name"], e["reel"], a / fps - 0.3, 0.3, f - fr(0.3))
+                    under("xi", e["name"], e["reel"], a / fps - 0.3, 0.3, f - fr(0.3), e["mute"])
             row = {"clip": e["reel"], "start": a, "end": b, "record": f, "track": V_PICTURE}
             if e["mute"]:                   # picture whole; the sound in pieces around what is cut
                 row["type"] = VIDEO
@@ -708,7 +713,8 @@ def layout(plan: dict, vo: dict[int, dict], dur: dict[str, float], dc: dict, lab
             k = fr(s1) - fr(s0) + round(gap * fps) + vo_at
             lead_in = lead_in and k >= fr(leadin)
             if lead_in:
-                under("in", nxt["name"], nxt["reel"], fr(nxt["start"]) / fps - leadin, leadin, f + k - fr(leadin))
+                under("in", nxt["name"], nxt["reel"], fr(nxt["start"]) / fps - leadin, leadin, f + k - fr(leadin),
+                      nxt["mute"])
             shots = list(e["shots"])
             starts = [0] + [max(0, round((v["words"][s["word"]][0] - s0 - lead) * fps) + vo_at) for s in shots[1:]]
             if tail:
@@ -717,7 +723,7 @@ def layout(plan: dict, vo: dict[int, dict], dur: dict[str, float], dc: dict, lab
                 # a short line before another clip: the fade out ends where that clip's fade in starts
                 out_s = min(tail_s, (k - (fr(leadin) if lead_in else 0)) / fps)
                 if out_s >= 0.2:
-                    under("out", before["name"], reel, bf / fps, round(out_s, 4), f)
+                    under("out", before["name"], reel, bf / fps, round(out_s, 4), f, before["mute"])
                 if shots[0]["reel"] != reel and (len(starts) == 1 or starts[1] >= tf + 24) and k >= tf + 30:
                     # the clip's picture runs on under the first words
                     shots = [{"reel": reel, "at": bf / fps, "over": before["over"]}, *shots]
@@ -1020,6 +1026,11 @@ def build(cfg: dict, slug: str, dry_run: bool = False) -> dict:
     set_levels(b, measurer(d, media), dc)
     b["title"] = plan["title"]
     b["media"] = {k: str(v) for k, v in media.items()}
+    if dry_run and isinstance(old := jsonstate.read(d / "work" / "build.json", None), dict):
+        # Resolve keeps the last real build's reads until a build replaces it: the kit still
+        # discloses its bought ones (a build from before "bought" was kept: all of them)
+        was = old["bought"] if isinstance(old.get("bought"), list) else [t["id"] for t in takes(plan)]
+        b["bought"] = sorted(set(b["bought"]) | set(was))
     jsonstate.write(d / "work" / "build.json", b)
     secs = b["total"] / b["fps"]
     print(f"{plan['title']}: {secs / 60:.2f} min; {len(b['sync'])} clips, {len(b['v1'])} shots and cards, "
@@ -1156,7 +1167,8 @@ def heard_words(cfg: dict, d: Path, video: Path, dry_run: bool = False) -> list[
 
     work = d / "work" / "leak"
     work.mkdir(parents=True, exist_ok=True)
-    sig = [video.name, video.stat().st_size, int(video.stat().st_mtime)]
+    st = video.stat()   # the file itself: another render of the same name and size is another sig
+    sig = [str(video.resolve()), st.st_size, st.st_mtime_ns]
     cache = work / f"{video.stem}.words.json"
     old = jsonstate.read(cache, None)
     if old and old["sig"] == sig:
@@ -1168,7 +1180,7 @@ def heard_words(cfg: dict, d: Path, video: Path, dry_run: bool = False) -> list[
           f"about ${modal_estimate(secs, tc['modal_gpu']):.2f}", flush=True)
     if dry_run:
         return None
-    wav = work / "audio.wav"
+    wav = work / f"{video.stem}.{os.getpid()}.wav"   # two leak checks at once each have their own
     _run(["ffmpeg", "-v", "error", "-y",
           "-protocol_whitelist", "file", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000", str(wav)])
     try:

@@ -142,7 +142,14 @@ def propose(cfg: dict, streams: int = 12, seed: int = 72) -> dict:
         lead_in_s = for_stream(cfg, root / p["stream"])["scoring"]["lead_in_s"]
         p["lead_in"], p["transcript"] = excerpt(words[p["stream"]], p["window"], lead_in_s)
     path.parent.mkdir(parents=True, exist_ok=True)
-    jsonstate.write(path, have)
+    with jsonstate.update(path, {"items": []}) as fresh:  # a confirm made meanwhile keeps its label
+        mine = {(i["stream"], i["id"]): i for i in have["items"]}
+        for i in fresh.setdefault("items", []):
+            m = mine.pop((i["stream"], i["id"]), None)
+            if m and "lead_in" not in i and "lead_in" in m:
+                i["lead_in"], i["transcript"] = m["lead_in"], m["transcript"]
+        fresh["items"] += list(mine.values())
+    have = fresh
     n = Counter(i["proposed"] for i in have["items"])
     print(f"gold: {len(added)} new proposal(s) from {len(dirs)} stream(s); {len(have['items'])} in {path} ("
           + ", ".join(f"{k} {v}" for k, v in n.most_common()) + f"); "
@@ -218,7 +225,7 @@ def run(cfg: dict, model: str, effort: str = "", prompt_version: str = "", budge
         words, sig = load_words(sdir), load_signals(sdir)
         prompts = Prompts(scfg)
         system = prompts.get("score_a")
-        est += llm.estimate(cfg, model, sum(len(system) + len(pass_a_user(w, words, sig, sc["lead_in_s"]))
+        est += llm.estimate(scfg, model, sum(len(system) + len(pass_a_user(w, words, sig, sc["lead_in_s"]))
                                             for w in windows) / 4,
                             out_tokens(model, sc["effort_a"], "a") * len(windows))
         jobs.append((sdir, scfg, prompts, windows, words, sig, len(want) - len(windows)))

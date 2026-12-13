@@ -509,7 +509,13 @@ def discord_preview(r: dict, dc: dict) -> tuple[Path, bool]:
         video = budget_kbit / span - audio
     video = min(video, dc["max_video_kbps"])
     excerpt = span < duration - 1
-    if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime and dst.stat().st_size <= limit:
+    side = dst.with_suffix(".span")   # how much of it the cached preview holds: settings change
+    try:
+        same_span = side.read_text(encoding="utf-8").strip() == f"{span:.2f}"
+    except OSError:
+        same_span = False
+    if (same_span and dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime
+            and dst.stat().st_size <= limit):
         return dst, excerpt
     tmp = dst.with_name(dst.stem + ".tmp.mp4")
     media.drop_output_link(tmp, dst.parent.name)
@@ -524,6 +530,7 @@ def discord_preview(r: dict, dc: dict) -> tuple[Path, bool]:
                         "-movflags", "+faststart", str(tmp)], check=True)
         if tmp.stat().st_size <= limit:
             tmp.replace(dst)
+            side.write_text(f"{span:.2f}", encoding="utf-8")
             return dst, excerpt
         video *= 0.8
     raise ClipperError(f"{r['key']}: preview still over {dc['max_upload_mb']} MB")
@@ -714,9 +721,10 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
     todo = [r for r in rows if cards and (not want or r["key"] in want or r["key"].split("_")[0] in want)]
     api = Rest(cfg)
     dpath = sdir / "discord.json"
-    dstate = jsonstate.read(dpath, {})
-    thread_id, thread = stream_thread(api, cfg, sdir, dstate, rows)
-    save_state(dpath, dstate)
+    with jsonstate.locked(dpath):   # two first posts at once (the worker, a retake) make one thread
+        dstate = jsonstate.read(dpath, {})
+        thread_id, thread = stream_thread(api, cfg, sdir, dstate, rows)
+        save_state(dpath, dstate)
     posted, first, shorts = 0, "", []
     for r in todo:
         prev = dstate["messages"].get(r["key"])
@@ -733,13 +741,19 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
         if note:
             content = note + (f"\n{content}" if content else "")
         files = [file] + ([r["thumbnail"]] if r["thumbnail"] else [])
-        msg = api("POST", f"/channels/{thread_id}/messages",
-                  {"content": content, "embeds": [embed], "components": components,
-                   "attachments": [{"id": i, "filename": f.name} for i, f in enumerate(files)]},
-                  files=files)
-        dstate["messages"][r["key"]] = {"id": msg["id"], "revision": r["revision"],
-                                        "thumb": r["thumb_mtime"]}
-        save_state(dpath, dstate, r["key"])
+        with jsonstate.locked(dpath):
+            # another post of this revision (the worker and a retake at once) may have gone first
+            done = (jsonstate.read(dpath, {}).get("messages") or {}).get(r["key"]) or {}
+            if done.get("revision") == r["revision"] and not force:
+                dstate["messages"][r["key"]] = done
+                continue
+            msg = api("POST", f"/channels/{thread_id}/messages",
+                      {"content": content, "embeds": [embed], "components": components,
+                       "attachments": [{"id": i, "filename": f.name} for i, f in enumerate(files)]},
+                      files=files)
+            dstate["messages"][r["key"]] = {"id": msg["id"], "revision": r["revision"],
+                                            "thumb": r["thumb_mtime"]}
+            save_state(dpath, dstate, r["key"])
         posted += 1
         first, shorts = first or msg["id"], [*shorts, r["short"]]
         print(f"discord {r['short']}: {file.stat().st_size / 1e6:.1f} MB"

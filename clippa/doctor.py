@@ -75,6 +75,8 @@ def report(results: list[tuple[str, str, str, str]]) -> dict[str, int]:
 def encoder_works(codec: str) -> tuple[bool, str]:
     """Test-encode a fraction of a second of black with this ffmpeg encoder."""
     vf = ["-vf", "format=nv12"] if codec == "h264_qsv" else []
+    if codec == "h264_vaapi":   # as cut.encode_args gives it: the frames go up to the device
+        vf = ["-vaapi_device", "/dev/dri/renderD128", "-vf", "format=nv12,hwupload"]
     r = run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
              "color=c=black:s=320x240:d=0.2", *vf, "-c:v", codec, "-f", "null", "-"])
     return r.returncode == 0, r.stderr.strip()
@@ -1585,7 +1587,7 @@ def check_agent(cfg: dict) -> None:
     from . import agent as agent_mod
 
     hint = wiki.page("Agent-on-the-NAS")
-    resolved = None
+    resolved = audit = None
     try:
         resolved = agent_mod.resolve(cfg, "checkup")
         audit = agent_mod.resolve(cfg, "audit")
@@ -1601,7 +1603,7 @@ def check_agent(cfg: dict) -> None:
         if os.environ.get(env, "").strip():
             fail("agent", f"{env} is set in the environment",
                  "deploy/agent keeps API keys in files, not the environment; " + hint)
-    if _needs_openrouter_file(cfg, resolved):
+    if _needs_openrouter_file(cfg, resolved) or (audit and _needs_openrouter_file(cfg, audit)):
         found = openrouter_key_file(cfg)
         if not found:
             fail("agent", "OpenRouter key file is missing or empty",

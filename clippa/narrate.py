@@ -149,7 +149,8 @@ def voice(take: Path, nc: dict, voice_id: str = "", out: Path | None = None) -> 
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file", "-i", str(take),
                             "-protocol_whitelist", "file", "-i", str(voiced),
                             "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                            "-shortest", "-movflags", "+faststart", str(out)], check=True)
+                            # a voice a little shorter is padded with silence: the picture runs whole
+                            "-af", "apad", "-shortest", "-movflags", "+faststart", str(out)], check=True)
         else:
             save(data, fmt, out)
     print(f"{out}  ({dur:.1f} s, voice {voice_id})")
