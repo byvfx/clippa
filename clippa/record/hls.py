@@ -58,7 +58,7 @@ def parse_media(text: str, base: str) -> tuple[list[Segment], bool, float]:
         elif line.startswith("#EXTINF:"):
             d, _, title = line[8:].partition(",")
             dur = float(d)
-        elif line.startswith("#EXT-X-DISCONTINUITY"):
+        elif line.strip() == "#EXT-X-DISCONTINUITY":  # not #EXT-X-DISCONTINUITY-SEQUENCE:<n>
             disc = True
         elif line.startswith("#EXT-X-TARGETDURATION:"):
             target = float(line.split(":", 1)[1])

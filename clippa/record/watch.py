@@ -72,7 +72,7 @@ class Watcher:
                 continue
             if st.status == "finalizing" or st.channel not in slugs or st.channel in self.recs:
                 log.info("%s: unfinished (%s), finalizing", st.stream_id, st.status)
-                self._finalize_async(d)
+                self._finalize_async(d, next((c for c in self.channels if c["slug"] == st.channel), None))
                 continue
             c = next(c for c in self.channels if c["slug"] == st.channel)
             self.recs[st.channel] = Recording(d, st, self.cfg, self.alert, c)
@@ -80,10 +80,14 @@ class Watcher:
             st.status = "paused"
             log.info("%s: adopted unfinished recording of %s", st.stream_id, st.channel)
 
-    def _finalize_async(self, d: Path) -> None:
+    def _finalize_async(self, d: Path, rc: dict | None = None) -> None:
+        """rc: the channel's own [record] (channel_list: its overrides over the section), so a
+        channel's container, keep_parts, on_finish... apply to its finalize too."""
+        cfg = {**self.cfg, "record": rc} if rc else self.cfg
+
         def run():
             try:
-                finalize(d, self.cfg, self.alert)
+                finalize(d, cfg, self.alert)
             except Exception as e:
                 log.exception("finalize %s", d.name)
                 self.alert(f"{d.name}: finalize failed: {e!r} (retry: clippa record "
@@ -200,7 +204,7 @@ class Watcher:
         rec = self.recs.pop(slug)
         self.paused_at.pop(slug, None)
         self.started_at.pop(slug, None)
-        self._finalize_async(rec.d)
+        self._finalize_async(rec.d, rec.rc)
 
     def heartbeat(self) -> None:
         hb = self.root / ".record"
