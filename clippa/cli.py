@@ -956,8 +956,10 @@ def cmd_review(cfg: dict, args: argparse.Namespace) -> None:
 
         d = stream_dir(cfg, args.stream)
         if args.dry_run:
-            n, usd = review_check.estimate(d, cfg, keys=args.items, force=args.force)
-            print(f"{n} vision calls, about ${usd:.2f}" + ("" if n else " (nothing to look at again)"))
+            # --no-vision: the run makes no vision calls
+            n, usd = (0, 0.0) if args.no_vision else review_check.estimate(d, cfg, keys=args.items, force=args.force)
+            print(f"{n} vision calls, about ${usd:.2f}"
+                  + ("" if n else " (--no-vision)" if args.no_vision else " (nothing to look at again)"))
             return
         if args.json:
             with to_stderr():
@@ -1361,7 +1363,8 @@ def cmd_alert(cfg: dict, args: argparse.Namespace) -> None:
     from . import alerts, digest
 
     if args.what == "test":
-        alerts.send(cfg, "test", "Test from `clippa alert test`: Clippa's DMs reach you.")
+        if not alerts.send(cfg, "test", "Test from `clippa alert test`: Clippa's DMs reach you."):
+            raise ClipperError(f"alert test: couldn't write to {alerts.outbox(cfg)} (the log says why)")
         print(f"queued in {alerts.outbox(cfg)}; the bot DMs it within a minute "
               f"(not during quiet hours {cfg['notify']['quiet_hours'] or 'none'})")
     elif args.what == "send":
@@ -1375,7 +1378,8 @@ def cmd_alert(cfg: dict, args: argparse.Namespace) -> None:
         if len(text) > 1900:
             print(f"note: {len(text)} characters; Discord takes 1900, the rest is cut", file=sys.stderr)
             text = text[:1899].rstrip() + "…"
-        alerts.send(cfg, args.kind, text, key=f"{args.kind}-send:{time.time_ns()}")
+        if not alerts.send(cfg, args.kind, text, key=f"{args.kind}-send:{time.time_ns()}"):
+            raise ClipperError(f"alert send: couldn't write to {alerts.outbox(cfg)} (the log says why)")
         on = args.kind in cfg["notify"]["kinds"] or args.kind == "test"
         print("queued; the bot DMs it within a minute (not during quiet hours)" if on
               else f"queued, but [notify] kinds has no {args.kind!r}: the bot won't send it")
@@ -1383,7 +1387,8 @@ def cmd_alert(cfg: dict, args: argparse.Namespace) -> None:
         text = digest.text(cfg)
         print(text)
         if args.send:
-            alerts.send(cfg, "digest", text, key=f"digest-now:{time.time():.0f}")
+            if not alerts.send(cfg, "digest", text, key=f"digest-now:{time.time():.0f}"):
+                raise ClipperError(f"alert digest: couldn't write to {alerts.outbox(cfg)} (the log says why)")
             print("\nqueued; the bot DMs it within a minute")
 
 

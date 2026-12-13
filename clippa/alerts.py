@@ -98,7 +98,7 @@ class Alerts:
         try:
             if self.webhook:
                 # A webhook post, as sent here, is content only: no side color and no buttons.
-                requests.post(self.webhook, json={"content": body[:1900]}, timeout=20)
+                requests.post(self.webhook, json={"content": body[:1900]}, timeout=20).raise_for_status()
             elif self.channel:
                 from . import notify
 

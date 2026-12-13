@@ -550,7 +550,7 @@ SHOWS = catalog.ShowNames({"kino": frozenset({"kino", "kinocasino"}), "c404": fr
 @pytest.mark.parametrize("text,want", [
     ("approve all comps", ("bulk", {"verb": "approve", "kind": "compilation"})),
     ("approve comps", ("bulk", {"verb": "approve", "kind": "compilation"})),
-    ("Approve all the shorts waiting", ("bulk", {"verb": "approve", "kind": "short"})),
+    ("Approve all the shorts waiting", ("bulk", {"verb": "approve", "kind": "short", "pending": True})),
     ("hold every segment from kino 11-14", ("bulk", {"verb": "hold", "kind": "segment", "stream": "kino 11-14"})),
     ("approve all comps from the start", None),   # not a show: the model's turn
     ("release all comps on kick-131151926", ("bulk", {"verb": "release", "kind": "compilation",

@@ -85,7 +85,9 @@ BLINDS_POST_S = 300  # ...and asks about the blinds `clippa blinds check` (a ser
 
 
 class UserError(Exception):
-    pass
+    def __init__(self, msg: str, partly_done: bool = False):
+        super().__init__(msg)
+        self.partly_done = partly_done   # actions.PartlyDone: something did change
 
 
 def plan_question(cfg: dict, ref: str) -> str:
@@ -123,6 +125,11 @@ def _dm_kwargs(message) -> dict:
     return kwargs or {"content": ""}
 
 
+def refused_for_good(status: int) -> bool:
+    """A Discord HTTP status that a resend won't change: a 4xx but 429 (rate limited)."""
+    return 400 <= status < 500 and status != 429
+
+
 def chunks(lines: list[str], size: int = 3900) -> list[str]:
     out, cur = [], ""
     for line in lines:
@@ -131,6 +138,21 @@ def chunks(lines: list[str], size: int = 3900) -> list[str]:
             cur = ""
         cur += line + "\n"
     return out + ([cur] if cur else [])
+
+
+def message_groups(pages: list[str], total: int = 5800, most: int = 10) -> list[list[str]]:
+    """Pages grouped into messages Discord takes: at most 10 embeds in one, and 6000 characters
+    for all of their text together (5800 here, room for a title)."""
+    groups: list[list[str]] = []
+    cur: list[str] = []
+    n = 0
+    for p in pages:
+        if cur and (len(cur) == most or n + len(p) > total):
+            groups.append(cur)
+            cur, n = [], 0
+        cur.append(p)
+        n += len(p)
+    return groups + ([cur] if cur else [])
 
 
 class CardButton(discord.ui.DynamicItem[discord.ui.Button],
@@ -509,7 +531,14 @@ class Bot(discord.Client):
                 if msgs:
                     user = self.get_user(uid) or await self.fetch_user(uid)
                     for m in msgs:
-                        await user.send(**_dm_kwargs(m))
+                        try:
+                            await user.send(**_dm_kwargs(m))
+                        except discord.HTTPException as e:
+                            if not refused_for_good(e.status):   # 429, 5xx: the whole batch next pass
+                                raise
+                            # Discord won't ever take this one: drop it, or the ones sent before
+                            # it go out again every minute
+                            log.warning(f"notify: Discord refused a DM ({e.status} {e.text}); dropped: {str(m)[:200]}")
                     log.info(f"notify: sent {len(files)} notification(s) in {len(msgs)} DM(s)")
                 if files:  # sent, or skipped (kind off, cooldown): either way handled
                     await asyncio.to_thread(alerts.done, self.cfg, files, st)
@@ -665,7 +694,7 @@ class Bot(discord.Client):
                 with contextlib.redirect_stdout(out):
                     return fn(*args, **kwargs)
             except (ClipperError, SystemExit) as e:
-                raise UserError(str(e)) from None
+                raise UserError(str(e), isinstance(e, actions.PartlyDone)) from None
             finally:
                 if out.getvalue().strip():
                     log.info(out.getvalue().rstrip())
@@ -690,7 +719,7 @@ class Bot(discord.Client):
         if action == "retitle":
             try:
                 item = actions.resolve(self.cfg, ref)
-                row = actions.describe(self.cfg, item.stream_dir)[item.key]
+                row = actions.describe(self.cfg, item.stream_dir, links=False)[item.key]   # files only: 3 s to open the form
             except (ClipperError, KeyError) as e:
                 await interaction.response.send_message(f"Can't edit {ref}: {e}", ephemeral=True)
                 return
@@ -701,11 +730,11 @@ class Bot(discord.Client):
             if action in ("pin", "thumbtext", "rtfix"):
                 try:
                     item = actions.resolve(self.cfg, ref)
-                    row = actions.describe(self.cfg, item.stream_dir)[item.key]
+                    row = actions.describe(self.cfg, item.stream_dir, links=False)[item.key]   # no Kitsu read
                     default = row[{"pin": "publish_at", "thumbtext": "thumb_text", "rtfix": "comment"}[action]]
                 except (ClipperError, KeyError):
                     pass
-            await interaction.response.send_modal(Form(self, action, ref, default[:100],
+            await interaction.response.send_modal(Form(self, action, ref, default,   # Form cuts it to the field's length
                                                        plan_question(self.cfg, ref) if action == "rtanswer" else ""))
             return
         await interaction.response.defer()
@@ -740,8 +769,9 @@ class Bot(discord.Client):
             action = "changes"
         try:
             row, note = await self.blocking(self.do, action, ref, text, who)
-        except UserError as e:
-            await interaction.followup.send(f"Nothing changed: {e}", ephemeral=True)
+        except UserError as e:   # #10: a YouTube rename that went through isn't "nothing changed"
+            await interaction.followup.send(f"{'Only partly done' if e.partly_done else 'Nothing changed'}: {e}",
+                                            ephemeral=True)
             return
         if row.get("unreviewed"):
             await interaction.followup.send(note, ephemeral=True)
@@ -873,12 +903,11 @@ def register_commands(bot: Bot) -> None:  # noqa: C901
         lines = [f"`{r['short']}` {length(r['duration_s'])} "
                  f"[{r['title'][:80]}]({r['kitsu_url']}) · {actions.decision_text(r)}"
                  for r in rows]
-        pages = chunks(lines)
-        for i in range(0, len(pages), 10):
+        for i, group in enumerate(message_groups(chunks(lines))):
             await interaction.followup.send(embeds=[
                 discord.Embed(title=f"{len(rows)} items" if i + j == 0 else None,
                               description=p, color=notify.COLORS["accent"])
-                for j, p in enumerate(pages[i:i + 10])])
+                for j, p in enumerate(group)])
 
     @tree.command(description="Show one item's card and buttons")
     @app_commands.describe(item="e.g. c03 or kick-131151926/s02", preview="attach the preview video")
@@ -913,10 +942,10 @@ def register_commands(bot: Bot) -> None:  # noqa: C901
                  f"{e['kind']} · {e['title'][:80]}"
                  + (" · uploaded" if e.get("status") == "uploaded" else "")
                  + (" · pinned" if e.get("source") == "pinned" else "") for e in entries]
-        pages = chunks(lines or ["Nothing scheduled."])
-        await interaction.followup.send(embeds=[
-            discord.Embed(title=f"Next {days} days ({cfg['schedule']['timezone']})" if i == 0 else None,
-                          description=p, color=notify.COLORS["accent"]) for i, p in enumerate(pages[:10])])
+        for i, group in enumerate(message_groups(chunks(lines or ["Nothing scheduled."]))):
+            await interaction.followup.send(embeds=[
+                discord.Embed(title=f"Next {days} days ({cfg['schedule']['timezone']})" if i + j == 0 else None,
+                              description=p, color=notify.COLORS["accent"]) for j, p in enumerate(group)])
 
     @tree.command(description="Post a stream's review cards to the review channel")
     @app_commands.describe(stream="stream id", force="repost items already posted")

@@ -51,6 +51,11 @@ from .timefmt import length
 OPEN = ("pending", "changes_requested")  # decisions still waiting on you
 
 
+class PartlyDone(ClipperError):
+    """Part of the action went through (a video renamed on YouTube) before the rest failed: the
+    message says what did happen, so it isn't shown as "Nothing changed"."""
+
+
 @dataclass
 class Item:
     stream_dir: Path
@@ -351,7 +356,7 @@ def edit_meta(cfg: dict, item: Item, values: dict[str, str], who: str = "",
         _columns(cfg, item, values, "; ".join(notes) + _by(who))
     except Exception as e:
         if live:   # re-raised as one line that says what did happen: the public part
-            raise ClipperError(f"renamed on YouTube ({live.get('url')}), but Kitsu's columns didn't change: {e}") from e
+            raise PartlyDone(f"renamed on YouTube ({live.get('url')}), but Kitsu's columns didn't change: {e}") from e
         raise
     return refresh(cfg, item)
 

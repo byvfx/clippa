@@ -291,6 +291,17 @@ def _stream_words(words: list[str], shows: catalog.ShowNames) -> tuple[str, int]
     return "from " + " ".join(named), n
 
 
+def _plainly_stream(words: list[str], n: int) -> bool:
+    """Whether the stream words _stream_words took (the first n) name a stream rather than start
+    a note: the whole rest ("approve s02 from the kino one"), or with a day in them ("reject s02
+    from kino 11-14 too long"). "reject s02 from kino it drags" keeps its words as the note.
+    A title or cover text never loses its words to this ("retitle c03 From Kino With Love")."""
+    if n >= len(words):
+        return True
+    low = [w.lower().strip(".,;:!?()'\"") for w in words[1:n]]
+    return any(catalog.DAY.fullmatch(w) or w in catalog.REL_DAYS or w == "night" for w in low)
+
+
 def _verb(t: str, low: str, now: datetime, shows: catalog.ShowNames) -> tuple[str, dict] | None:
     for words in sorted(VERBS, key=len, reverse=True):
         if not low.startswith(words + " "):
@@ -303,7 +314,8 @@ def _verb(t: str, low: str, now: datetime, shows: catalog.ShowNames) -> tuple[st
         s = None if stream or "/" in m.group(1) else STREAM_IN.search(rest)
         if s:   # "approve s02 from kick-131151926": the stream, not a note
             stream, rest = s.group(1), (rest[:s.start()] + " " + rest[s.end():]).strip()
-        elif not stream and "/" not in m.group(1) and (n := _stream_words(rest.split(), shows)):
+        elif not stream and "/" not in m.group(1) and rest_name not in ("title", "text") \
+                and (n := _stream_words(rest.split(), shows)) and _plainly_stream(rest.split(), n[1]):
             stream, rest = n[0], " ".join(rest.split()[n[1]:])   # "from kino 11-14", "from last night"
         if REF_WORD.search(rest) and words not in ("reject", "retake", "changes", "retitle", "cover text",
                                                    "cover words", "change plan", "change the plan for"):
@@ -379,8 +391,9 @@ def _bulk(t: str, shows: catalog.ShowNames) -> tuple[str, dict] | None:
     if not refs and i < len(low) and low[i] in KIND_OF:
         kind, plural = KIND_OF[low[i]], low[i].endswith("s")
         i += 1
+    pending = False   # "hold all pending": only items still waiting on a decision
     while i < len(low) and low[i] in ("waiting", "pending", "left", "open"):
-        i += 1
+        pending, i = True, i + 1
     stream = ""
     if i < len(low) and re.fullmatch(STREAM_ID, low[i], re.IGNORECASE):
         stream, i = words[i].rstrip(".!?,"), i + 1
@@ -390,7 +403,10 @@ def _bulk(t: str, shows: catalog.ShowNames) -> tuple[str, dict] | None:
             return None   # "from the start", "from memory": not a stream we know; the model's turn
         stream, i = n[0].removeprefix("from "), i + n[1]
     left = re.sub(r"\b(?:pls|please|plz|thx|thanks|for me|now)\b", "", " ".join(words[i:])).strip(" ,.!")
-    return _bulk_args(verb, refs, kind, every or plural, stream, left)
+    got = _bulk_args(verb, refs, kind, every or plural, stream, left)
+    if got and pending:
+        got[1]["pending"] = True
+    return got
 
 
 def _bulk_args(verb: str, refs: list[str], kind: str, many: bool, stream: str, left: str) -> tuple[str, dict] | None:
@@ -488,8 +504,9 @@ _BUDGET = {"day": "", "spent": 0.0, "held": 0.0}
 _BUDGET_LOCK = threading.Lock()
 
 
-def _reserve(cfg: dict, usd: float) -> bool:
-    """Hold usd of today's budget for a call; False when it doesn't fit."""
+def _reserve(cfg: dict, usd: float) -> str:
+    """Hold usd of today's budget for a call: the UTC day it is held on (for _settle), or "" when
+    it doesn't fit."""
     cap = cfg["chat"]["daily_usd"]
     ledger = sum(catalog.spend_today(cfg, "chat").values()) if cap else 0.0
     with _BUDGET_LOCK:
@@ -498,14 +515,17 @@ def _reserve(cfg: dict, usd: float) -> bool:
             _BUDGET.update(day=day, spent=0.0, held=0.0)
         used = max(ledger, _BUDGET["spent"]) + _BUDGET["held"]
         if cap and (used >= cap or used + usd > cap):   # >=: a model with no price estimates $0
-            return False
+            return ""
         _BUDGET["held"] += usd
-        return True
+        return day
 
 
-def _settle(held: float, usd: float) -> None:
-    """A call ended (or failed): its hold goes, what it cost stays."""
+def _settle(held: float, usd: float, day: str | None = None) -> None:
+    """A call ended (or failed): its hold goes, what it cost stays. day: the one _reserve held it
+    on; a call that ran past UTC midnight leaves the new day's numbers alone (the ledger has it)."""
     with _BUDGET_LOCK:
+        if day is not None and day != _BUDGET["day"]:
+            return
         _BUDGET["held"] = max(0.0, _BUDGET["held"] - held)
         _BUDGET["spent"] += usd
 
@@ -521,14 +541,15 @@ def ask_model(cfg: dict, chat: dict, topic: dict) -> tuple[str, dict | None, flo
     system, turns = system_prompt(cfg, now), history(chat, topic, cfg["chat"]["history"])
     size = tokens(system + json.dumps(tools) + json.dumps(turns))
     held = estimate(cfg, cfg["chat"]["model"], size, 1024)   # the most this call can cost
-    if not _reserve(cfg, held):
+    day = _reserve(cfg, held)
+    if not day:
         return (f"I've used today's ${cfg['chat']['daily_usd']:.2f} of thinking ([chat] daily_usd); "
                 "the commands still work: /help."), None, 0.0
     client = LLM(cfg, label="chat")
     try:
         out, meta = client.tool_call(cfg["chat"]["model"], system, turns, tools, cfg["chat"]["effort"])
     finally:
-        _settle(held, client.cost)
+        _settle(held, client.cost, day)
     if meta.get("refusal") is not None:
         return "I can't help with that one.", None, client.cost
     return out["text"], out["tool"], client.cost
@@ -693,14 +714,18 @@ def handle(cfg: dict, text: str) -> dict:
         return view(chat, since)
 
 
-def late(chat: dict, topic: dict, said: str, pick: dict | None, usd: float) -> dict:
-    """An answer that came back after its topic ended (a /new, /bye or /clear meanwhile): it
-    stays in that topic with its cost (the receipt too), and a pick becomes no card at all."""
+def late(chat: dict, topic: dict, said: str, pick: dict | None, usd: float) -> dict | None:
+    """An answer that came back after its topic ended (a /new or /bye meanwhile): it stays in
+    that topic with its cost (the receipt too), and a pick becomes no card at all. After a /clear
+    the topic is gone from the chat (archived): the answer is dropped, not put back in the new one
+    (its cost is in the ledger)."""
+    t = next((x for x in chat["topics"] if x["id"] == topic["id"]), None)
+    if t is None:
+        return None
     text = said or ("I had a card ready, but" if pick else "I had an answer, but")
     m = _post(chat, "clippa", f"{text} (that topic ended before I answered: ask again)",
               topic=topic["id"], usd=usd)
-    t = next((x for x in chat["topics"] if x["id"] == topic["id"]), None)
-    if t and t.get("receipt"):
+    if t.get("receipt"):
         t["receipt"]["usd"] = round(t["receipt"]["usd"] + usd, 4)
     return m
 
