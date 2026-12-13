@@ -149,18 +149,21 @@ def release_window(cfg: dict, sdir: Path, meta: dict) -> tuple[datetime, datetim
                       if ssc["stale_days"] and not asap else None)
 
 
+OLD_SOUND = "a part is on YouTube with the old sound (approve it again in Kitsu to upload it as it is)"
+
+
 def music_hold(cfg: dict, e: dict) -> str:
     """Why a scheduled entry mustn't upload now for its music, or "": a music fix saved and not
     cut yet, or a known song left in ([music] block_upload). Checked again just before the
     upload (#396): a plan made earlier, or kept when a replan failed, may predate either."""
     from .config import for_stream
     from .music import held_songs
-    from .retake import music_held
+    from .retake import music_held, old_sound
 
     sdir = cfg["paths"]["streams"] / e["stream"]
     key = split_key(e["key"])[1]
     if key in music_held(sdir):
-        return "a music fix not cut yet"
+        return OLD_SOUND if key in old_sound(sdir) else "a music fix not cut yet"
     return held_songs(sdir, for_stream(cfg, sdir)["music"], {key: video(cfg, e)}).get(key, "")
 
 
@@ -196,9 +199,10 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         comps_of = compilations_of(sdir.name, seg_data)
         approved_segments = set()
         from .music import held_songs
-        from .retake import music_held
+        from .retake import music_held, old_sound
 
         held = music_held(sdir)   # #396: a music fix saved in the war room, not cut yet
+        stale = old_sound(sdir)   # ...or one that couldn't cut a compilation again
         mc = for_stream(cfg, sdir)["music"]
         # #396 step 6: a known song left in, not cleared ([music] block_upload)
         songs = held_songs(sdir, mc, {key: sdir / r["file"].replace("\\", "/") for key, r in review.items()
@@ -223,7 +227,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
             elif truthy(fields.get("Hold")):
                 skipped.append({"key": item["key"], "reason": "hold"})
             elif key in held:
-                skipped.append({"key": item["key"], "reason": "a music fix not cut yet"})
+                skipped.append({"key": item["key"], "reason": OLD_SOUND if key in stale else "a music fix not cut yet"})
             elif key in songs:
                 skipped.append({"key": item["key"], "reason": songs[key]})
             else:

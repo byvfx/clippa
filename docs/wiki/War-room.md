@@ -232,7 +232,9 @@ stems first, and reads the stream's picked audio again if the picks changed sinc
 "[clippa] Retake applied: muted 1:40-2:10 ... (was erase)" note, and on the Retakes tab. Until
 then `clippa schedule` leaves those videos out ("a music fix not cut yet"), even approved ones, so
 none goes up with the old sound. A compilation is joined again from its segments' new files; one
-whose segment over the stretch is up already stays as it is. A video that's on YouTube already
+whose segment over the stretch is up already stays as it is, and the schedule holds it ("a part is
+on YouTube with the old sound") until you approve it again in Kitsu (set it to another status and
+back): then it goes up as it is, and Studio's Erase song can fix it there. A video that's on YouTube already
 can't be cut again: its rows link to its claims in Studio, where Erase song keeps the link and views.
 
 Music that isn't a known song and that the check left in also offers **Keep, I listened**: it stays

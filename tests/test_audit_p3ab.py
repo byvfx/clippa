@@ -172,6 +172,7 @@ def x_post(tmp_path, monkeypatch):
     monkeypatch.setattr(xpost, "fit", lambda v, d, h: v)
     monkeypatch.setattr(xpost, "upload_video", lambda paths, v: "m1")
     monkeypatch.setattr(xpost, "claim", lambda cfg, key: "")
+    monkeypatch.setattr(xpost, "mark_step", lambda *a: None)   # with claim: no schedule.json here
     monkeypatch.setattr(xpost, "call", lambda *a, **kw: post_call["fn"]())
     monkeypatch.setattr(xpost.costs, "record", lambda *a, **kw: None)
     cfg = {"paths": {"streams": tmp_path, "costs": None},
@@ -400,6 +401,10 @@ def test_a_refused_pass_b_writes_no_score_and_keeps_pass_a(defaults, tmp_path, m
         scoring._finish(tmp_path, defaults, {}, _Prompts(), _Claude(), [], [], [{"id": "w01", "status": "kept"}],
                         ckpt, 0.0)
     assert ckpt.exists() and not (tmp_path / "candidates.json").exists()
+    # refused again: scored with no picks, not raised for the worker to retry at a cost
+    scoring._finish(tmp_path, defaults, {}, _Prompts(), _Claude(), [], [], [{"id": "w01", "status": "kept"}],
+                    ckpt, 0.0)
+    assert jsonstate.read(tmp_path / "candidates.json")["pass_b"]["status"] == "refused"
 
 
 def test_a_resumed_score_keeps_what_it_asked_again_and_what_it_paid(defaults, tmp_path, monkeypatch):   # #79, #80

@@ -31,7 +31,8 @@ hot); with [x] after_youtube it does, and asks YouTube that each Short is really
 "host(s)". A post call that times out or loses its connection is recorded "unknown" and never
 retried: X may have created it, so check x.com by hand, then `clippa x --mark <key> posted[:url]|failed`
 (a weekly issue's post: `--mark weekly/<day> posted:<url>|failed`). A claim left "posting" by a
-run that died is tried again once it is CLAIM_S old.
+run that died is tried again once it is CLAIM_S old, unless it had reached the post call (step
+"tweet"): that one is "unknown" too.
 Settings are the Short's show's ([shows.<key>.x]); the allowance is the account's.
 A failed post makes the command exit non-zero, so the bot DMs it.
 
@@ -308,6 +309,8 @@ def active(x: dict, now: datetime) -> datetime | None:
         return datetime.fromisoformat(x["posted_at"])
     if x.get("status") == "posting":
         at = datetime.fromisoformat(x["claimed_at"])
+        if x.get("step") == "tweet":   # it reached the post call: X may have the post, never retried
+            return at
         return at if (now - at).total_seconds() < CLAIM_S else None
     if x.get("status") == "unknown":  # a timed-out post: X may have it, so it keeps its place
         return datetime.fromisoformat(x["failed_at"])
@@ -433,14 +436,24 @@ def claim(cfg: dict, key: str) -> str:
         x = x_of(e)
         if x.get("status") == "posted":
             return f"already on X ({x['url']})"
-        if x.get("status") == "unknown":
-            return "a post call timed out: check x.com by hand, then clippa x --mark <key> posted|failed"
+        if lost(x, now):
+            return "a post call got no answer: check x.com by hand, then clippa x --mark <key> posted|failed"
         if active(x, now):
             return "being posted by another run"
         if used_last_24h(cfg, sched, now) >= cfg["x"]["max_per_24h"]:
             return f"not posted, {cfg['x']['max_per_24h']} posts in the last 24 h ([x] max_per_24h)"
-        e.setdefault("platforms", {})["x"] = {**x, "status": "posting", "claimed_at": now.isoformat(timespec="seconds")}
+        e.setdefault("platforms", {})["x"] = {**{k: v for k, v in x.items() if k != "step"}, "status": "posting",
+                                              "claimed_at": now.isoformat(timespec="seconds")}
     return ""
+
+
+def mark_step(cfg: dict, key: str, step: str, media_id: str) -> None:
+    """Note on this run's claim how far it got (the claim itself stays)."""
+    with jsonstate.update(cfg["paths"]["schedule"]) as sched:
+        for e in sched["entries"] + sched.get("unscheduled", []):
+            x = x_of(e)
+            if e["key"] == key and x.get("status") == "posting":
+                e["platforms"]["x"] = {**x, "step": step, "media_id": media_id}
 
 
 def post(cfg: dict, items: list[str], stream: str | None = None, dry_run: bool = False) -> None:
@@ -482,6 +495,9 @@ def post(cfg: dict, items: list[str], stream: str | None = None, dry_run: bool =
         try:
             sendable = fit(video, paths["streams"] / e["stream"], xc["max_height"])
             mid = upload_video(paths, sendable)
+            # From here X may create the post: a run that dies before the answer is written
+            # leaves a claim at this step, which is never retried (lost), only checked by hand.
+            mark_step(cfg, e["key"], "tweet", mid)
             try:
                 pid = call(paths, "POST", "/tweets", json={"text": text, "media": {"media_ids": [mid]}})["data"]["id"]
             except requests.RequestException as ex:
@@ -698,6 +714,18 @@ def auto(cfg: dict, dry_run: bool = False) -> None:
         post(cfg, picked, dry_run=dry_run)
 
 
+def lost(x: dict, now: datetime | None = None) -> bool:
+    """X may have this post and nobody knows: a post call with no answer ("unknown"), or a run
+    that died in the post call (a claim at step "tweet" older than CLAIM_S). Never retried:
+    check x.com, then `clippa x --mark`."""
+    if x.get("status") == "unknown":
+        return True
+    if x.get("status") == "posting" and x.get("step") == "tweet":
+        at = datetime.fromisoformat(x["claimed_at"])
+        return ((now or datetime.now(UTC)) - at).total_seconds() >= CLAIM_S
+    return False
+
+
 def status(cfg: dict, stream: str | None = None) -> None:
     sched = rumble.load_schedule(cfg)
     rows = [e for e in sched["entries"] + sched.get("unscheduled", [])
@@ -705,7 +733,9 @@ def status(cfg: dict, stream: str | None = None) -> None:
     for e in rows:
         x = x_of(e)
         when = (x.get("posted_at") or x.get("failed_at") or "")[:16]
-        print(f"  {when}  {x['status']:<6} {e['key']:<34} {x.get('url') or x.get('error', '')[:80]}")
+        shown = "unknown" if lost(x) else x["status"]
+        why = x.get("url") or x.get("error", "")[:80] or ("the run died in the post call: check x.com" if lost(x) else "")
+        print(f"  {when}  {shown:<6} {e['key']:<34} {why}")
     print(f"{len(rows)} on X; {used_last_24h(cfg, sched)} posted in the last 24 h (max {cfg['x']['max_per_24h']})")
     if not stream:
         n = len(due(sched, xc_of(cfg), aired=aired_of(cfg), approved=approved_of(cfg)))

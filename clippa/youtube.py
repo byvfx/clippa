@@ -360,6 +360,9 @@ def note_links(sched_path: Path, key: str, links: str) -> None:
     mark(sched_path, key, source_links=links)
 
 
+SNIPPET_TRIES = 3   # a write's tries under snippet_lock: sleeps of 5 + 10 s, well inside its stale age
+
+
 def snippet_lock(cfg: dict):
     """Held around a snippet's read and write-back (a retitle, a link backfill): each sends
     the whole snippet back, so one landing between the other's two calls would undo it."""
@@ -923,7 +926,8 @@ def retitle(cfg: dict, key: str, text: str, yt=None) -> dict:
                            "the rest is kept for uploads): try tomorrow")
     yt = yt or service(cfg["paths"])
     with snippet_lock(cfg):  # a link backfill mustn't land between the read and the write
-        found = execute_with_retry(yt.videos().list(part="snippet", id=e["video_id"])).get("items", [])
+        # few retries while it's held: past the lock's stale age (120 s) a backfill could take it
+        found = execute_with_retry(yt.videos().list(part="snippet", id=e["video_id"]), tries=2).get("items", [])
         if not found:
             mark(sched_path, key, gone_at=datetime.now(UTC).isoformat(timespec="seconds"))
             raise ClipperError(f"{e.get('url') or key} isn't on YouTube any more")
@@ -931,7 +935,7 @@ def retitle(cfg: dict, key: str, text: str, yt=None) -> dict:
         if sn.get("title") != title:   # already that on YouTube: the 50-unit write isn't needed
             body = {k: sn[k] for k in SNIPPET_KEEP if k in sn} | {"title": title}
             # Each try is counted (50 units): no more retries than the spare quota pays for.
-            tries = max(1, min(6, spare(cfg) // 50))
+            tries = max(1, min(SNIPPET_TRIES, spare(cfg) // 50))
             execute_with_retry(yt.videos().update(part="snippet", body={"id": e["video_id"], "snippet": body}),
                                tries=tries)
     done = {"title": " ".join(text.split()), "youtube_title": title,

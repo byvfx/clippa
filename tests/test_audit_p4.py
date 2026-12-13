@@ -209,7 +209,7 @@ def test_a_retitle_retries_only_what_the_spare_quota_pays_for(defaults, tmp_path
         list=lambda part, id: Req({"items": [{"snippet": {"title": "Old"}}]}),
         update=lambda part, body: Req({})))
     youtube.retitle(defaults, "kick-1/s02", "New title", yt=yt)
-    assert tries == [6, 1] and all(held)
+    assert tries == [2, 1] and all(held)   # few retries while the lock is held
 
 
 def test_a_failure_after_the_upload_is_a_warning(defaults, tmp_path, monkeypatch, capsys):

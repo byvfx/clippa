@@ -134,3 +134,41 @@ def test_worker_that_lost_its_lock_at_save_starts_nothing(tmp_path, defaults, mo
     monkeypatch.setattr(worker.Run, "save", save)
     with pytest.raises(worker.Busy):
         worker.run_stream(defaults, tmp_path, stages=["signals"], force=True)
+
+
+def test_x_claim_that_reached_the_post_call_is_never_retried(defaults, tmp_path):
+    """Review of the audit branch: a run that died in POST /tweets may have posted."""
+    from datetime import UTC, datetime, timedelta
+
+    from clippa import xpost
+
+    old = (datetime.now(UTC) - timedelta(seconds=xpost.CLAIM_S + 60)).isoformat(timespec="seconds")
+    tweet = {"status": "posting", "claimed_at": old, "step": "tweet"}
+    upload = {"status": "posting", "claimed_at": old}
+    now = datetime.now(UTC)
+    assert xpost.lost(tweet, now) and not xpost.lost(upload, now)
+    assert xpost.active(tweet, now) is not None   # keeps its place in the allowance
+    assert xpost.active(upload, now) is None       # died uploading: free to try again
+    defaults["paths"]["schedule"] = tmp_path / "schedule.json"
+    jsonstate.write(defaults["paths"]["schedule"], {"entries": [
+        {"key": "kick-1/v01", "platforms": {"x": tweet}},
+        {"key": "kick-1/v02", "platforms": {"x": upload}}]})
+    assert "check x.com" in xpost.claim(defaults, "kick-1/v01")
+    assert xpost.claim(defaults, "kick-1/v02") == ""
+    x = jsonstate.read(defaults["paths"]["schedule"])["entries"][1]["platforms"]["x"]
+    assert x["status"] == "posting" and "step" not in x
+
+
+def test_old_sound_compilation_waits_until_approved_again(tmp_path):
+    """Review of the audit branch: a compilation a music change couldn't cut again is held,
+    with its own reason, until a person approves it after that."""
+    sdir = tmp_path / "s1"
+    sdir.mkdir()
+    jsonstate.write(sdir / "retakes.json", {"s03_t20": [
+        {"comment_id": "x", "at": "2026-12-13T10:00:00+00:00", "plan": {"music": [{"a": 1}]},
+         "items": ["s03_t20", "c01_t20"], "result": "applied", "publish": "done",
+         "held": ["c01_t20"], "held_at": "2026-12-13T10:05:00+00:00"}]})
+    jsonstate.write(sdir / "review.json", {"c01_t20": {"decision": "approved", "updated_at": "2026-12-13T09:00:00"}})
+    assert retake.old_sound(sdir) == {"c01_t20"} and "c01_t20" in retake.music_held(sdir)
+    jsonstate.write(sdir / "review.json", {"c01_t20": {"decision": "approved", "updated_at": "2026-12-13T11:00:00"}})
+    assert retake.old_sound(sdir) == set() and retake.music_held(sdir) == set()

@@ -561,8 +561,13 @@ def _finish(stream_dir: Path, cfg: dict, meta: dict, prompts: Prompts, claude: C
     pass_b = run_pass_b(kept, summary, words, cfg, claude, prompts) if kept else {
         "pass": "B", "status": "skipped", "picks": [], "rejected": []}
     if pass_b["status"] == "refused":
-        raise ClipperError(f"{stream_dir.name}: the model refused Pass B; Pass A is kept in {ckpt.name}, "
-                           "so scoring again asks only Pass B (clippa score <stream>, --force on a re-score)")
+        saved = jsonstate.read(ckpt) or {}
+        if not saved.get("pass_b_refused"):   # once: a refusal may not happen twice, but each try is paid
+            jsonstate.write(ckpt, {**saved, "pass_b_refused": True})
+            raise ClipperError(f"{stream_dir.name}: the model refused Pass B; Pass A is kept in {ckpt.name}, "
+                               "so scoring again asks only Pass B (clippa score <stream>, --force on a re-score)")
+        # refused again: the stream is scored with no picks (as before), not retried at a cost
+        print(f"Pass B refused again: {stream_dir.name} is scored with no picks")
     # A re-score keeps hand picks (`clippa pick`) and the numbers in existing keys (#77 L13).
     old = jsonstate.read(stream_dir / "candidates.json", {})
     old_b = old.get("pass_b") or {}

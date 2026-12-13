@@ -211,8 +211,41 @@ def queue_music(sdir: Path, key: str, changes: list[dict], line: str, who: str,
 
 def music_held(sdir: Path) -> set[str]:
     """Item keys a music change will cut again and hasn't yet: its retake is queued, failed, or
-    cut and not sent for review, or a compilation it couldn't cut again (a part is up, held).
-    The latest music change over an item decides."""
+    cut and not sent for review, or a compilation it couldn't cut again (old_sound). The latest
+    music change over an item decides."""
+    last = _last_music(sdir)
+    return {k for k, h in last.items()
+            if h.get("result") in ("queued", "error") or h.get("publish") == "pending"} | old_sound(sdir, last)
+
+
+def old_sound(sdir: Path, last: dict[str, dict] | None = None) -> set[str]:
+    """Compilations a music change couldn't cut again (a part is on YouTube, so its file stays as
+    it is): they still have the old sound, so they wait. A person who approves one in Kitsu after
+    that (set it to another status and back) lets it go up as it is; Studio's Erase song can
+    fix it there."""
+    last = _last_music(sdir) if last is None else last
+    held = {k: h for k, h in last.items() if k in (h.get("held") or [])}
+    if not held:
+        return set()
+    review = jsonstate.read_or(sdir / "review.json", {}) or {}
+    return {k for k, h in held.items()
+            if not (review.get(k, {}).get("decision") == "approved"
+                    and _later(review[k].get("updated_at"), h.get("held_at") or h.get("at")))}
+
+
+def _later(a: str | None, b: str | None) -> bool:
+    """a is after b (ISO times; Kitsu's have no zone and are UTC)."""
+    def t(x: str) -> datetime:
+        d = datetime.fromisoformat(x.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=UTC)
+    try:
+        return bool(a and b) and t(a) > t(b)
+    except ValueError:
+        return False
+
+
+def _last_music(sdir: Path) -> dict[str, dict]:
+    """{item key: the latest music retake over it}."""
     last: dict[str, dict] = {}
     for hs in (jsonstate.read_or(sdir / "retakes.json", {}) or {}).values():
         for h in hs:
@@ -221,9 +254,7 @@ def music_held(sdir: Path) -> set[str]:
             for k in h.get("items") or []:
                 if k not in last or h.get("at", "") >= last[k].get("at", ""):
                     last[k] = h
-    return {k for k, h in last.items()
-            if h.get("result") in ("queued", "error") or h.get("publish") == "pending"
-            or k in (h.get("held") or [])}
+    return last
 
 
 def music_hits(sdir: Path, changes: list[dict]) -> dict[str, tuple[dict, tuple[float, float]]]:
@@ -1840,7 +1871,8 @@ def _recut_comps(cfg: dict, sdir: Path, rows: dict, state: dict, over: set[str],
             continue   # not over it, or up (listed with the others): its file stays as YouTube has it
         if stale := sorted(over & set(c["segments"]) - cut - set(own)):
             done.append(f"{ck} not cut again: its part {', '.join(stale)} is on YouTube already, so that "
-                        "part's file stays as it is; held back from upload (it has the old sound)")
+                        "part's file stays as it is; held back from upload (it has the old sound): "
+                        "approve it again in Kitsu to upload it as it is")
             if held is not None and ck in state:
                 held.append(ck)
             continue
@@ -1874,7 +1906,8 @@ def run_queued(cfg: dict, sdir: Path, key: str, entry: dict) -> dict:
         raise
     prune_before(sdir, key, entry.get("before") or {})
     entry = _settle(sdir, key, entry, result="applied", applied=done, publish="pending",
-                    videos=videos, summary=done[0], seconds=round(time.time() - t), held=held)
+                    videos=videos, summary=done[0], seconds=round(time.time() - t), held=held,
+                    **({"held_at": datetime.now(UTC).isoformat(timespec="seconds")} if held else {}))
     print(f"{short}: {'; '.join(done)} ({time.time() - t:.0f}s)")
     if videos:
         publish_retake(cfg, sdir, key, entry)
