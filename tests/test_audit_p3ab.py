@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import requests
+from conftest import ROOT
+from test_story_edit import EditLLM
 
 from clippa import jsonstate, review, review_check, schedule, xpost
 from clippa.errors import ClipperError
@@ -560,3 +562,62 @@ def test_two_quick_retake_requests_start_one_child(defaults, monkeypatch):   # #
     s.retake_again = False
     asyncio.run(s._retake())
     assert not s.retake_active
+
+
+# ---------- story edit ----------
+
+def test_bleeping_is_in_a_storys_signature_and_part_names(defaults, tmp_path):   # #17
+    from clippa import story_edit
+    from clippa.bleep import Bleeper
+
+    off = Bleeper(defaults["bleep"])
+    on = Bleeper({**defaults["bleep"], "mode": "bleep"})
+    assert story_edit.bleep_mark(off) == []
+    assert story_edit.bleep_mark(on)[:2] == ["bleep", "bleep"]
+    part = {"id": "P01", "item": "yt-a", "start": 1.0, "end": 9.0, "channel": "c", "date": "", "title": "t"}
+    lufs = story_edit.loud(-14.0)
+    assert story_edit.part_file(tmp_path, part, lufs) != story_edit.part_file(tmp_path, part, lufs + story_edit.bleep_mark(on))
+
+
+@pytest.fixture
+def story(tmp_path):
+    """test_story_edit's config and planned story (its fixtures, called as functions)."""
+    import test_story_edit
+
+    cfg = test_story_edit.cfg.__wrapped__(tmp_path)
+    return cfg, test_story_edit.planned.__wrapped__(cfg, tmp_path)
+
+
+def test_a_failed_story_render_keeps_the_old_video(story, monkeypatch):   # #9
+    from clippa import media, receipts, story_edit
+
+    cfg, slug = story
+    cfg["story"].update(show="kino", narrate=False)
+    story_edit.plan(cfg, slug, claude=EditLLM(["M01", "M02"]))
+
+    def good_clip(cfg, idir, r, src, fonts, bug, bleeper, dst, label="", seek=False):
+        dst.write_bytes(b"part")
+        return 0
+    monkeypatch.setattr(receipts, "clip", good_clip)
+    monkeypatch.setattr(receipts, "first_font", lambda paths: ROOT)
+    monkeypatch.setattr(receipts, "join", lambda parts, lst, dst: dst.write_bytes(b"whole video"))
+    monkeypatch.setattr(story_edit, "fetch", lambda cfg, p, dst: dst.write_bytes(b"s") and "")
+    monkeypatch.setattr(media, "duration", lambda p: 20.0)
+    final = story_edit.cut(cfg, slug, review=False)
+
+    def disk_full(parts, lst, dst):
+        dst.write_bytes(b"half")
+        raise ClipperError("ffmpeg: No space left on device")
+    monkeypatch.setattr(receipts, "join", disk_full)
+    with pytest.raises(ClipperError):
+        story_edit.cut(cfg, slug, force=True, review=False)
+    assert final.read_bytes() == b"whole video"
+
+    def broken_clip(cfg, idir, r, src, fonts, bug, bleeper, dst, label="", seek=False):
+        dst.write_bytes(b"half a part")
+        raise ClipperError("encode failed")
+    monkeypatch.setattr(receipts, "clip", broken_clip)
+    with pytest.raises(ClipperError):
+        story_edit.cut(cfg, slug, force=True, review=False)
+    work = story_edit.stream_dir(cfg, slug) / "work"
+    assert all(f.read_bytes() == b"part" for f in work.glob("P0*.mp4") if ".rendering" not in f.name)
