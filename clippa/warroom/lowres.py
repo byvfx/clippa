@@ -63,6 +63,7 @@ def render_lowres(src: Path, height: int) -> Path:
     dst.parent.mkdir(exist_ok=True)
     tmp = dst.with_name(dst.stem + ".tmp.mp4")
     drop_output_link(tmp, src.parent.name)
+    before = src.stat().st_mtime_ns
     short_side = f"scale='if(gt(iw,ih),-2,{height})':'if(gt(iw,ih),{height},-2)'"  # Shorts too
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
            "-protocol_whitelist", "file", "-i", str(src), "-vf", short_side,
@@ -73,6 +74,9 @@ def render_lowres(src: Path, height: int) -> Path:
         subprocess.run(cmd, check=True, creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
     else:
         subprocess.run(["nice", "-n", "10", *cmd], check=True)
+    if src.stat().st_mtime_ns != before:   # re-cut while it encoded: this copy is of the old cut
+        tmp.unlink(missing_ok=True)
+        raise ClipperError(f"{src.name} changed while its low-res copy was made; it is made again")
     tmp.replace(dst)
     return dst
 

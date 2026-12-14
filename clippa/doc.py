@@ -65,8 +65,8 @@ STARTER = '''\
 # The plan of one piece: the script and the edit. `clippa doc` reads it; nothing here is
 # sent anywhere but the narration lines (to ElevenLabs, by `clippa doc voice`), and not
 # those of a take you recorded yourself (vo/read/<take>.wav).
-title = "{title}"
-# project = "{title}"       # the Resolve project that must be open for `build`
+title = {title}
+# project = {title}       # the Resolve project that must be open for `build`
 # voice_id = ""             # this piece's narrator; "" = [doc] voice_id
 description = """
 What the piece is, for the YouTube description.
@@ -128,7 +128,7 @@ def new(cfg: dict, slug: str, title: str = "") -> Path:
         raise ClipperError(f"{d / PLAN} already exists")
     for f in (*FOLDERS, "work", READ_DIR, "renders"):
         (d / f).mkdir(parents=True, exist_ok=True)
-    (d / PLAN).write_text(STARTER.format(title=(title or slug).replace('"', "'")), encoding="utf-8")
+    (d / PLAN).write_text(STARTER.format(title=json.dumps(title or slug, ensure_ascii=False)), encoding="utf-8")
     if not (d / BANNED).exists():
         (d / BANNED).write_text("# One term per line that must never be heard in the render or written in the kit:\n"
                                 "# names, places, employers; add the spellings a transcript might give.\n"
@@ -199,9 +199,17 @@ def parse_plan(text: str) -> dict:
     except tomllib.TOMLDecodeError as e:
         raise ClipperError(f"{PLAN}: {e}") from None
     lines = [n for n, ln in enumerate(text.splitlines(), 1) if re.match(r"\s*\[\[seq\]\]", ln)]
+    at = [PLAN]     # where a mistake is, for a value of the wrong type below
+    try:
+        return _parse_raw(raw, lines, at)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise ClipperError(f"{at[0]}: a bad value ({type(e).__name__}: {e})") from None
+
+
+def _parse_raw(raw: dict, lines: list[int], at: list[str]) -> dict:
     seq = []
     for n, e in enumerate(raw.get("seq", [])):
-        where = _where(lines, n)
+        where = at[0] = _where(lines, n)
         kinds = [k for k in ("section", "card", "clip", "say") if k in e]
         if len(kinds) != 1:
             raise ClipperError(f"{where}: an entry is one of section, card, clip or say")
@@ -219,6 +227,7 @@ def parse_plan(text: str) -> dict:
     if not any(e["kind"] != "section" for e in seq):
         raise ClipperError(f"{PLAN}: no card, clip or say entries yet")
     names = [e["name"] for e in seq if e["kind"] == "section"]
+    at[0] = PLAN
     music = []
     for m in raw.get("music", []):
         if "file" not in m or m.get("at") not in (None, *names):
@@ -430,7 +439,7 @@ def take_files(d: Path, t: dict, nc: dict, dc: dict) -> tuple[Path, Path, Path]:
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     r = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
-        raise ClipperError(f"ffmpeg: {r.stderr.strip()[-600:]}")
+        raise ClipperError(f"ffmpeg: {' '.join(r.stderr.split())[-600:]}")
     return r
 
 
@@ -440,6 +449,7 @@ def process_take(raw: Path, dst: Path, dc: dict, keep: float) -> float:
     import numpy as np
 
     tmp = dst.with_suffix(".tmp.wav")
+    part = dst.with_suffix(".part.wav")   # the take whole or not at all: voice() skips one that exists
     _run(["ffmpeg", "-v", "error", "-y",
           "-protocol_whitelist", "file", "-i", str(raw), *(["-af", dc["vo_filter"]] if dc["vo_filter"] else []),
           "-ar", str(RATE), "-ac", "1", "-c:a", "pcm_s16le", str(tmp)])
@@ -453,11 +463,12 @@ def process_take(raw: Path, dst: Path, dc: dict, keep: float) -> float:
         parts.append(x[at:int(a * RATE)])
         at = int(b * RATE)
     y = np.concatenate([*parts, x[at:]])
-    with wave.open(str(dst), "wb") as w:
+    with wave.open(str(part), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(RATE)
         w.writeframes(y.tobytes())
+    os.replace(part, dst)
     return len(y) / RATE
 
 
@@ -540,7 +551,7 @@ def voice(cfg: dict, slug: str, dry_run: bool = False) -> None:
         if heard is None:
             heard = hear(done, dc["words_model"])
             jsonstate.write(words, heard)
-        elif not mine:
+        elif heard and not mine:   # an empty list failed the check last run: check it again
             continue                    # a bought read was checked against its words when it was timed
         check_read(t, heard, raw, done, mine)
     print(f"narration ready in {d / 'vo'}: listen to each take before `clippa doc build {slug}`")
@@ -620,10 +631,17 @@ def layout(plan: dict, vo: dict[int, dict], dur: dict[str, float], dc: dict, lab
             return
         if v2 and v2[-1]["clip"] == key and v2[-1]["record"] + v2[-1]["end"] == at and v2[-1]["end"] + n <= fr(dc["label_max_s"]):
             v2[-1]["end"] += n      # the same reel straight on: one label, no blink
-        else:
-            v2.append(_over(key, at, n, V_LABELS))
+            return
+        cap = max(1, fr(dc["label_max_s"]))
+        while n > 0:                # a long shot: a new label every label_max_s
+            k = min(n, cap)
+            v2.append(_over(key, at, k, V_LABELS))
+            at, n = at + k, n - k
 
-    def under(kind: str, name: str, reel: str, start: float, length: float, record: int) -> None:
+    def under(kind: str, name: str, reel: str, start: float, length: float, record: int,
+              mute: list = ()) -> None:
+        if any(min(start + length, m1) > max(start, m0) for m0, m1 in mute):
+            return                          # the clip's muted sound stays out of its blends too
         b = {"name": f"{kind}_{name}_{key_of(reel, stamps.get(reel), round(start, 3), length)[:8]}", "reel": reel,
              "start": round(start, 4),
              "dur": length, "kind": "out" if kind in ("out", "xo") else "in", "record": record}
@@ -657,9 +675,9 @@ def layout(plan: dict, vo: dict[int, dict], dur: dict[str, float], dc: dict, lab
             if before and before["kind"] == "clip" and not before["hard_out"]:   # clip into clip: the sounds overlap a moment
                 pb = fr(before["end"]) / fps
                 if pb + 0.5 < dur[before["reel"]] - 0.2:
-                    under("xo", before["name"], before["reel"], pb, 0.5, f)
+                    under("xo", before["name"], before["reel"], pb, 0.5, f, before["mute"])
                 if e["start"] >= 0.4:
-                    under("xi", e["name"], e["reel"], a / fps - 0.3, 0.3, f - fr(0.3))
+                    under("xi", e["name"], e["reel"], a / fps - 0.3, 0.3, f - fr(0.3), e["mute"])
             row = {"clip": e["reel"], "start": a, "end": b, "record": f, "track": V_PICTURE}
             if e["mute"]:                   # picture whole; the sound in pieces around what is cut
                 row["type"] = VIDEO
@@ -695,7 +713,8 @@ def layout(plan: dict, vo: dict[int, dict], dur: dict[str, float], dc: dict, lab
             k = fr(s1) - fr(s0) + round(gap * fps) + vo_at
             lead_in = lead_in and k >= fr(leadin)
             if lead_in:
-                under("in", nxt["name"], nxt["reel"], fr(nxt["start"]) / fps - leadin, leadin, f + k - fr(leadin))
+                under("in", nxt["name"], nxt["reel"], fr(nxt["start"]) / fps - leadin, leadin, f + k - fr(leadin),
+                      nxt["mute"])
             shots = list(e["shots"])
             starts = [0] + [max(0, round((v["words"][s["word"]][0] - s0 - lead) * fps) + vo_at) for s in shots[1:]]
             if tail:
@@ -704,7 +723,7 @@ def layout(plan: dict, vo: dict[int, dict], dur: dict[str, float], dc: dict, lab
                 # a short line before another clip: the fade out ends where that clip's fade in starts
                 out_s = min(tail_s, (k - (fr(leadin) if lead_in else 0)) / fps)
                 if out_s >= 0.2:
-                    under("out", before["name"], reel, bf / fps, round(out_s, 4), f)
+                    under("out", before["name"], reel, bf / fps, round(out_s, 4), f, before["mute"])
                 if shots[0]["reel"] != reel and (len(starts) == 1 or starts[1] >= tf + 24) and k >= tf + 30:
                     # the clip's picture runs on under the first words
                     shots = [{"reel": reel, "at": bf / fps, "over": before["over"]}, *shots]
@@ -756,14 +775,20 @@ def add_score(b: dict, plan: dict, dur: dict[str, float], dc: dict) -> None:
     if lost := [m["at"] for m in plan["music"] if m["at"] and m["at"] not in at]:
         raise ClipperError(f"{PLAN}: [[music]] at = {lost[0]!r}: nothing follows that section")
     starts = [(at[m["at"]] if m["at"] else 0) + round(m["at_s"] * fps) for m in plan["music"]]
+    quiet: list[list[int]] = []     # back-to-back silent cards are one silent stretch
+    for q0, q1 in sorted(b["quiet"]):
+        if quiet and q0 <= quiet[-1][1]:
+            quiet[-1][1] = max(quiet[-1][1], q1)
+        else:
+            quiet.append([q0, q1])
     for k, m in enumerate(plan["music"]):
         a = starts[k]
         last = k + 1 == len(starts)
         end = total if last else min(total, starts[k + 1] + xf)
         if k + 2 < len(starts):             # the cue after next is on this track
             end = min(end, starts[k + 2])
-        a = next((q1 for q0, q1 in b["quiet"] if q0 <= a < q1), a)     # starting in a silent stretch: after it
-        cut = next((q0 for q0, _ in b["quiet"] if a < q0 < end), None)
+        a = next((q1 for q0, q1 in quiet if q0 <= a < q1), a)     # starting in a silent stretch: after it
+        cut = next((q0 for q0, _ in quiet if a < q0 < end), None)
         end = cut if cut is not None else end
         have = round(dur[m["file"]] * fps)
         n = min(end - a, have)
@@ -1001,6 +1026,11 @@ def build(cfg: dict, slug: str, dry_run: bool = False) -> dict:
     set_levels(b, measurer(d, media), dc)
     b["title"] = plan["title"]
     b["media"] = {k: str(v) for k, v in media.items()}
+    if dry_run and isinstance(old := jsonstate.read(d / "work" / "build.json", None), dict):
+        # Resolve keeps the last real build's reads until a build replaces it: the kit still
+        # discloses its bought ones (a build from before "bought" was kept: all of them)
+        was = old["bought"] if isinstance(old.get("bought"), list) else [t["id"] for t in takes(plan)]
+        b["bought"] = sorted(set(b["bought"]) | set(was))
     jsonstate.write(d / "work" / "build.json", b)
     secs = b["total"] / b["fps"]
     print(f"{plan['title']}: {secs / 60:.2f} min; {len(b['sync'])} clips, {len(b['v1'])} shots and cards, "
@@ -1098,11 +1128,17 @@ def leaks(words: list[tuple], terms: list[str], allowed: set[str], fuzzy: float)
         tt = tokens(term)
         want = "".join(tt)
         for i in range(len(toks)):
-            for n in range(1, len(tt) + 2):     # from one word (the term written as one) to one word more
+            # from one word (the term written as one) to one word more, or to a letter a word
+            # ("A-B-C" for "ABC") until the window holds more letters than the term
+            for n in range(1, max(len(tt) + 1, len(want)) + 1):
                 win = toks[i:i + n]
-                if len(win) < n or set(range(i, i + n)) <= fine:
-                    continue
+                if len(win) < n:
+                    break
                 got = "".join(x[0] for x in win)
+                if n > len(tt) + 1 and len(got) - len(win[-1][0]) >= len(want):
+                    break
+                if set(range(i, i + n)) <= fine:
+                    continue
                 exact = got in (want, want + "s")      # the term, its plural or possessive
                 ratio = SequenceMatcher(None, want, got, autojunk=False).ratio()
                 if exact or (len(want) >= 5 and ratio >= fuzzy):
@@ -1131,7 +1167,8 @@ def heard_words(cfg: dict, d: Path, video: Path, dry_run: bool = False) -> list[
 
     work = d / "work" / "leak"
     work.mkdir(parents=True, exist_ok=True)
-    sig = [video.name, video.stat().st_size, int(video.stat().st_mtime)]
+    st = video.stat()   # the file itself: another render of the same name and size is another sig
+    sig = [str(video.resolve()), st.st_size, st.st_mtime_ns]
     cache = work / f"{video.stem}.words.json"
     old = jsonstate.read(cache, None)
     if old and old["sig"] == sig:
@@ -1143,7 +1180,7 @@ def heard_words(cfg: dict, d: Path, video: Path, dry_run: bool = False) -> list[
           f"about ${modal_estimate(secs, tc['modal_gpu']):.2f}", flush=True)
     if dry_run:
         return None
-    wav = work / "audio.wav"
+    wav = work / f"{video.stem}.{os.getpid()}.wav"   # two leak checks at once each have their own
     _run(["ffmpeg", "-v", "error", "-y",
           "-protocol_whitelist", "file", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000", str(wav)])
     try:
@@ -1259,9 +1296,10 @@ def kit(cfg: dict, slug: str) -> Path:
     text = kit_text(plan, b, disclosure_lines(plan, dc, bool(b.get("bought", True))))
     terms, allowed = read_banned(d / BANNED)
     out = d / "kit.md"
+    if hits := leaks([(w, None) for w in text.split()], terms, allowed, dc["leak_fuzzy"]):   # before it's written
+        raise ClipperError(f"{out} not written: it has what {BANNED} lists: "
+                           + "; ".join(f"{h['heard']!r}" for h in hits[:8]))
     out.write_text(text, encoding="utf-8")
     print(text)
-    if hits := leaks([(w, None) for w in text.split()], terms, allowed, dc["leak_fuzzy"]):
-        raise ClipperError(f"{out}: it has what {BANNED} lists: " + "; ".join(f"{h['heard']!r}" for h in hits[:8]))
     print(f"-> {out}")
     return out

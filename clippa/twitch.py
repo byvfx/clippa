@@ -142,6 +142,7 @@ def fetch_chat(stream_dir: Path, meta: dict, cfg: dict) -> Path:
     # Cursor pages need Twitch's integrity token, so page by offset: each request starts at the
     # last second seen (rows are de-duplicated by id), a second further when nothing new came.
     end = float(meta.get("duration_s") or 0)
+    dense = 0   # seconds stepped over with more of them left than one page (no cursor to go on)
     with open(partial, "a", encoding="utf-8") as keep:
         while offset <= end:
             data = _post([{"operationName": "VideoCommentsByOffsetOrCursor",
@@ -166,6 +167,8 @@ def fetch_chat(stream_dir: Path, meta: dict, cfg: dict) -> Path:
             if len(rows) > before:
                 offset = last
             else:  # nothing new: a second on when the page was full, a minute on over a quiet stretch
+                if edges and (comments.get("pageInfo") or {}).get("hasNextPage"):
+                    dense += 1
                 offset += 1 if edges else 60
             if len(rows) // 5000 != before // 5000:
                 print(f"chat: {len(rows)} msgs ({offset / end:.0%})" if end else f"chat: {len(rows)} msgs", flush=True)
@@ -174,6 +177,9 @@ def fetch_chat(stream_dir: Path, meta: dict, cfg: dict) -> Path:
     tmp.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in ordered), encoding="utf-8")
     tmp.replace(out)
     partial.unlink(missing_ok=True)
+    if dense:
+        print(f"chat: warning: {dense} second(s) had more messages than one page; "
+              "the rest of those seconds can't be fetched by offset and are missing")
     print(f"{len(ordered)} chat messages -> {out}")
     return out
 

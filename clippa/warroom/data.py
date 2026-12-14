@@ -40,8 +40,10 @@ def row_json(sdir: Path, r: dict, ls: review.Listing | None = None) -> dict:
     out = {k: v for k, v in r.items() if not isinstance(v, Path)}
     out["thumbnail_url"] = media_url(sdir, r.get("thumbnail")) + (
         f"?v={int(r['thumb_mtime'])}" if r.get("thumb_mtime") else "")
-    prev = r.get("preview")
-    src = prev if prev and ls.exists(prev) else r.get("file")
+    prev, file = r.get("preview"), r.get("file")
+    # a preview from before a re-cut (not made again yet) isn't the item any more: the file
+    fresh = prev and ls.exists(prev) and (not file or (ls.mtime(prev) or 0) >= (ls.mtime(file) or 0))
+    src = prev if fresh else file
     out["video_url"] = media_url(sdir, src) if src and ls.exists(src) else ""
     # #325: a Short's card shows the Short, a still of it with its captions (lowres.render_poster)
     # (lowres.poster_path: lowres imports this module)
@@ -107,8 +109,7 @@ def stream_info(cfg: dict, sdir: Path) -> dict:
     ended = release = ""
     if meta.get("started_at") and meta.get("duration_s") is not None:  # a finished recording
         try:
-            ended = (datetime.fromisoformat(meta["started_at"])
-                     + timedelta(seconds=meta["duration_s"])).isoformat(timespec="seconds")
+            ended = schedule.stream_end(meta).isoformat(timespec="seconds")
             release = schedule.release_window(cfg, sdir, meta)[0].isoformat(timespec="seconds")
         except (TypeError, ValueError, KeyError) as e:  # a hand-made meta.json: no ends on the page
             log.warning(f"{sdir.name}: no end time: {type(e).__name__}: {e}")
@@ -119,7 +120,9 @@ def stream_info(cfg: dict, sdir: Path) -> dict:
             "duration_s": meta.get("duration_s"),
             # the Schedule: when it ended, and when its items may first go out (kick_first_hours)
             "ended_at": ended, "release_at": release,
-            "stages": stages, "run_status": "running" if running else run.get("status", ""),
+            # a run.json left at "running" by a worker that died: stale, not running
+            "stages": stages, "run_status": "running" if running else "stale"
+            if run.get("status") == "running" else run.get("status", ""),
             "run_error": run.get("error", ""), "recording": live.get("status", ""),
             "published": (sdir / "review_state.json").exists(), "faces": (sdir / "faces.json").exists()}
 
@@ -316,15 +319,21 @@ def upload_status(cfg: dict, sched: dict) -> dict:
                     and now - datetime.fromisoformat(e["uploaded_at"]) < timedelta(hours=24))
     cap = yc["max_per_24h"]
     frees = recent[len(recent) - cap] + timedelta(hours=24) if cap and len(recent) >= cap else None
+    # as `clippa upload` takes them: pre-shows (asap) first, and a slot inside min_lead is missed
     nxt = sorted((e for e in sched.get("entries", []) if e.get("status") == "scheduled"),
-                 key=lambda e: e["publish_at"])[:6]
+                 key=lambda e: (e.get("source") != "asap", e["publish_at"]))[:6]
     horizon = now + timedelta(hours=yc["upload_ahead_hours"])
+    lead = now + timedelta(minutes=yc["min_lead_minutes"])
+    missed = lambda e: e.get("source") != "asap" and datetime.fromisoformat(e["publish_at"]) <= lead
     return {"last_24h": len(recent), "max_per_24h": cap, "room": max(0, cap - len(recent)),
             "frees_at": frees.isoformat() if frees else "",
             "auto_minutes": yc["auto_upload_minutes"], "last_run": last_upload_run(cfg),
             "next": [{"key": e["key"], "title": e["title"], "kind": e["kind"],
                       "publish_at": e["publish_at"], "last_error": e.get("last_error", ""),
-                      "due": datetime.fromisoformat(e["publish_at"]) <= horizon} for e in nxt]}
+                      "missed": missed(e),
+                      "due": e.get("source") == "asap"
+                      or (not missed(e) and datetime.fromisoformat(e["publish_at"]) <= horizon)}
+                     for e in nxt]}
 
 # serve's logger is clippa.serve since #286 pass 2c; a log from before it says clipper.serve
 UPLOAD_LINE = re.compile(r" clipp(?:er|a)\.serve: upload: ")

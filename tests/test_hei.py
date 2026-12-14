@@ -126,8 +126,9 @@ def test_a_refresh_puts_new_items_first(defaults, tmp_path, monkeypatch):
     assert list(archive.load_catalog(d)) == ["yt-c", "yt-b", "yt-a"]
     kept = []
     monkeypatch.setattr(archive, "keep_video", lambda cfg, idir, it: kept.append(it["id"]) or 1 / 0)
-    archive.run_videos(defaults, "oc", None, 1, False, 1, False)
-    archive.run_videos(defaults, "oc", None, 1, True, 1, False)
+    for oldest in (False, True):   # every one failed: the run says so
+        with pytest.raises(ClipperError, match="all 1 videos failed"):
+            archive.run_videos(defaults, "oc", None, 1, oldest, 1, False)
     assert kept == ["yt-c", "yt-a"]
 
 

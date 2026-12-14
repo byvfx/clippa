@@ -31,12 +31,18 @@ from .pick import clean_text, pick, unsafe
 
 def printable(e: dict, bleeper) -> dict:
     """The entry with its text made safe: a hand edit with a listed word falls back to
-    the original headline (enquirer) or no text (classic)."""
+    the original headline (enquirer; masked when a word listed since is in it too) or no
+    text (classic)."""
     if not unsafe(e["text"], bleeper):
         return e
     if e.get("style") == "enquirer":
-        print(f"  {e['id']}: text has a banned word; using the original headline")
-        return {**e, "text": " ".join(e["headline"])}
+        lines = e.get("headline") or []
+        if any(unsafe(line, bleeper) for line in lines):
+            print(f"  {e['id']}: text and headline have a banned word; printing the headline masked")
+            lines = [bleeper.mask(line) for line in lines]
+        else:
+            print(f"  {e['id']}: text has a banned word; using the original headline")
+        return {**e, "text": " ".join(lines), "headline": lines}
     print(f"  {e['id']}: text {e['text']!r} has a banned word; printing none")
     return {**e, "text": ""}
 
@@ -63,7 +69,7 @@ def short_covers(stream_dir: Path, state: dict, tc_enq: dict, date: str, own_ban
         ckey, e = by_clip[cid]
         e = printable(e, bleeper)
         dst = video.with_suffix(".jpg")
-        size = compose_vertical(stream_dir, ckey, e, cover_context(ckey, state, stream_dir, tc_enq, own_band),
+        size = compose_vertical(stream_dir, ckey, e, cover_context(ckey, state, stream_dir, tc_enq, own_band, bleeper),
                                 tc_enq, date, stream_dir / f"{ckey}.mp4", dst)
         out.append({**e, "key": f"shorts/{video.stem}", "short": skey, "jpg": dst, "bytes": size})
     return out
@@ -258,6 +264,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, force: bool =
     tc = {**cfg["thumbnail"]}
     tc["_photos"] = photos(tc) if tc["style"] == "enquirer" else {}
     tc["_photo_labels"] = photo_labels(tc)
+    tc["_house_words"] = cfg["checkup"]["words"]   # a pick with one is asked again (pick.house_word)
     assets = [x for x in load_assets(stream_dir) if not ids or x["id"] in ids]
     if not assets:
         raise ClipperError("no cut assets" + (f" matching {ids}" if ids else "; run `clippa cut` first"))
@@ -287,7 +294,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, force: bool =
     if dry_run:
         print("\n".join(["estimate:"] + estimate(cfg, tc, todo, style)))
         return []
-    claude = None
+    claude, failed = None, []
     if todo:
         claude = Claude(cfg)
         preflight(claude, tc["model"])
@@ -334,28 +341,27 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, force: bool =
             state = jsonstate.merge(state_path, state, [key])
 
         failed = pick_all(todo, safe, tc["concurrency"], keep)
-        if failed:
-            raise ClipperError(f"thumbnails failed for {', '.join(failed)}; the other picks are saved, "
-                             "rerun clippa thumbs for these")
 
     tc_enq, date, own_band = enquirer_setup(stream_dir, cfg, tc)
     results = []
-    for x in assets:
+    # the picks that worked are rendered before the failure is raised: a `--missing` run
+    # later skips a saved pick, so it would never get its JPEG
+    for x in [x for x in assets if asset_key(x) not in failed]:
         e = printable(state[asset_key(x)], bleeper)
         frame = stream_dir / "thumbs" / asset_key(x) / e["frames"][e["frame"] - 1]["path"]
         if not frame.exists():  # edited "frame"/"t" by hand, or candidates cleaned up
             frame.parent.mkdir(parents=True, exist_ok=True)
-            grab(x["video"], e["t"], frame)
+            grab(x["video"], e["frames"][e["frame"] - 1].get("t", e["t"]), frame)  # the frame's own time
         if e.get("style") == "enquirer":
             size = compose_enquirer(stream_dir, asset_key(x), e,
-                                    cover_context(asset_key(x), state, stream_dir, tc, own_band),
+                                    cover_context(asset_key(x), state, stream_dir, tc, own_band, bleeper),
                                     tc_enq, date, x["video"], x["video"].with_suffix(".jpg"))
         else:
             size = compose(frame, e, tc, x["video"].with_suffix(".jpg"))
         results.append({"key": asset_key(x), "jpg": x["video"].with_suffix(".jpg"), "bytes": size, **e})
     # Shorts get a vertical cover from their clip's choice (no model calls).
     results += short_covers(stream_dir, state, tc_enq, date, own_band, bleeper,
-                            clip_ids={x["id"] for x in assets if x["kind"] == "clip"})
+                            clip_ids={x["id"] for x in assets if x["kind"] == "clip" and asset_key(x) not in failed})
     print(f"{len(results)} thumbnails ({len(todo)} picked"
           + (f", cost ${claude.cost:.3f}" if claude else "") + ")")
     for r in results:
@@ -364,6 +370,9 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, force: bool =
     if kitsu and tc["kitsu"] and (stream_dir / "review_state.json").exists():
         from .. import review as kitsu_review
         kitsu_review.attach_thumbnails(stream_dir, cfg)
+    if failed:
+        raise ClipperError(f"thumbnails failed for {', '.join(failed)}; the other picks are saved, "
+                           "rerun clippa thumbs for these")
     return results
 
 

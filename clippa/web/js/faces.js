@@ -178,4 +178,10 @@ document.addEventListener("keydown", e => {
   if (e.key === "Enter" && e.target.matches?.("[data-fcname]")) { e.preventDefault(); $(`[data-fcset="${e.target.dataset.fcname}"]`).click(); }
   if (e.key === "Enter" && e.target.id === "fpName") { e.preventDefault(); $("#fpKeep")?.click(); }
 });
-$("#tool").addEventListener("close", () => { $("#tool").classList.remove("facesw"); FC = null; FP = null; FACEWIN++; });
+$("#tool").addEventListener("close", () => {
+  // the close event comes as a task: when the palette closed it and opened Faces again, it's open
+  const d = $("#tool");
+  if (d.open && ["faces", "facepick"].includes(d.dataset.kind)) return;
+  if (!d.open || d.dataset.kind === "cover") d.classList.remove("facesw");
+  FC = null; FP = null; FACEWIN++;
+});

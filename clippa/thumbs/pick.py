@@ -103,6 +103,14 @@ def unsafe(text: str, bleeper) -> bool:
     return any(bleeper.hit(w) for w in text.split())
 
 
+def house_word(text: str, tc: dict) -> bool:
+    """A [checkup] word ("hosts"...) in text, as checkup's lint finds them (whole words, any
+    case); tc["_house_words"] is set by the stage."""
+    words = tc.get("_house_words") or []
+    return bool(words) and re.search(r"(?<![\w-])(?:" + "|".join(re.escape(w) for w in words) + r")(?![\w-])",
+                                     text, re.IGNORECASE) is not None
+
+
 def fallback_text(x: dict) -> str:
     return (x.get("topic") or (x["figures"] or [""])[0] or "").upper()[:24]
 
@@ -181,7 +189,7 @@ def request(x: dict, fr: list[dict], info: dict, tc: dict, style: str, feedback:
 
 def clean_classic(out: dict, tc: dict, bleeper) -> bool:
     out["text"] = clean_text(out["text"], tc["max_words"])
-    return bool(out["text"]) and not unsafe(out["text"], bleeper)
+    return bool(out["text"]) and not unsafe(out["text"], bleeper) and not house_word(out["text"], tc)
 
 
 def clean_enquirer(out: dict, tc: dict, bleeper) -> bool:
@@ -193,7 +201,7 @@ def clean_enquirer(out: dict, tc: dict, bleeper) -> bool:
     out["subhead"] = clean_text(out["subhead"], 14)
     out["teaser"] = clean_text(out["teaser"], 6)
     flat = " ".join(" ".join(v) if isinstance(v, list) else v for v in (out[k] for k in ENQ_TEXT))
-    return bool(out["headline"]) and not unsafe(flat, bleeper)
+    return bool(out["headline"]) and not unsafe(flat, bleeper) and not house_word(flat, tc)
 
 
 def fallback_classic(x: dict, info: dict, why: str) -> dict:

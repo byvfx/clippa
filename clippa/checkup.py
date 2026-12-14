@@ -464,7 +464,9 @@ def check_approvals(cfg: dict, now: datetime) -> list[dict]:
     for f in sorted(root.glob("*/review.json")) if root.is_dir() else []:
         for key, it in jsonstate.read_or(f, {}).items():
             age = _age_s(it.get("updated_at"), now) if isinstance(it, dict) else 0
-            if (isinstance(it, dict) and it.get("status") == "approved" and age != float("inf")
+            # the decision, not the Kitsu status: "done" is an approval too (review.DECISIONS)
+            if (isinstance(it, dict) and (it.get("decision") or it.get("status")) == "approved"
+                    and age != float("inf")
                     and f"{f.parent.name}/{key}" not in known and age > hours * 3600):
                 lost.append(f"{f.parent.name}/{key}")
     if lost:
@@ -509,11 +511,16 @@ def run(cfg: dict, only: list[str] | None = None, mark: bool = False,
     if mark:
         # Only what is still wrong is kept, so a problem that clears and comes back is new
         # again; a run of some checks (--only) leaves the others' findings as they were.
-        kept = {k: v for k, v in seen.items() if v.get("check") not in names}
+        # Read again under the lock: two --only runs at once each keep the other's findings.
         path = _state_path(cfg)
         path.parent.mkdir(parents=True, exist_ok=True)
-        jsonstate.write(path, {"at": at, "seen": {
-            **kept, **{f["key"]: {"first_seen": f["first_seen"], "check": f["check"]} for f in found}}}, indent=1)
+        with jsonstate.update(path, {}, indent=1) as st:
+            now_seen = st.get("seen") or {}
+            kept = {k: v for k, v in now_seen.items() if v.get("check") not in names}
+            st.clear()
+            st.update({"at": at, "seen": {
+                **kept, **{f["key"]: {"first_seen": f["first_seen"], "check": f["check"]} for f in found}}})
+
     return {"at": at, "checks": names, "findings": found, "repairs": repairs.recent(cfg, now)}
 
 

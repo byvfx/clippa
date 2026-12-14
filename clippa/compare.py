@@ -271,7 +271,7 @@ def compare_score(sdir: Path, cfg: dict, model: str, which: str = "a", budget: f
     model_b = model_b or model
     model_a = model if "a" in which else base_a_model
     model_b = model_b if "b" in which else base_b_model
-    if model_a == base_a_model and model_b == base_b_model and not new_prompt and not repeat:
+    if model_a == base_a_model and model_b == base_b_model and not new_prompt and not repeat and not effort:
         raise ClipperError(f"{label} is what scored {sdir.name} already ({which}): pick another model, "
                            "or --repeat to see what a rerun alone changes")
     # A missing summary is made as the stream would have made it: its own model, effort and
@@ -293,6 +293,11 @@ def compare_score(sdir: Path, cfg: dict, model: str, which: str = "a", budget: f
     windows, missing = score_windows(sdir, cfg, base_version, base_a) if "a" in which else ([], [])
     if missing:
         notes.append(f"{len(missing)} window(s) not rebuilt, left out: {', '.join(missing[:8])}")
+        # left out of the scoring on both sides too: the candidate never saw them, so a baseline
+        # pick or a review decision there would count against it
+        base_picks = [p for p in base_picks if p["id"] not in set(missing)]
+        hand = hand | set(missing)   # (out of the review totals below)
+
     base_kept = [r for r in base_a if r["status"] == "kept"]
     cached = sdir / f"summary_{base_version}.json"
     summary_model = "" if cached.exists() else base_a_model

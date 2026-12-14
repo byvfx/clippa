@@ -156,9 +156,24 @@ def palette(L: dict):
 
 # ---------- what the cover plugs ----------
 
-def cover_context(key: str, state: dict, stream_dir: Path, tc: dict, own_band: str = "") -> dict:
+def cover_context(key: str, state: dict, stream_dir: Path, tc: dict, own_band: str = "",
+                  bleeper=None) -> dict:
     """The band story and three side teasers for one cover, from the episode's other
-    videos: different topics first, compilations and segments before clips."""
+    videos: different topics first, compilations and segments before clips. With a bleeper,
+    a word listed since a text was checked is masked, as on the cover's own headline."""
+    return masked(_cover_context(key, state, stream_dir, tc, own_band), bleeper)
+
+
+def masked(ctx: dict, bleeper) -> dict:
+    """The context with listed words masked in the band and side texts."""
+    if bleeper is None:
+        return ctx
+    band = ctx["band"] and {**ctx["band"], **{k: bleeper.mask(ctx["band"].get(k) or "")
+                                             for k in ("band_kicker", "band_headline")}}
+    return {**ctx, "band": band, "side": [{**s, "text": bleeper.mask(s["text"])} for s in ctx["side"]]}
+
+
+def _cover_context(key: str, state: dict, stream_dir: Path, tc: dict, own_band: str = "") -> dict:
     me = state[key]
     rank = {"compilation": 0, "segment": 1, "clip": 2}
     others = [(k, e) for k, e in state.items()
@@ -183,6 +198,9 @@ def cover_context(key: str, state: dict, stream_dir: Path, tc: dict, own_band: s
     for k, e in picks[:3]:
         photo = photo_file(tc, e.get("teaser_photo", ""), e.get("teaser_photo_label", ""))
         path = photo or stream_dir / "thumbs" / k / e["frames"][e["frame"] - 1]["path"]
+        if not photo and not path.exists():  # its candidates deleted: the teaser without a photo
+            side.append({"text": e["teaser"], "topic": e.get("topic") or "", "frame": None, "face": None})
+            continue
         side.append({"text": e["teaser"], "topic": e.get("topic") or "", "frame": path,
                      "face": WHOLE if photo else e["face"]})
     if not others:
@@ -310,10 +328,10 @@ def teaser_box(img: Image.Image, tc: dict, t: dict, box: tuple[int, int, int, in
         img.paste(photo, (x + w - pw - 6, top + 6))
     tw, th = w - pw - 18, y + h - top - 12
     size = t["text_size"]
-    while size > t["text_min"]:
+    while True:  # the first size that fits, at least text_min (text_size == text_min: tried once)
         f = cond_font(tc, size)
         lines = wrap_px(text, f, tw)
-        if len(lines) * size * 0.98 <= th and all(f.getlength(l) <= tw for l in lines):
+        if size <= t["text_min"] or (len(lines) * size * 0.98 <= th and all(f.getlength(l) <= tw for l in lines)):
             break
         size -= 1
     ty = top + 6

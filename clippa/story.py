@@ -599,7 +599,10 @@ def dossier(cfg: dict, b: dict, d: Path, claude, budget: Budget, prompts) -> dic
     moments = (jsonstate.read(d / "moments.json", {}) or {}).get("moments", [])
     srcs = sources(trail, sc["dossier_sources"])
     old = jsonstate.read(d / "dossier.json", {}) or {}
-    struck = {s["key"] for s in old.get("sources", []) if s.get("struck")}
+    # kept as their own list too: a struck source pushed out of the top dossier_sources by one
+    # rerun stays struck when a later one lists it again (unstriking a listed one still works)
+    listed = {s["key"]: bool(s.get("struck")) for s in old.get("sources", []) if s.get("key")}
+    struck = {k for k in old.get("struck", []) if k not in listed} | {k for k, v in listed.items() if v}
     for s in srcs:
         s["struck"] = s["key"] in struck
     # transcribed, not only picked: a failed download stays in the catalog (--from find goes on without it)
@@ -630,7 +633,7 @@ def dossier(cfg: dict, b: dict, d: Path, claude, budget: Budget, prompts) -> dic
     data = {"slug": b["slug"], "brief": b["brief"], "since": b["since"], "before": b["before"],
             "people": [p["name"] for p in b["people"]], "made_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "model": sc["dossier_model"], "notes": old.get("notes", ""), "dossier": out,
-            "moments": moments, "sources": srcs}
+            "moments": moments, "sources": srcs, "struck": sorted(struck)}
     jsonstate.write(d / "dossier.json", data)
     (d / "dossier.md").write_text(render(data), encoding="utf-8")
     print(f"dossier: {d / 'dossier.md'}")
@@ -698,14 +701,22 @@ def ask(cfg: dict, claude, budget: Budget, model: str, effort: str, system: str,
     return out
 
 
+OUTPUTS = {"triage": "triage.json", "find": "moments.json", "dossier": "dossier.json"}  # a step's file
+INPUT = {"triage": "swarm.json", "find": "triage.json", "dossier": "moments.json"}  # the file it was made from
+
+
 def done(d: Path, step: str) -> bool:
-    if step == "swarm":
-        return bool((jsonstate.read(d / "swarm.json", {}) or {}).get("runs"))
+    if step == "swarm":  # a run an OpenRouter limit cut short left its search unfinished
+        runs = (jsonstate.read(d / "swarm.json", {}) or {}).get("runs") or []
+        return bool(runs) and not runs[-1].get("limit")
     if step == "ingest":
         cat = load_catalog(d)
         return bool(cat) and all((item_dir(d, it) / "words.jsonl").exists() for it in cat.values()) \
             and (d / "index.sqlite").exists()
-    return (d / {"triage": "triage.json", "find": "moments.json", "dossier": "dossier.json"}[step]).exists()
+    # done only if made after its input: a rerun of an earlier step (--from find) that rewrote the
+    # input, then failed on this one, leaves this one to do rather than the old output "done"
+    out, src = d / OUTPUTS[step], d / INPUT[step]
+    return out.exists() and (not src.exists() or out.stat().st_mtime >= src.stat().st_mtime)
 
 
 def run(cfg: dict, slug: str, start: str | None = None, dry_run: bool = False, claude=None) -> float:
@@ -735,7 +746,9 @@ def run(cfg: dict, slug: str, start: str | None = None, dry_run: bool = False, c
                 break
             print(f"--- {step}", flush=True)
             if step == "swarm":
-                run_swarm(cfg, b, d, claude)
+                if limit := run_swarm(cfg, b, d, claude).get("limit"):
+                    raise ClipperError(f"story {slug}: an OpenRouter limit cut the search short ({limit[:200]}); "
+                                       f"once it's raised, clippa story run {slug} finishes it")
                 continue
             budget = budget or Budget(sc["budget_usd"], claude, spent_before=claude.cost)
             if step == "triage":

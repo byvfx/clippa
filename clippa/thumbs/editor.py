@@ -99,7 +99,8 @@ def edit_cover(stream_dir: Path, cfg: dict, key: str, changes: dict, preview: bo
     state = jsonstate.read(state_path, {}) or {}
     if key not in state:
         raise ClipperError("no cover yet for this item")
-    e = {**state[key], **_clean_changes(cfg, state[key], changes)}
+    clean = _clean_changes(cfg, state[key], changes)
+    e = {**state[key], **clean}
     for k in PHOTO_KEYS:
         if e.get(k) == "":
             e.pop(k)
@@ -114,22 +115,29 @@ def edit_cover(stream_dir: Path, cfg: dict, key: str, changes: dict, preview: bo
         tc = {**cfg["thumbnail"]}
         tc["_photos"] = photos(tc)
         tc_enq, date, own_band = enquirer_setup(stream_dir, cfg, tc)
-        e = printable(e, Bleeper({**cfg["bleep"], "mode": "bleep"}))
+        bleeper = Bleeper({**cfg["bleep"], "mode": "bleep"})
+        e = printable(e, bleeper)
         frame = stream_dir / "thumbs" / key / e["frames"][e["frame"] - 1]["path"]
         if not frame.exists():
             grab(x["video"], e["t"], frame)
         dst = stream_dir / "thumbs" / key / "_preview.jpg"
         if e.get("style") == "enquirer":
-            compose_enquirer(stream_dir, key, e, cover_context(key, {**state, key: e}, stream_dir, tc, own_band),
+            compose_enquirer(stream_dir, key, e, cover_context(key, {**state, key: e}, stream_dir, tc, own_band, bleeper),
                              tc_enq, date, x["video"], dst)
         else:
             compose(frame, e, tc, dst)
         return dst
     with jsonstate.update(state_path, {}) as fresh:
-        fresh[key] = {**fresh.get(key, state[key]), **{k: v for k, v in e.items()}}
+        # only the changes go onto the entry as it is now: a re-pick saved since this read stays
+        new = {**fresh.get(key, state[key]), **clean}
+        if "frame" in changes:
+            new["t"] = e["t"]
         for k in PHOTO_KEYS:
-            if k not in e:
-                fresh[key].pop(k, None)
-    wide = any(k in changes for k in ("teaser", "teaser_photo", "teaser_photo_label"))
+            if new.get(k) == "":
+                new.pop(k)
+        fresh[key] = new
+    # the teaser and the band print on the other covers too
+    wide = any(k in changes for k in ("teaser", "teaser_photo", "teaser_photo_label",
+                                      "band_kicker", "band_headline"))
     run(stream_dir, cfg, ids=None if wide else [state[key]["id"]], compose_only=True)
     return x["video"].with_suffix(".jpg")

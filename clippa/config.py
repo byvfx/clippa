@@ -287,10 +287,13 @@ def _apply_env(cfg: dict, only: set[str] | None = None, local: dict | None = Non
         for key, value in values.items():
             hit = env_lookup(f"CLIPPER_{section}_{key}".upper())
             if hit is not None:
-                values[key] = _coerce(hit[1], value, hit[0])
+                # the default's type, not whatever the TOML wrote (an int 8 where 8.0 is meant
+                # would refuse "8.5"); a key with no typed default goes by its value
+                like = (DEFAULTS.get(section) or {}).get(key)
+                values[key] = _coerce(hit[1], value if like is None else like, hit[0])
 
 
-OPTIONAL_PATHS = {"prompts"}    # "" (unset) resolves to None, never to a folder
+OPTIONAL_PATHS = {"prompts", "broll", "clipart"}    # "" (unset) resolves to None, never to a folder
 
 
 def _resolve_paths(paths: dict, base: Path, keys=None) -> None:
@@ -306,7 +309,7 @@ def _resolve_photos(cfg: dict, base: Path) -> None:
     """[thumbnail] photos, a folder outside [paths]: relative to the config file like [paths],
     not to wherever the command runs ("" stays unset). Kept a str."""
     d = (cfg.get("thumbnail") or {}).get("photos")
-    if d and not Path(d).expanduser().is_absolute():
+    if d:   # "~/x" expanded too (an absolute one drops base)
         cfg["thumbnail"]["photos"] = str(base / Path(d).expanduser())
 
 
@@ -708,11 +711,12 @@ def _for_stream(cfg: dict, sdir: Path) -> dict:
     out = for_show(cfg, key, channel)
     path = sdir / STREAM_CONFIG
     try:
-        mtime = path.stat().st_mtime
+        st = path.stat()
     except OSError:
         return out
     root = _root(cfg)
-    cache_key = ("stream", str(sdir), key, channel, mtime, music_settings(root)[0])
+    # mtime_ns and size: two saves within the clock's tick (Windows) must not read as one
+    cache_key = ("stream", str(sdir), key, channel, st.st_mtime_ns, st.st_size, music_settings(root)[0])
     if cache_key in root["_resolved"]:
         return root["_resolved"][cache_key]
     overrides = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -723,7 +727,10 @@ def _for_stream(cfg: dict, sdir: Path) -> dict:
             raise ClipperError(f"{path}: unknown setting [{section}] {', '.join(unknown)}")
         res[section].update(copy.deepcopy(values))
     _apply_env(res, set(overrides), root["_local"])
+    if "paths" in overrides:   # as for_show does: a stream's own folder is a Path, from the config's folder
+        _resolve_paths(res["paths"], root["_dir"], list(overrides["paths"]))
     _resolve_photos(res, root["_dir"])  # the stream's own, or local/env re-applied over it
+
     res["_root"] = root
     check_choices(res, f"{path}: ")
     root["_resolved"][cache_key] = res

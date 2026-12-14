@@ -280,6 +280,12 @@ def cut_before(stage: str, wc: dict) -> tuple[str, tuple[str, ...]] | None:
     return stages.cut_before(stage, wc)
 
 
+def short_sigs(stream_dir: Path) -> dict[str, str | None]:
+    """Each Short's render signature (shorts.json): a rerun that changes one made a new video."""
+    return {k: v.get("sig") for k, v in (jsonstate.read_or(stream_dir / "shorts.json", {}) or {}).items()
+            if isinstance(v, dict)}
+
+
 def review_due(cfg: dict, stream_dir: Path) -> bool:
     """A review stage was skipped for want of Kitsu, which is set up now: `clippa run` would send
     it, though waiting() reads the skip as done (#434)."""
@@ -320,6 +326,7 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
         if again:
             order = order[:order.index("faces") + 1] + ["shorts"] + order[order.index("faces") + 1:]
         ran = set()
+        reshot = False   # the Shorts rerun after faces changed a Short already in review
         for i, stage in enumerate(order):
             if run.lost:  # the heartbeat found the lock taken over
                 raise Busy(f"{name}: another worker took the stream over")
@@ -330,11 +337,13 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
                 # skipped for no Kitsu, which is set up now: review it. "todo", not dropped: with no
                 # record, previews a failed publish left would count as done (Copilot on #466)
                 run.data["stages"][stage] = {"status": "todo", "note": TO_REVIEW}
-            if not force and not rerun and run.done(stage):
+            if not force and not rerun and run.done(stage) and not (stage == "review" and reshot):
                 run.data["stages"].setdefault(stage, {"status": "done", "note": "output found"})
                 continue
             before = cut_before(stage, wc)
-            if before and run.done(before[0]) and not cut_videos(stream_dir, before[1]):
+            if before and run.done(before[0]) and not cut_videos(stream_dir, before[1]) \
+                    and not (stage == "review" and reshot):   # #64: the new Shorts go to review
+
                 # No picks, or no segment long enough: nothing to describe or review.
                 run.data["stages"][stage] = {"status": "skipped", "note": "nothing was cut"}
                 sync_review_off(run)  # not for want of Kitsu any more (the other lane may still be)
@@ -357,10 +366,12 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
             cmd += show_args(cfg) + stage_args(stage, str(stream_dir), wc, force)  # --show carries over
             st = run.data["stages"][stage] = {"status": "running", "started": now_iso(),
                                               "log": log_path.name}
-            run.save()
+            if not run.save():  # taken over since the loop's check: the new holder runs it
+                raise Busy(f"{name}: another worker took the stream over")
             log.info("%s: %s (stage %d of %d)", name, stage, i + 1, len(order))  # #205
             t = time.time()
             keys_then = stream_keys(cfg, stream_dir)  # the keys this stage starts with (Copilot, #281)
+            sigs_then = short_sigs(stream_dir) if rerun else None
             env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
             with open(log_path, "a", encoding="utf-8") as out:
                 out.write(f"\n=== {now_iso()} {' '.join(cmd[3:])}\n")
@@ -390,6 +401,8 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
                 log.error("%s: %s failed (%s), see %s", name, stage, exit_text(code), log_path)
                 return False
             st["status"] = "done"
+            if rerun and short_sigs(stream_dir) != sigs_then:
+                reshot = True
             clips = run.data["stages"].get("clips_review", {})
             if stage == "review" and (clips.get("note") == NO_KITSU or clips.get("status") == "todo"):
                 # the slow lane's publish sends every kind, the clips too: their no-Kitsu skip is over

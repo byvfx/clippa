@@ -305,6 +305,15 @@ def add(cfg: dict, person: str, data: bytes, source: dict, claude=None, say=prin
     with jsonstate.update(d / INDEX, {}) as idx:
         if pid in idx.get("photos", {}) or source["key"] in idx.get("dropped", []):
             return None  # another find or grab added (or dropped) it meanwhile: leave it as it is
+        # the same photo under another key, added by a run at the same time (checked above
+        # against the index as it was before the crop and the label)
+        twin = next((o for o, ph in idx.get("photos", {}).items()
+                     if ph.get("emb") and float(emb @ ph["emb"]) >= SAME_PHOTO), None)
+        if twin:
+            (d / f"{pid}.jpg").unlink(missing_ok=True)
+            say(f"  {source.get('url') or source['key']}: the same photo as {twin}")
+            return None
+
         if sure(cc, score, entry) and len(kept({"photos": idx.get("photos", {})})) + single < cc["target"]:
             entry["status"], entry["auto_kept"] = "kept", True
         idx.setdefault("photos", {})[pid] = entry
@@ -348,7 +357,8 @@ def label_photo(cfg: dict, path: Path, claude) -> dict:
                               content, schema, cc["label_effort"])
     if not out:
         return {"label": "", "flag": "the model wouldn't label it"}
-    return {"label": out["label"], "flag": "" if out["usable"] else out["why"][:200]}
+    # not usable with no reason given is still a flag: sure() mustn't keep it
+    return {"label": out["label"], "flag": "" if out["usable"] else (out["why"].strip()[:200] or "not usable")}
 
 
 def add_file(cfg: dict, person: str, src: str, claude=None, say=print) -> str | None:
@@ -396,6 +406,8 @@ def grab(cfg: dict, sdir: Path, person: str | None, n: int, claude=None, say=pri
         room = {nm: cfg["cast"]["target"] - count(everyone.get(nm)) for nm in names}
         names = [nm for nm in names if room[nm] > 0]
     if not names:  # before the source is looked for: an old stream whose source is gone is fine then
+        if marker:   # done for this stream: the worker's stage reads the marker (stages.py)
+            jsonstate.write(sdir / "cast_grab.json", {"at": now(), "added": {}})
         return 0
     src, added, by = source_file(sdir), 0, {}
     with tempfile.TemporaryDirectory() as tmp:

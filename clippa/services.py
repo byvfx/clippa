@@ -53,8 +53,10 @@ def recorder(cfg: dict, now: datetime | None = None) -> dict:
     at = hb.get("at") or ""
     try:
         age = ((now or datetime.now(UTC)) - datetime.fromisoformat(at)).total_seconds()
-    except ValueError:
+    except (ValueError, TypeError):
         age = None
+        if hb and not error:   # a heartbeat whose time can't be read says nothing about what is live
+            error = f"its time {at!r} doesn't parse"
     up = age is not None and age < HEARTBEAT_S
     channels = hb.get("channels") or {}
     live = [slug for slug, state in channels.items() if up and state != "offline"]
@@ -132,7 +134,7 @@ def run_task(name: str, action: str, cfg: dict | None = None) -> int:
         return 1
     if sys.platform != "win32":
         print(f"{name}: not a Windows scheduled task on this machine ({TASKS[name].name} is Windows only)")
-        return 0
+        return 0 if action == "status" else 1   # nothing was stopped or restarted
     return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                            "-File", str(TASKS[name]), ACTION_FLAG[action]], check=False).returncode
 

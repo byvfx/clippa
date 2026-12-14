@@ -21,6 +21,7 @@ words.jsonl when diarization.json exists.
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 import math
 from collections import defaultdict
@@ -80,8 +81,12 @@ def apply(sdir: Path, cfg: dict) -> dict:
     if bank["voices"] and bank["model"] != d["model"]:
         print(f"enrolled voices are from {bank['model']}, this stream from {d['model']}: not matching")
         bank = {"model": "", "voices": {}}
+    # which diarization the labels belong to: a new one renumbers SPEAKER_xx, so a name set by
+    # hand for the old SPEAKER_01 would land on someone else
+    run = diarization_id(d)
     try:
-        old = jsonstate.load(sdir / "speakers.json")["speakers"]
+        prev = jsonstate.load(sdir / "speakers.json")
+        old = prev["speakers"] if prev.get("diarization", run) == run else {}
     except FileNotFoundError:
         old = {}
     talk: dict[str, float] = defaultdict(float)
@@ -104,17 +109,24 @@ def apply(sdir: Path, cfg: dict) -> dict:
             entry.update(name=closest, by="voice")
         speakers[label] = entry
     jsonstate.write(sdir / "speakers.json",
-                    {"model": d["model"], "voices": str(voices_path(cfg)), "speakers": speakers}, indent=1)
+                    {"model": d["model"], "voices": str(voices_path(cfg)), "diarization": run,
+                     "speakers": speakers}, indent=1)
 
     wpath = sdir / "words.jsonl"
-    if wpath.exists():
-        words = [json.loads(line) for line in wpath.read_text(encoding="utf-8").splitlines() if line]
-        for w, label in zip(words, label_words(words, d["turns"])):
-            w["speaker"] = speakers.get(label, {}).get("name", label) if label else None
-        tmp = wpath.with_suffix(".tmp")
-        tmp.write_text("".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words), encoding="utf-8")
-        tmp.replace(wpath)
+    # under its lock (transcribe writes it under the same one), read and written whole, so a
+    # transcript written meanwhile isn't replaced by this older copy
+    with jsonstate.locked(wpath):
+        if wpath.exists():
+            words = [json.loads(line) for line in wpath.read_text(encoding="utf-8").splitlines() if line]
+            for w, label in zip(words, label_words(words, d["turns"])):
+                w["speaker"] = speakers.get(label, {}).get("name", label) if label else None
+            jsonstate.write_text(wpath, "".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words))
     return speakers
+
+
+def diarization_id(d: dict) -> str:
+    """A short hash of a diarization's turns: what speakers.json's labels belong to."""
+    return hashlib.sha1(json.dumps(d.get("turns", [])).encode()).hexdigest()[:12]
 
 
 def set_names(sdir: Path, names: dict[str, str]) -> None:
@@ -138,21 +150,22 @@ def enroll(sdir: Path, cfg: dict, labels: list[str]) -> None:
     """Add these speakers' voices to the show's enrolled voices under their names."""
     d = jsonstate.load(sdir / "diarization.json")
     names = jsonstate.load(sdir / "speakers.json")["speakers"]
-    bank = load_voices(cfg)
-    if bank["voices"] and bank["model"] != d["model"]:
-        raise ClipperError(f"{voices_path(cfg)} holds {bank['model']} voices; this stream is {d['model']}")
-    bank["model"] = d["model"]
-    for label in labels:
-        name = names[label].get("name")
-        if not name or label not in d["embeddings"]:
-            raise ClipperError(f"{label}: needs a name and a voice embedding to enroll")
-        refs = bank["voices"].setdefault(name, [])
-        refs.append(d["embeddings"][label])
-        del refs[:-cfg["speakers"]["max_refs"]]
-        print(f"enrolled {name} from {sdir.name} {label} ({len(refs)} sample(s))")
     path = voices_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
-    jsonstate.write(path, bank, indent=None)
+    # under the bank's lock: two enrollments at once both keep their voices
+    with jsonstate.update(path, {"model": "", "voices": {}}, indent=None) as bank:
+        bank.setdefault("voices", {})
+        if bank["voices"] and bank.get("model") != d["model"]:
+            raise ClipperError(f"{path} holds {bank.get('model')} voices; this stream is {d['model']}")
+        bank["model"] = d["model"]
+        for label in labels:
+            name = names[label].get("name")
+            if not name or label not in d["embeddings"]:
+                raise ClipperError(f"{label}: needs a name and a voice embedding to enroll")
+            refs = bank["voices"].setdefault(name, [])
+            refs.append(d["embeddings"][label])
+            del refs[:-cfg["speakers"]["max_refs"]]
+            print(f"enrolled {name} from {sdir.name} {label} ({len(refs)} sample(s))")
 
 
 def show(sdir: Path, cfg: dict, speakers: dict, lines: int = 3) -> None:

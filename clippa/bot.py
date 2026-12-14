@@ -43,6 +43,7 @@ import contextlib
 import io
 import logging
 import os
+import re
 import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
@@ -85,7 +86,9 @@ BLINDS_POST_S = 300  # ...and asks about the blinds `clippa blinds check` (a ser
 
 
 class UserError(Exception):
-    pass
+    def __init__(self, msg: str, partly_done: bool = False):
+        super().__init__(msg)
+        self.partly_done = partly_done   # actions.PartlyDone: something did change
 
 
 def plan_question(cfg: dict, ref: str) -> str:
@@ -123,6 +126,11 @@ def _dm_kwargs(message) -> dict:
     return kwargs or {"content": ""}
 
 
+def refused_for_good(status: int) -> bool:
+    """A Discord HTTP status that a resend won't change: a 4xx but 429 (rate limited)."""
+    return 400 <= status < 500 and status != 429
+
+
 def chunks(lines: list[str], size: int = 3900) -> list[str]:
     out, cur = [], ""
     for line in lines:
@@ -131,6 +139,21 @@ def chunks(lines: list[str], size: int = 3900) -> list[str]:
             cur = ""
         cur += line + "\n"
     return out + ([cur] if cur else [])
+
+
+def message_groups(pages: list[str], total: int = 5800, most: int = 10) -> list[list[str]]:
+    """Pages grouped into messages Discord takes: at most 10 embeds in one, and 6000 characters
+    for all of their text together (5800 here, room for a title)."""
+    groups: list[list[str]] = []
+    cur: list[str] = []
+    n = 0
+    for p in pages:
+        if cur and (len(cur) == most or n + len(p) > total):
+            groups.append(cur)
+            cur, n = [], 0
+        cur.append(p)
+        n += len(p)
+    return groups + ([cur] if cur else [])
 
 
 class CardButton(discord.ui.DynamicItem[discord.ui.Button],
@@ -250,7 +273,16 @@ def view_for(components: list[dict]) -> discord.ui.View:
     return view
 
 
+def first_allowed(dc: dict) -> int:
+    """The first of [discord] allowed_user_ids as written (0 for none): who gets the DMs when
+    [notify] user_id is empty. notify.user_ids is a set, which has no first."""
+    ids = dc["allowed_user_ids"]
+    ids = ids.replace(",", " ").split() if isinstance(ids, str) else list(ids)
+    return int(ids[0]) if ids else 0
+
+
 class Bot(discord.Client):
+
     def __init__(self, cfg: dict):
         super().__init__(intents=discord.Intents(guilds=True))
         self.cfg = cfg
@@ -435,7 +467,11 @@ class Bot(discord.Client):
         todo, more = await asyncio.to_thread(blinds.start_digest, cfg, day)
         if not todo:  # nothing new today: no digest
             return
-        head = await channel.send(blinds.digest_head(day, len(todo), more), allowed_mentions=quiet)
+        try:
+            head = await channel.send(blinds.digest_head(day, len(todo), more), allowed_mentions=quiet)
+        except discord.HTTPException:   # nothing of it went out: the day isn't used up
+            await asyncio.to_thread(blinds.undo_digest, cfg, day)
+            raise
         try:
             where = await head.create_thread(name=f"Blinds {day}", auto_archive_duration=10080)
         except discord.HTTPException as e:  # no Create Public Threads: the channel itself
@@ -473,7 +509,8 @@ class Bot(discord.Client):
                 except discord.HTTPException as e2:  # tried again next pass; the digest still goes
                     log.warning(f"blinds: reveal of {b['id']} not posted ({e2.text or e2.status})")
                     continue
-            await asyncio.to_thread(blinds.mark_told, cfg, b["id"])
+            await asyncio.to_thread(blinds.mark_told, cfg, b["id"], b)
+
         log.info(f"blinds: {len(todo)} reveal follow-up(s)")
 
     async def blind_answer(self, interaction: discord.Interaction, bid: str, name: str = "", why: str = "",
@@ -495,7 +532,7 @@ class Bot(discord.Client):
         """DM the queued notifications (#22, clippa/alerts.py) every minute."""
         await self.wait_until_ready()
         nc = self.cfg["notify"]
-        uid = int(nc["user_id"] or min(self.allowed, default=0))
+        uid = int(nc["user_id"] or first_allowed(self.cfg["discord"]))
         if not uid:
             log.warning("notify: no [notify] user_id or [discord] allowed_user_ids; no DMs")
             return
@@ -509,7 +546,14 @@ class Bot(discord.Client):
                 if msgs:
                     user = self.get_user(uid) or await self.fetch_user(uid)
                     for m in msgs:
-                        await user.send(**_dm_kwargs(m))
+                        try:
+                            await user.send(**_dm_kwargs(m))
+                        except discord.HTTPException as e:
+                            if not refused_for_good(e.status):   # 429, 5xx: the whole batch next pass
+                                raise
+                            # Discord won't ever take this one: drop it, or the ones sent before
+                            # it go out again every minute
+                            log.warning(f"notify: Discord refused a DM ({e.status} {e.text}); dropped: {str(m)[:200]}")
                     log.info(f"notify: sent {len(files)} notification(s) in {len(msgs)} DM(s)")
                 if files:  # sent, or skipped (kind off, cooldown): either way handled
                     await asyncio.to_thread(alerts.done, self.cfg, files, st)
@@ -602,7 +646,7 @@ class Bot(discord.Client):
         cfg, quiet = self.cfg, discord.AllowedMentions.none()
         show = ""
         try:
-            if ref.startswith("s"):
+            if re.fullmatch(r"s\d+", ref):   # a suggestion; a show key may start with s too (studio.42)
                 show, ids = await asyncio.to_thread(news.suggestion, cfg, int(ref[1:]))
             else:
                 show, _, ids_text = ref.rpartition(".")
@@ -628,7 +672,7 @@ class Bot(discord.Client):
                 text, used = news.context_block(found)  # what Add queues, whole (at most CONTEXT_MAX)
                 show = show or (await asyncio.to_thread(news.story_show, cfg, found[0]) if found else "")
                 view = discord.ui.View(timeout=None)
-                add_ref = ref if ref.startswith("s") else f"{show or '-'}.{'-'.join(map(str, used))}"
+                add_ref = ref if re.fullmatch(r"s\d+", ref) else f"{show or '-'}.{'-'.join(map(str, used))}"
                 view.add_item(CardButton("newsadd", add_ref, "Add it", discord.ButtonStyle.success))
                 await interaction.response.send_message(
                     f"For {news.show_names(cfg).get(show, show) or 'which show? (`clippa news context --show`)'}'s "
@@ -665,7 +709,7 @@ class Bot(discord.Client):
                 with contextlib.redirect_stdout(out):
                     return fn(*args, **kwargs)
             except (ClipperError, SystemExit) as e:
-                raise UserError(str(e)) from None
+                raise UserError(str(e), isinstance(e, actions.PartlyDone)) from None
             finally:
                 if out.getvalue().strip():
                     log.info(out.getvalue().rstrip())
@@ -690,7 +734,7 @@ class Bot(discord.Client):
         if action == "retitle":
             try:
                 item = actions.resolve(self.cfg, ref)
-                row = actions.describe(self.cfg, item.stream_dir)[item.key]
+                row = actions.describe(self.cfg, item.stream_dir, links=False)[item.key]   # files only: 3 s to open the form
             except (ClipperError, KeyError) as e:
                 await interaction.response.send_message(f"Can't edit {ref}: {e}", ephemeral=True)
                 return
@@ -701,11 +745,11 @@ class Bot(discord.Client):
             if action in ("pin", "thumbtext", "rtfix"):
                 try:
                     item = actions.resolve(self.cfg, ref)
-                    row = actions.describe(self.cfg, item.stream_dir)[item.key]
+                    row = actions.describe(self.cfg, item.stream_dir, links=False)[item.key]   # no Kitsu read
                     default = row[{"pin": "publish_at", "thumbtext": "thumb_text", "rtfix": "comment"}[action]]
                 except (ClipperError, KeyError):
                     pass
-            await interaction.response.send_modal(Form(self, action, ref, default[:100],
+            await interaction.response.send_modal(Form(self, action, ref, default,   # Form cuts it to the field's length
                                                        plan_question(self.cfg, ref) if action == "rtanswer" else ""))
             return
         await interaction.response.defer()
@@ -740,13 +784,14 @@ class Bot(discord.Client):
             action = "changes"
         try:
             row, note = await self.blocking(self.do, action, ref, text, who)
-        except UserError as e:
-            await interaction.followup.send(f"Nothing changed: {e}", ephemeral=True)
+        except UserError as e:   # #10: a YouTube rename that went through isn't "nothing changed"
+            await interaction.followup.send(f"{'Only partly done' if e.partly_done else 'Nothing changed'}: {e}",
+                                            ephemeral=True)
             return
         if row.get("unreviewed"):
             await interaction.followup.send(note, ephemeral=True)
             return
-        embed, _ = notify.card(row)
+        embed, comps = notify.card(row)
         if interaction.message and not offered:
             kwargs = {}
             thumb = action == "thumbtext" and row["thumbnail"] is not None
@@ -755,8 +800,12 @@ class Bot(discord.Client):
                     *(a for a in interaction.message.attachments
                       if not a.filename.lower().endswith(".jpg")),
                     discord.File(row["thumbnail"])]
-            await interaction.edit_original_response(embed=discord.Embed.from_dict(embed), **kwargs)
+            # the buttons too: remember_row signs embed and buttons, so a card whose buttons
+            # changed (a resplit, a YouTube link) must show them or no pass would ever fix it
+            await interaction.edit_original_response(embed=discord.Embed.from_dict(embed),
+                                                     view=view_for(comps), **kwargs)
             with contextlib.suppress(Exception):  # so the next refresh pass skips this card
+
                 cardsync.remember_row(row, interaction.message.id, thumb)
         verb = actions.done_word(action, row)   # #499: the same words as the war room and chat
         if action == "details":
@@ -873,12 +922,11 @@ def register_commands(bot: Bot) -> None:  # noqa: C901
         lines = [f"`{r['short']}` {length(r['duration_s'])} "
                  f"[{r['title'][:80]}]({r['kitsu_url']}) · {actions.decision_text(r)}"
                  for r in rows]
-        pages = chunks(lines)
-        for i in range(0, len(pages), 10):
+        for i, group in enumerate(message_groups(chunks(lines))):
             await interaction.followup.send(embeds=[
                 discord.Embed(title=f"{len(rows)} items" if i + j == 0 else None,
                               description=p, color=notify.COLORS["accent"])
-                for j, p in enumerate(pages[i:i + 10])])
+                for j, p in enumerate(group)])
 
     @tree.command(description="Show one item's card and buttons")
     @app_commands.describe(item="e.g. c03 or kick-131151926/s02", preview="attach the preview video")
@@ -913,10 +961,10 @@ def register_commands(bot: Bot) -> None:  # noqa: C901
                  f"{e['kind']} · {e['title'][:80]}"
                  + (" · uploaded" if e.get("status") == "uploaded" else "")
                  + (" · pinned" if e.get("source") == "pinned" else "") for e in entries]
-        pages = chunks(lines or ["Nothing scheduled."])
-        await interaction.followup.send(embeds=[
-            discord.Embed(title=f"Next {days} days ({cfg['schedule']['timezone']})" if i == 0 else None,
-                          description=p, color=notify.COLORS["accent"]) for i, p in enumerate(pages[:10])])
+        for i, group in enumerate(message_groups(chunks(lines or ["Nothing scheduled."]))):
+            await interaction.followup.send(embeds=[
+                discord.Embed(title=f"Next {days} days ({cfg['schedule']['timezone']})" if i + j == 0 else None,
+                              description=p, color=notify.COLORS["accent"]) for j, p in enumerate(group)])
 
     @tree.command(description="Post a stream's review cards to the review channel")
     @app_commands.describe(stream="stream id", force="repost items already posted")

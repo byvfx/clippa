@@ -76,7 +76,7 @@ def test_score_counts_recall_precision_and_hard_rule_keeps():
     assert res["right"] == 2 and res["n"] == 5
     assert res["per_label"]["keep"] == {"n": 2, "recall": 0.5, "precision": 0.5}
     assert res["kept_hard_rule"] == 1  # c: a played clip kept
-    assert res["keep_right"] == 3  # a, d, e right (e: "error" is not a keep); b, c wrong
+    assert res["keep_right"] == 2  # a, d right; b, c wrong; e failed ("error"): not a right reject
     assert res["confusion"]["no_clip>error"] == 1
 
 

@@ -104,7 +104,7 @@ COLUMNS = [
     ("Shot", "Score", "number", None),
     # Segments: the model score (#258, segments.json score; 1-10), what the budget ranks by.
     ("Sequence", "Score", "number", None),
-    ("Shot", "Found by", "list", ["chat", "transcript"]),
+    ("Shot", "Found by", "list", ["chat", "transcript", "hand"]),
     # Shorts: the crop layout (a name from [shorts] layouts); edit it and rerun clippa shorts.
     ("Shot", "Layout", "string", None),
     # Shorts: seconds of voices that aren't the show's own people (speaker tags); over
@@ -252,6 +252,9 @@ def items(stream_dir: Path, include: list[str], cfg: dict | None = None) -> list
     # the model score (#258): segments.json's, newer than a cut sidecar's when --score ran later
     scores = {s["id"]: s["score"] for s in seg_data["segments"] if "score" in s}
     score_whys = {s["id"]: s["score_why"] for s in seg_data["segments"] if s.get("score_why")}
+    # once a score run covered the stream, a segment it left out has no score: "" clears the
+    # column, rather than the cut sidecar's older score (one the auto floor could approve by)
+    scored_run = bool(seg_data.get("score"))
 
     def segment_of(t: float) -> dict | None:
         i = bisect.bisect_right(starts, t) - 1
@@ -267,8 +270,8 @@ def items(stream_dir: Path, include: list[str], cfg: dict | None = None) -> list
                         "description": d["description"],
                         "duration_s": d["end_s"] - d.get("cut_start_s", d["start_s"]),
                         "fields": {"Topic": d["topic"], "Source audio": d["source_share"],
-                                   "Score": scores.get(d["id"], d.get("score"))},
-                        "why": score_whys.get(d["id"], d.get("score_why", "")), "meta": d})
+                                   "Score": scores.get(d["id"], "" if scored_run else d.get("score"))},
+                        "why": score_whys.get(d["id"], "" if scored_run else d.get("score_why", "")), "meta": d})
     if "picks" in include:
         for side in sorted((stream_dir / "clips").glob("*.json")):
             d = jsonstate.load(side)
@@ -307,7 +310,10 @@ def items(stream_dir: Path, include: list[str], cfg: dict | None = None) -> list
                         "seq_title": d["title"], "type": "Compilation",
                         "file": side.with_suffix(".mp4"), "title": d["title"],
                         "description": d["description"], "duration_s": d["duration_s"],
-                        "fields": {"Topic": d["topic"]}, "meta": {**d, "id": key},
+                        # its best segment's model score, as the scheduler ranks it (auto_min_compilation)
+                        "fields": {"Topic": d["topic"],
+                                   "Score": max((scores[i] for i in d["segments"] if i in scores), default="")},
+                        "meta": {**d, "id": key},
                         "segments": d["segments"]})
     ls = Listing()
     out = [it for it in out if ls.exists(it["file"])]
@@ -566,7 +572,7 @@ def ensure_playlist(gazu, proj: dict, ep: dict, name: str, for_entity: str,
     if not pl:
         pl = gazu.playlist.new_playlist(proj, name, episode=ep, for_entity=for_entity)
     if pl.get("episode_id") != ep["id"]:
-        raise RuntimeError(f"playlist {name!r} belongs to another episode")
+        raise ClipperError(f"playlist {name!r} belongs to another episode")
     pl = gazu.playlist.get_playlist(pl)  # the full record; entry updates need its "shots"
     pl["shots"] = pl.get("shots") or []  # a new playlist reports None, not []
     have = {e.get("entity_id") for e in pl["shots"]}
@@ -822,17 +828,20 @@ def columns_to_fill(values: dict, before: dict, current: dict, tf: str | None,
 OWNED = ("Hold",)  # columns where only a value Clippa wrote counts as its proposal
 
 
-def proposals_to_keep(fields: dict, before: dict, written: set[str]) -> dict:
+def proposals_to_keep(fields: dict, before: dict, written: set[str],
+                      columns: set[str] | None = None) -> dict:
     """What review_state.json keeps as our proposals (columns_to_fill's `before`): every
-    field as proposed, except an OWNED column whose new proposal wasn't written and wasn't
-    ours already. There the earlier proposal stays, so a value set by hand (a Hold put on a
-    clean Short) is never taken for ours and released by a later proposal."""
-    out = {n: str(v) for n, v in fields.items()}
-    for n in OWNED:
-        if n in out and n not in written and before.get(n) != out[n]:
+    field as proposed, except a column (of `columns`; None: every field) whose new proposal
+    wasn't written and differs from what we proposed before. The column then shows a value of
+    a person's (columns_to_fill writes over our own), even one a new draft happens to match:
+    the earlier proposal stays, so it is never taken for ours and replaced by a later one. An
+    OWNED column with no earlier proposal keeps none (a Hold put on a clean Short by hand)."""
+    out = {n: str(v) for n, v in fields.items() if v is not None}
+    for n in list(out) if columns is None else [n for n in out if n in columns]:
+        if n not in written and before.get(n) != out[n]:
             if n in before:
                 out[n] = before[n]
-            else:
+            elif n in OWNED:
                 del out[n]
     return out
 
@@ -848,7 +857,8 @@ def fill_columns(gazu, proj: dict, todo: list[dict], state: dict, state_path: Pa
             continue
         etype = ENTITY[it["kind"]]
         current = entity_data(gazu, etype, st["entity_id"])
-        values = {fmap[(etype, n)]: str(v) for n, v in it["fields"].items() if (etype, n) in fmap}
+        values = {fmap[(etype, n)]: str(v) for n, v in it["fields"].items()
+                  if (etype, n) in fmap and v is not None}   # None: no value, never the text "None"
         before = {fmap[(etype, n)]: str(v) for n, v in st.get("fields", {}).items()
                   if (etype, n) in fmap}
         tf = fmap.get((etype, THUMB_COL))
@@ -859,8 +869,21 @@ def fill_columns(gazu, proj: dict, todo: list[dict], state: dict, state_path: Pa
             write_data(gazu, etype, st["entity_id"], missing)
             filled += 1
         written = {n for (e, n), fid in fmap.items() if e == etype and fid in missing}
-        st["fields"] = proposals_to_keep(it["fields"], st.get("fields", {}), written)
-    state = jsonstate.merge(state_path, state, [it["key"] for it in todo if it["key"] in state])
+        st["fields"] = proposals_to_keep(it["fields"], st.get("fields", {}), written,
+                                         {n for (e, n) in fmap if e == etype})
+    # Only what this pass changed (the proposals, the cover text), into the entries as they
+    # are now: a retake may have published a newer revision of the same item meanwhile, and a
+    # whole stale entry would put the old preview and video back over it.
+    keys = [it["key"] for it in todo if it["key"] in state]
+    with jsonstate.update(state_path, {}) as fresh:
+        for k in keys:
+            if k not in fresh:
+                fresh[k] = state[k]
+                continue
+            fresh[k]["fields"] = state[k].get("fields", {})
+            if "thumbnail_text" in state[k]:
+                fresh[k]["thumbnail_text"] = state[k]["thumbnail_text"]
+    state = fresh
     print(f"custom columns filled on {filled} items")
     return state
 
@@ -1260,7 +1283,13 @@ def sync(stream_dir: Path, cfg: dict, keys: list[str] | None = None,
         for k, cur in have.items():
             if k in out and (cur.get("updated_at") or "") > (out[k].get("updated_at") or ""):
                 out[k] = cur
-        out = {k: out[k] for k in state if k in out}  # state order; drops items no longer published
+        # Published items as they are now, not when this sync began: one published and synced
+        # meanwhile (the worker, another sync) keeps the decision that sync wrote.
+        now_state = jsonstate.read(stream_dir / "review_state.json", state)
+        for k in now_state:
+            if k not in out and k in have:
+                out[k] = have[k]
+        out = {k: out[k] for k in now_state if k in out}  # state order; drops items no longer published
         jsonstate.write(review_path, out)
     if quiet:
         return out

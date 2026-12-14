@@ -172,7 +172,9 @@ def plan(cfg: dict, slug: str, force: bool = False, claude=None) -> dict:
         return cats[m["subject"]].get(m["item"]) or {"id": m["item"]}
 
     # a source struck in dossier.json is out of the edit too: its moments aren't offered
-    struck = {x["key"] for x in dj.get("sources", []) if x.get("struck") and x.get("key")}
+    # (and one struck before, no longer listed: dossier.json's own `struck` list keeps it)
+    listed = {x["key"]: bool(x.get("struck")) for x in dj.get("sources", []) if x.get("key")}
+    struck = {k for k, v in listed.items() if v} | {k for k in dj.get("struck", []) if k not in listed}
     kept = [m for m in moments if item_of(m).get("key") not in struck]
     if len(kept) < len(moments):
         print(f"  {len(moments) - len(kept)} moments left out: their source is struck in dossier.json")
@@ -432,6 +434,13 @@ def loud(lufs: float) -> list:
     return ["lufs", lufs]
 
 
+def bleep_mark(bleeper) -> list:
+    """What the parts are bleeped with, for the cut's signature and the parts' file names (with
+    loud()): bleeping turned on, off or given other words renders the parts again. Nothing
+    while it is off, so cuts made before this was kept are kept."""
+    return ["bleep", bleeper.mode, bleeper.rx.pattern] if bleeper.on else []
+
+
 def signature(data: dict, used: list[dict], seq: list[dict] | None = None, nc: dict | None = None,
               timing: list | None = None, lufs: list | None = None) -> list:
     sig = [[p["item"], p["start"], p["end"], p["channel"], p["date"], p["title"]] for p in used]
@@ -565,7 +574,7 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
                            "rewrite it (tldr, the part's lead_in or close) and cut again")
     nc = narrator(cfg) if any("card" in x for x in seq) else None
     timing = [rc["card_s"], rc["vo_pad_s"], sc["read_wpm"], bleeper.rx and bleeper.rx.pattern]   # and what cards mask
-    lufs = loud(sc["lufs"])
+    lufs = loud(sc["lufs"]) + bleep_mark(bleeper)   # #17: in the parts' names and the signature
     sig = signature(data, used, seq, nc, timing, lufs)
     work = sdir / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -573,7 +582,10 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
     final = sdir / "segments" / f"s00_{file_slug(slug)}.mp4"   # one name, whatever the topic
     retire(sdir, final.stem)
     old = jsonstate.read(final.with_suffix(".json"), {}) or {}
-    same = final.exists() and old.get("signature") == sig and not force
+    # every piece still on disk too: a part renamed by hand (its id is in its file's name, not
+    # the signature) has no render under its new name, so the cut is made again
+    pieces = [work / f"{x['card']}.mp4" if "card" in x else part_file(work, x["part"], lufs) for x in seq]
+    same = final.exists() and old.get("signature") == sig and not force and all(f.exists() for f in pieces)
     bleeps = jsonstate.read(work / "bleeps.json", {}) or {}   # by part render, kept or new
     if same:
         print(f"{final.name}: the edit is unchanged, video kept (--force re-cuts)")
@@ -606,14 +618,20 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
             dst = part_file(work, p, lufs)
             if force or not dst.exists():
                 pdir = part_dir(cfg, p)
+                # rendered beside it and moved into place whole: a failed encode leaves no
+                # partial part that the next cut would take as rendered (#9)
+                tmp = dst.with_name(dst.stem + ".rendering.mp4")
                 if p["ours"]:  # our own stream: its source video on the share, read from start
                     bleeps[dst.name] = clip(cfg, pdir, p, media.source_file(pdir), fonts,
-                                            bug, bleeper, dst, label="", seek=True)
+                                            bug, bleeper, tmp, label="", seek=True)
                 else:
-                    bleeps[dst.name] = clip(cfg, pdir, p, src, fonts, bug, bleeper, dst, label="")
+                    bleeps[dst.name] = clip(cfg, pdir, p, src, fonts, bug, bleeper, tmp, label="")
+                tmp.replace(dst)
                 jsonstate.write(work / "bleeps.json", bleeps)
             rendered.append(dst)
-        join(rendered, work / "concat.txt", final)
+        joined = work / f"{final.stem}.joining.mp4"   # #9: the old video stays until the new one is whole
+        join(rendered, work / "concat.txt", joined)
+        joined.replace(final)
         sig = signature(data, used, seq, nc, timing, lufs)   # with the channels yt-dlp filled in, so the next cut matches
     # where each piece starts in the video, from the rendered pieces' own lengths; a chapter
     # starts at each card, and at each part not set up by a card of its own
@@ -654,16 +672,22 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
           + f", {seg['bleeps']} bleeped)")
     if not review:
         print(f"--no-review: meta, thumbs and Kitsu not run (clippa story cut {slug} again to do them)")
+        decided = {k: r.get("decision") for k, r in (jsonstate.read_or(sdir / "review.json", {}) or {}).items()
+                   if r.get("decision") not in (None, "pending")}
+        if decided:   # Kitsu (the record) still has its decision on the cut before this one
+            print(f"warning: {slug} is in review ({', '.join(f'{k} {d}' for k, d in decided.items())}), "
+                  f"and that decision was made on the earlier cut: an approval would schedule this "
+                  f"one unseen. Run clippa story cut {slug} without --no-review to send it for review")
         return final
     # each stage is marked done for this edit only once it has run, so --no-review or a failure
     # leaves it to do next time; thumbs are picked again whenever the video changed
     video = seg["signature"]
     text = [video, *(seg[k] for k in ("title", "description", "summary", "figures", "chapters"))]
     done = jsonstate.read(sdir / "story_state.json", {}) or {}
-    meta_stage.run(sdir, cfg, missing=done.get("meta") == text)
+    meta_stage.run(sdir, cfg, missing=not force and done.get("meta") == text)
     done["meta"] = text
     jsonstate.write(sdir / "story_state.json", done)
-    fresh = done.get("thumbs") == video
+    fresh = not force and done.get("thumbs") == video
     thumbs.run(sdir, cfg, force=not fresh, missing=fresh)
     done["thumbs"] = video
     jsonstate.write(sdir / "story_state.json", done)
@@ -676,10 +700,12 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
 def pieces(cfg: dict, sdir: Path, data: dict) -> list[dict]:
     """The cut video in order, as it was rendered: each card or part with where it starts and
     ends in the video (t0, t1), from the rendered files' lengths (as cut's chapters are)."""
+    from .bleep import Bleeper
     from .config import for_stream
 
-    sc = for_stream(cfg, sdir)["story"]
-    work, lufs = sdir / "work", loud(sc["lufs"])
+    scfg = for_stream(cfg, sdir)
+    sc = scfg["story"]
+    work, lufs = sdir / "work", loud(sc["lufs"]) + bleep_mark(Bleeper(scfg["bleep"]))
     out, t = [], 0.0
     for x in sequence(data, [p for p in data["parts"] if p["use"]], sc["narrate"]):
         f = work / f"{x['card']}.mp4" if "card" in x else part_file(work, x["part"], lufs)

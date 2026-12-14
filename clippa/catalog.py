@@ -43,7 +43,7 @@ FORBIDDEN = ("upload", "schedule", "config", "setup", "services", "record", "ser
 FORBIDDEN_VERBS = ("publish", "invite", "auto", "sync")  # `clippa review <verb>` a chat never runs
 
 # Fields a card snapshots when it is made; a tap refuses when any of them changed meanwhile.
-SNAPSHOT = ("decision", "hold", "publish_at", "title", "thumb_text", "uploaded")
+SNAPSHOT = ("decision", "hold", "publish_at", "title", "thumb_text", "uploaded", "revision")
 
 
 @dataclass
@@ -313,6 +313,8 @@ def find_item(cfg: dict, text: str, keep: Callable[[dict], bool] | None = None
         stream, rest = stream_named(cfg, " ".join(words))
         if stream:
             words = [w for w in rest.split() if w.lower() not in (*PREP, "the")]
+    if not stream and any(re.fullmatch(STREAM_ID, w, re.IGNORECASE) for w in words):
+        return None, []   # names a stream that isn't there: not the same name in another stream
     ref = next((w for w in words if w != stream and REF_LIKE.fullmatch(w) and ".." not in w), "")
     if ref:
         try:
@@ -541,7 +543,8 @@ def recheck(cfg: dict, card: dict) -> tuple[actions.Item, dict, str]:
         return item, row, ""
     what = {"decision": f"it is {row['decision'].replace('_', ' ')} now",
             "hold": "its hold changed", "publish_at": "its pin changed", "title": "its title changed",
-            "thumb_text": "its cover words changed", "uploaded": "it went up to YouTube"}
+            "thumb_text": "its cover words changed", "uploaded": "it went up to YouTube",
+            "revision": "a retake made a new cut"}
     return item, row, f"{row['short']} changed since I asked ({', '.join(what[k] for k in changed)}): nothing done."
 
 
@@ -569,11 +572,13 @@ def apply(cfg: dict, card: dict) -> tuple[str, bool]:
             return f"{item.short} was deleted from YouTube since I asked: nothing done.", False
         before = _before(cfg, item)
         row = actions.decide(cfg, item, a["verb"], WHO, text=a.get("text") or "", on=a.get("on"))
+        # a retitle is the war room's "edit" of the title column, so its undo puts the old title back
+        # (and renames a video that's up back on YouTube: edit_meta). Remembered before the replan,
+        # so a schedule error after the decision stands doesn't lose its undo.
+        action, values = ("edit", {"YouTube title": a["text"]}) if a["verb"] == "retitle" else (a["verb"], {})
+        remember(cfg, action, f"{a['verb']} {item.short} (chat)",
+                 [{"ref": item.ref, "before": before, "values": values}])
         row, note = actions.replan(cfg, item, a["verb"], row)
-    # a retitle is the war room's "edit" of the title column, so its undo puts the old title back
-    # (and renames a video that's up back on YouTube: edit_meta)
-    action, values = ("edit", {"YouTube title": a["text"]}) if a["verb"] == "retitle" else (a["verb"], {})
-    remember(cfg, action, f"{a['verb']} {item.short} (chat)", [{"ref": item.ref, "before": before, "values": values}])
     if a["verb"] == "changes" and cfg["retake"]["auto"]:
         note = "the retake is on its way" if start_retake(cfg) else "a retake run is going; this one is next"
     # #499: the bot's and the war room's words (actions.DONE_WORDS), from what was asked
@@ -685,7 +690,7 @@ def _bulk_prepare(cfg: dict, args: dict) -> Plan:
     verb = str(args.get("verb") or "")
     if verb not in BULK_VERBS:
         return Plan("answer", text=f"I can do {', '.join(BULK_VERBS)} to several items at once.")
-    if not any(args.get(k) for k in ("items", "kind", "stream", "query")):
+    if not (names_of(args) or any(args.get(k) for k in ("kind", "stream", "query"))):   # items [""] names none
         return Plan("answer", text=f"{BULK_VERBS[verb][3]} which ones? Name them, a kind (all comps) or a stream.")
     reason = " ".join(str(args.get("reason") or "").split())
     if verb == "reject" and not reason:
@@ -701,6 +706,8 @@ def _bulk_prepare(cfg: dict, args: dict) -> Plan:
         return Plan("answer", text=f"Which stream? {where}. Say it like \"{args.get('verb')} "
                                    f"{' and '.join(names_of(args)[:4])} from {first[0].lower()} {first[-1]}\".")
     rows = [r for r in rows if not r["uploaded"]]
+    if args.get("pending"):   # "hold all pending": the decided ones aren't part of the ask
+        rows = [r for r in rows if r["decision"] in actions.OPEN]
     fit = BULK_VERBS[verb][2]
     todo, skip = [r for r in rows if fit(r)], [r for r in rows if not fit(r)]
     if not todo:
@@ -761,13 +768,13 @@ def _bulk_apply(cfg: dict, card: dict) -> tuple[str, bool]:
                 done.append({"ref": item.ref, "before": before})
             except Exception as e:  # noqa: BLE001 - one item's Kitsu error: report it, do the rest
                 failed.append(f"{ref.split('/')[-1]} ({str(e)[:80]})")
+        if done:   # before the replan: a schedule error mustn't lose the undo of what was decided
+            remember(cfg, action, f"{a['verb']} {len(done)} items (chat)",
+                     [{k: x[k] for k in ("ref", "before")} for x in done])
         note = ""
         if done and cfg["discord"]["replan"] and action in actions.REPLANS:
             schedule.run(cfg, sync_first=False)
             note = "replanned"
-    if done:
-        remember(cfg, action, f"{a['verb']} {len(done)} items (chat)",
-                 [{k: x[k] for k in ("ref", "before")} for x in done])
     parts = []
     if done:
         parts.append(f"{done_word} {len(done)}: {_names(cfg, [x['ref'] for x in done])}")
@@ -823,11 +830,13 @@ def _undo_apply(cfg: dict, card: dict) -> tuple[str, bool]:
 def _story_estimate(cfg: dict) -> str:
     """What a story has cost before (the ledger, model spend per story-* stream), and the caps."""
     per: dict[str, float] = {}
+    last: dict[str, str] = {}   # each story's latest ledger time: the last ten are the newest, not the dearest
     for r in costs.read(cfg["paths"]["costs"]) if cfg["paths"].get("costs") else []:
         if str(r.get("stream", "")).startswith("story-") and isinstance(r.get("usd"), int | float):
             per[r["stream"]] = per.get(r["stream"], 0.0) + r["usd"]
+            last[r["stream"]] = max(last.get(r["stream"], ""), str(r.get("ts") or ""))
     caps = cfg["story"]["budget_usd"] + cfg["swarm"]["budget_usd"]
-    seen = sorted(per.values())[-10:]
+    seen = [per[s] for s in sorted(per, key=lambda s: last[s])[-10:]]
     typical = (f"~${sum(seen) / len(seen):.2f} in models (the last {len(seen)} stories)" if seen
                else "models ~$0.20-0.60")
     return f"{typical}, at most ${caps:.2f} ([story] and [swarm] budgets), plus Modal for the transcripts"

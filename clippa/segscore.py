@@ -174,7 +174,9 @@ def score_stream(sdir: Path, cfg: dict, data: dict, claude: Claude, force: bool 
     sc = for_stream(cfg, sdir)["segments"]
     segs = to_score(data["segments"])
     asked = sorted(s["id"] for s in segs)
-    covered = (data.get("score") or {}).get("ids") == asked or all("score" in s for s in segs)
+    prev = data.get("score") or {}
+    # the ids the last call was asked about; an old file without them: every one has a score
+    covered = prev["ids"] == asked if "ids" in prev else all("score" in s for s in segs)
     if not segs or (not force and covered):
         return 0
     spent = claude.cost

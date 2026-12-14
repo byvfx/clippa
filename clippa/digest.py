@@ -18,7 +18,7 @@ def text(cfg: dict, now: datetime | None = None) -> str:
     from . import warroom
 
     tz = ZoneInfo(cfg["schedule"]["timezone"])
-    now = now or datetime.now(tz)
+    now = (now or datetime.now(tz)).astimezone(tz)  # the day as the schedule has it, not the container
     ov = warroom.overview(cfg)
     day = lambda e: datetime.fromisoformat(e["publish_at"]).astimezone(tz).date()
     today = [e for e in ov["schedule"] if day(e) == now.date()]

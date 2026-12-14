@@ -2,6 +2,7 @@
 
 let ORB = null;
 let ORB_FORM = null;  // the limit or warn step, so Back restores what was typed
+let LIMIT_SEQ = 0;    // the newest "Review change": an older preview answering late is dropped
 
 function usd2(v) { return v == null || v === "" ? "—" : "$" + (+v).toFixed(2); }
 function budgetHealth() {
@@ -197,20 +198,23 @@ async function limitNext() {
   const limit = $("#orbLimit")?.value?.trim();
   const reset = $("#orbReset")?.value || "monthly";
   ORB_FORM = { limit, reset };
+  const seq = ++LIMIT_SEQ;
   let prev;
   try { prev = await api("/api/openrouter/limit", { limit: limit === "" ? null : +limit, limit_reset: reset }); }
-  catch (e) { return toast(e.message, true); }
+  catch (e) { return seq === LIMIT_SEQ && toast(e.message, true); }
+  if (seq !== LIMIT_SEQ) return;
   const p = prev.preview;
   openOrb(`${head(p.title)}<div class="tbody">
     <div class="steps"><span class="s done"><i>${ic("check")}</i>New limit</span><span class="ln"></span><span class="s on"><i>2</i>Confirm</span></div>
     ${diffTable(p.rows)}${reqBlock(p.request)}
     <div class="dacts"><span class="f">${esc(p.note || "")}</span><button class="btn" type="button" data-orb="limit-back">Back</button>
-      <button class="btn primary" type="button" data-orb="limit-confirm" ${p.unchanged ? "disabled" : ""}>${esc(p.confirm_label)}</button></div>
+      <button class="btn primary" type="button" data-orb="limit-confirm" data-limit="${esc(limit)}" data-reset="${esc(reset)}" ${p.unchanged ? "disabled" : ""}>${esc(p.confirm_label)}</button></div>
   </div>`);
 }
-async function limitConfirm() {
-  const form = ORB_FORM || {};
-  try { ORB = await api("/api/openrouter/limit", { limit: +form.limit, limit_reset: form.reset, confirm: true }); }
+async function limitConfirm(btn) {
+  // the cap this preview showed (its button carries it), not whatever was typed last
+  const form = btn?.dataset?.reset ? { limit: btn.dataset.limit, reset: btn.dataset.reset } : ORB_FORM || {};
+  try { ORB = await api("/api/openrouter/limit", { limit: form.limit === "" ? null : +form.limit, limit_reset: form.reset, confirm: true }); }
   catch (e) { return toast(e.message, true); }
   ORB_FORM = null;
   $("#tool").close();
@@ -265,7 +269,7 @@ document.addEventListener("click", e => {
   if (a === "limit") return limitDialog();
   if (a === "limit-next") return limitNext();
   if (a === "limit-back") return limitDialog();
-  if (a === "limit-confirm") return limitConfirm();
+  if (a === "limit-confirm") return limitConfirm(t);
   if (a === "warn") return warnDialog();
   if (a === "warn-save") return saveWarn();
   if (a === "disable") return disableDialog(true);

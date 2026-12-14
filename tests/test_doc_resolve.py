@@ -128,6 +128,7 @@ class Project:
 
     def SetCurrentTimeline(self, tl):
         self.current = tl
+        return True
 
 
 class Resolve:

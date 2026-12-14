@@ -16,6 +16,7 @@ a --move that stopped there, so does fetching the folder's own source.<ext>.
 from __future__ import annotations
 
 import errno
+import filecmp
 import hashlib
 import os
 import re
@@ -222,6 +223,11 @@ def fetch(cfg: dict, path: str, how: str = "copy", title: str = "", started: str
         if not (dest.exists() and not media.link_or_raise(dest, sid) and fingerprint(dest) == fp):
             _place(src, dest, how, sid)
         elif how == "move":  # (src is outside the streams folder: never the stream's own source)
+            # The fingerprint reads only the edges: before the original goes, all of its bytes.
+            # Another video there is a stopped import's only copy, so neither is touched.
+            if not filecmp.cmp(src, dest, shallow=False):
+                raise ClipperError(f"{sid}: that stream's video is another file (same name, same "
+                                   f"short hash); rename this file and fetch it again")
             try:
                 src.unlink()
             except OSError as e:  # a file open in a player (Grok on #466): one line, and meta.json waits

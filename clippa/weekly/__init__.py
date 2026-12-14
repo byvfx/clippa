@@ -48,12 +48,11 @@ The look (canvas, palette, the cover's geometry, the fixed copy) is data in week
 
 from __future__ import annotations
 
-import json
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .. import wiki
+from .. import jsonstate, wiki
 from ..errors import ClipperError
 from . import draft, gather, render, style
 
@@ -93,6 +92,26 @@ def issue_pages(here: Path) -> list[Path]:
     return pages
 
 
+def parse_write(write: str) -> list[int]:
+    """--write 04,05: article page numbers; anything else is refused by name."""
+    names = [x.strip() for x in write.split(",") if x.strip()]
+    bad = [x for x in names if not x.isdigit() or int(x) not in draft.ARTICLE_PAGES]
+    if bad:
+        raise ClipperError(f"--write takes article pages 03, 04, 05, not {', '.join(bad)}")
+    return sorted({int(x) for x in names})
+
+
+def parse_only(only: str) -> set[str] | None:
+    """--only 01,07 (or a page's name, 07_quote): the pages to render; None for all. A number or
+    name that isn't a page is refused, rather than rendering nothing and saying it worked."""
+    names = [x.strip() for x in only.split(",") if x.strip()]
+    pages = {p[:2] for p in render.PAGES} | set(render.PAGES)
+    which = {f"{int(x):02d}" if x.isdigit() else x for x in names}
+    if bad := sorted(x for x in which if x not in pages):
+        raise ClipperError(f"--only takes pages 01-{ISSUE_PAGES:02d}, not {', '.join(bad)}")
+    return which or None
+
+
 def run(cfg: dict, day: str | None = None, headline: str = "", gather_only: bool = False,
         redraft: bool = False, render_only: bool = False, only: str = "", write: str = "",
         fmt: str = "") -> Path:
@@ -106,8 +125,8 @@ def run(cfg: dict, day: str | None = None, headline: str = "", gather_only: bool
     else:
         print("gathering the week...")
         week, stats = gather.gather(cfg, start, end, here)
-        wk.write_text(json.dumps(week, indent=1, ensure_ascii=False), encoding="utf-8")
-        st.write_text(json.dumps(stats, indent=1, ensure_ascii=False), encoding="utf-8")
+        jsonstate.write(wk, week, indent=1)
+        jsonstate.write(st, stats, indent=1)
         print(f"  {stats['shows']} shows, {stats['preshows']} pre-shows, {stats['hours']:.1f} h live, "
               f"{stats['chat_messages']:,} chat messages")
     if gather_only:
@@ -119,33 +138,34 @@ def run(cfg: dict, day: str | None = None, headline: str = "", gather_only: bool
     if render_only and not ij.exists():
         raise ClipperError(f"--render: no issue.json in {here} to render; a draft costs model calls, "
                            "so run without --render (or --week <saturday> for an earlier issue)")
+    write_pages = parse_write(write)   # a bad --write fails before any model call
+    which = parse_only(only)
     if redraft or not ij.exists():
+        # drafted first: a draft that fails leaves issue.json as it was
+        issue = draft.draft(cfg, here, week, stats, headline)
         if ij.exists():
-            backup = here / f"issue.before_{datetime.now():%Y-%m-%d_%H%M}.json"
+            backup = here / f"issue.before_{datetime.now():%Y-%m-%d_%H%M%S}.json"   # seconds: two redrafts a minute
             ij.replace(backup)
             print(f"  previous issue.json kept as {backup.name}")
-        issue = draft.draft(cfg, here, week, stats, headline)
-        ij.write_text(json.dumps(issue, indent=1, ensure_ascii=False), encoding="utf-8")
-        if cfg["weekly"]["write_articles"] and not write:
-            write = "03,04,05"
+        jsonstate.write(ij, issue, indent=1)
+        if cfg["weekly"]["write_articles"] and not write_pages:
+            write_pages = sorted(draft.ARTICLE_PAGES)
     else:
         issue = gather._load(ij)
         print(f"  issue.json kept (issue {issue.get('issue')}); --draft rewrites it")
-    if write:
-        pages = sorted({int(x) for x in write.split(",") if x.strip()} & set(draft.ARTICLE_PAGES))
-        if not pages:
-            raise ClipperError("--write takes article pages: 03, 04, 05")
-        backup = here / f"issue.before_write_{datetime.now():%Y-%m-%d_%H%M}.json"
-        backup.write_text(json.dumps(issue, indent=1, ensure_ascii=False), encoding="utf-8")
-        issue = draft.write_articles(cfg, here, week, stats, issue, pages, headline)
-        ij.write_text(json.dumps(issue, indent=1, ensure_ascii=False), encoding="utf-8")
+    if missing := draft.check_issue(issue):  # the renderer would stop on these halfway
+        raise ClipperError(f"{ij} is missing {', '.join(missing)}: edit it, then run clippa weekly --render")
+    if write_pages:
+        backup = here / f"issue.before_write_{datetime.now():%Y-%m-%d_%H%M%S}.json"
+        jsonstate.write(backup, issue, indent=1)
+        issue = draft.write_articles(cfg, here, week, stats, issue, write_pages, headline)
+        jsonstate.write(ij, issue, indent=1)
         print(f"  issue.json updated (previous copy: {backup.name})")
     formats = [f.strip() for f in fmt.split(",") if f.strip()] or list(cfg["weekly"]["formats"])
     bad = [f for f in formats if f not in ("tiktok", "youtube")]
     if bad:
         raise ClipperError(f"--format takes tiktok and/or youtube, not {', '.join(bad)}")
     look = style.load(cfg)
-    which = {x.strip() for x in only.split(",") if x.strip()} or None
     warnings: set[str] = set()
     for f in formats:
         print(f"rendering {f} ({'1080x1080' if f == 'youtube' else '1080x1440'})...")

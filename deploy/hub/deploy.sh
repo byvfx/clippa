@@ -75,10 +75,11 @@ cp "$HERE/compose.yaml" "$HERE/tailscale-serve.json" "$TMP/"
 cp "$ENV_LOCAL" "$TMP/.env"
 printf '\nCLIPPA_DATA=%s\n' "$DATA" >> "$TMP/.env"   # compose.yaml's mounts read this spelling
 
-pack_dir "$TMP" | ssh "$HOST" "mkdir -p '$DIR' && rm -rf '$DIR/src' && tar -C '$DIR' -xzf - \
-    && chmod 600 '$DIR/.env' && mkdir -p '$DATA/fonts' '$DATA/logs'"
+# Before anything is sent: a wrong CLIPPA_DATA mustn't leave its new .env beside the running stack
 ssh "$HOST" "test -f '$DATA/clipper.toml'" \
     || { echo "no $DATA/clipper.toml on $HOST: the config lives there (see the NAS-hub wiki page)" >&2; exit 1; }
+pack_dir "$TMP" | ssh "$HOST" "mkdir -p '$DIR' && rm -rf '$DIR/src' && tar -C '$DIR' -xzf - \
+    && chmod 600 '$DIR/.env' && mkdir -p '$DATA/fonts' '$DATA/logs'"
 # compose.yaml's tailscale-state is external (#498): create it on a new NAS (a no-op when it's there)
 ssh "$HOST" "${HUB_SUDO:-} docker volume create clipper-hub_tailscale-state >/dev/null"
 ssh "$HOST" "cd '$DIR' && ${HUB_SUDO:-} docker compose build serve"

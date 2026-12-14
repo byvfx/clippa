@@ -38,6 +38,7 @@ from zoneinfo import ZoneInfo
 
 from . import alerts, jsonstate, media, ytdl
 from .config import for_show, for_stream
+from .errors import ClipperError
 from .states import PRESHOW_PREFIX as PREFIX
 
 log = logging.getLogger("clippa.preshow")
@@ -96,7 +97,7 @@ def feed(channel_id: str, ua: str) -> list[dict]:
             out.append({"video_id": vid, "title": title, "published": "",
                         "url": f"https://www.youtube.com/watch?v={vid}"})
     if not out:
-        raise RuntimeError(f"pre-show feed {channel_id}: RSS and yt-dlp both failed "
+        raise ClipperError(f"pre-show feed {channel_id}: RSS and yt-dlp both failed "
                            f"({ytdl.last_error(r)})")
     return out
 
@@ -114,9 +115,11 @@ def rss_feed(channel_id: str, ua: str) -> list[dict]:
     return out
 
 
-def published_at(e: dict) -> datetime:
+def published_at(e: dict) -> datetime | None:
     """When an entry went up. yt-dlp's channel listing has no dates, so look the video up
-    (only done for entries that already match the title pattern and aren't grabbed)."""
+    (only done for entries that already match the title pattern and aren't grabbed). None
+    when the lookup fails: unknown is not new (an old upload would be grabbed), so the next
+    check asks again."""
     if not e["published"]:
         r = ytdl.run("--skip-download", "--no-playlist", "--print",
                      "%(timestamp|)s", e["url"])
@@ -124,7 +127,7 @@ def published_at(e: dict) -> datetime:
         try:
             e["published"] = datetime.fromtimestamp(float(ts[0]), UTC).isoformat()
         except ValueError:
-            e["published"] = datetime.now(UTC).isoformat()  # unknown: treat as new
+            return None
     return datetime.fromisoformat(e["published"])
 
 
@@ -144,9 +147,10 @@ def fetch(cfg: dict, url: str, key: str, window: dict | None = None) -> Path:
     pc = sc["preshow"]
     info, _ = ytdl.run_retrying(cfg, "-J", "--no-playlist", url, retry_on=ytdl.BOT)
     if info.returncode:
-        raise RuntimeError(f"yt-dlp: {ytdl.last_error(info)}")
+        raise ClipperError(f"yt-dlp: {ytdl.last_error(info)}")
     v = json.loads(info.stdout)
     d = stream_of(cfg, v["id"])
+    media.refuse_link_stream(cfg, d)  # before mkdir takes a link for a folder and writes go through it
     d.mkdir(parents=True, exist_ok=True)
     src = d / "source.mp4"
     if not src.exists():
@@ -154,7 +158,7 @@ def fetch(cfg: dict, url: str, key: str, window: dict | None = None) -> Path:
                          "--remux-video", "mp4",  # the format's last fallback can be a single webm
                          "-o", str(d / "source.%(ext)s"), v["webpage_url"], retry_on=ytdl.BOT)
         if r.returncode or not src.exists():
-            raise RuntimeError(f"yt-dlp download: {ytdl.last_error(r)}")
+            raise ClipperError(f"yt-dlp download: {ytdl.last_error(r)}")
     published = datetime.fromtimestamp(v.get("timestamp") or v.get("release_timestamp")
                                        or datetime.now(UTC).timestamp(), UTC)
     meta = {"stream_id": d.name, "kind": "preshow", "source": "youtube", "show": key,
@@ -165,6 +169,10 @@ def fetch(cfg: dict, url: str, key: str, window: dict | None = None) -> Path:
             "grabbed_at": datetime.now(UTC).isoformat(timespec="seconds")}
     if window:
         meta["window"] = window
+    old = jsonstate.read(d / "meta.json", None)
+    if isinstance(old, dict) and old.get("window") != meta.get("window"):
+        # another stretch of the video (or all of it): the segment made for the old one goes
+        (d / "segments.json").unlink(missing_ok=True)
     jsonstate.write(d / "meta.json", meta)
     log.info("%s: grabbed %r (%.0f min)", d.name, meta["title"], meta["duration_s"] / 60)
     return d
@@ -180,13 +188,19 @@ def new_entries(cfg: dict) -> list[tuple[str, dict]]:
     for key, sc in watched(cfg):
         pc = sc["preshow"]
         below_grabbed = False
-        for e in feed(pc["youtube_channel"], sc["kick"]["user_agent"]):
+        try:
+            entries = feed(pc["youtube_channel"], sc["kick"]["user_agent"])
+        except Exception as ex:  # noqa: BLE001 - one show's broken feed must not stop the others
+            log.warning("pre-show feed for %s: %s", key, ex)
+            continue
+        for e in entries:
             if not re.search(pc["title_pattern"], e["title"]):
                 continue
             if grabbed(cfg, e["video_id"]):
                 below_grabbed = True
             elif not (below_grabbed and not e["published"]) and \
-                    now - published_at(e) <= timedelta(hours=pc["max_age_hours"]):
+                    (when := published_at(e)) is not None and \
+                    now - when <= timedelta(hours=pc["max_age_hours"]):
                 out.append((key, e))
     return out
 
@@ -246,10 +260,11 @@ def show_list(cfg: dict) -> None:
         for e in feed(pc["youtube_channel"], sc["kick"]["user_agent"]):
             if not re.search(pc["title_pattern"], e["title"]):
                 continue
-            when = published_at(e).astimezone(
-                ZoneInfo(sc["schedule"]["timezone"]))
+            when = published_at(e)
+            day = (f"{when.astimezone(ZoneInfo(sc['schedule']['timezone'])):%a %m-%d %H:%M}" if when
+                   else "date unknown")
             state = "grabbed" if grabbed(cfg, e["video_id"]) else "-"
-            print(f"  {when:%a %m-%d %H:%M}  {state:<8} {PREFIX}{e['video_id']}  {e['title']}")
+            print(f"  {day:<15}  {state:<8} {PREFIX}{e['video_id']}  {e['title']}")
 
 
 # ---------- the `segments` stage for a pre-show ----------
@@ -278,8 +293,11 @@ def write_segments(stream_dir: Path, cfg: dict, force: bool = False) -> list[dic
     window = meta.get("window") or {}
     start = float(window.get("start_s") or 0.0)
     end = min(full, float(window["end_s"])) if window.get("end_s") else full
-    if end == full and full > 2 * pc["trim_end_s"]:
+    if end == full and full > 2 * pc["trim_end_s"] and end - pc["trim_end_s"] > start:
         end -= pc["trim_end_s"]
+    if end <= start:
+        raise ClipperError(f"{stream_dir.name}: the window starts at {start:.0f} s, past the video's "
+                           f"end ({end:.0f} s); fetch it again with another --from")
     prompts = Prompts(cfg)
     claude = Claude(cfg)
     preflight(claude, pc["model"])

@@ -136,7 +136,8 @@ def watchlist(cfg: dict) -> dict[str, Watch]:  # noqa: C901
     def add(name: str, aliases=(), show: str = "", search: bool = False) -> None:
         name = name.strip()
         # A real name starts with a capital or a digit; "Rich (review tech)" is a note, not a name.
-        if not name or not (name[0].isupper() or name[0].isdigit()) or name.lower() in ignore:
+        # A term set in [news] watch (search) is taken as written.
+        if not name or not (search or name[0].isupper() or name[0].isdigit()) or name.lower() in ignore:
             return
         w = out.setdefault(name.lower(), Watch(name))
         for t in (name, *aliases):
@@ -293,16 +294,21 @@ def store(db: sqlite3.Connection, entries: list[dict], feed: str, max_age_hours:
         tk = title_key(e["title"])
         first = db.execute("SELECT url FROM items WHERE tkey = ? AND dup_of IS NULL AND seen_at > ?",
                            (tk, iso(t - timedelta(days=3)))).fetchone()
-        db.execute("INSERT INTO items (url, tkey, title, snippet, published, source, feed, seen_at, dup_of) "
-                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                   (e["url"], tk, e["title"], e["snippet"], e["published"] or iso(t), e["source"], feed, iso(t),
-                    first["url"] if first else None))
-        n += 1
+        # OR IGNORE: a check by hand overlapping serve's may have stored this url meanwhile
+        cur = db.execute("INSERT OR IGNORE INTO items (url, tkey, title, snippet, published, source, feed, seen_at, "
+                         "dup_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (e["url"], tk, e["title"], e["snippet"], e["published"] or iso(t), e["source"], feed,
+                          iso(t), first["url"] if first else None))
+        n += cur.rowcount
     return n
 
 
 def copy_verdicts(db: sqlite3.Connection) -> None:
-    """Copies of a judged headline take its rating and story."""
+    """Copies of a judged headline take its rating and story. A copy that names someone when
+    the first named nobody ("" rating) is a headline of its own: judged, not copied."""
+    db.execute("UPDATE items SET dup_of = NULL WHERE dup_of IS NOT NULL AND rating IS NULL "
+               "AND matched IS NOT NULL AND matched != '[]' "
+               "AND (SELECT o.rating FROM items o WHERE o.url = items.dup_of) = ''")
     db.execute("UPDATE items SET rating = (SELECT o.rating FROM items o WHERE o.url = items.dup_of), "
                "story = (SELECT o.story FROM items o WHERE o.url = items.dup_of) "
                "WHERE dup_of IS NOT NULL AND rating IS NULL "
@@ -348,7 +354,7 @@ def check(cfg: dict, judge: bool = True, claude=None, say=print) -> list[int]:
         for r in db.execute("SELECT url, title, snippet FROM items WHERE matched IS NULL").fetchall():
             names = match(f"{r['title']} {r['snippet']}")
             hits += bool(names)
-            db.execute("UPDATE items SET matched = ?, rating = ? WHERE url = ?",
+            db.execute("UPDATE items SET matched = ?, rating = ? WHERE url = ? AND matched IS NULL",
                        (json.dumps(names), None if names else "", r["url"]))
         db.commit()
         say(f"{new} new item(s), {hits} name match(es)")
@@ -408,7 +414,8 @@ def judge_items(cfg: dict, db: sqlite3.Connection, watch: dict[str, Watch], clau
     db.execute("UPDATE items SET claim = NULL WHERE claim IS NOT NULL AND claimed_at < ?",
                (iso(t - timedelta(minutes=30)),))
     db.execute("UPDATE items SET claim = ?, claimed_at = ? WHERE url IN (SELECT url FROM items WHERE rating IS NULL "
-               "AND claim IS NULL AND dup_of IS NULL AND seen_at > ? ORDER BY published DESC LIMIT ?)",
+               "AND claim IS NULL AND dup_of IS NULL AND matched IS NOT NULL AND matched != '[]' "
+               "AND seen_at > ? ORDER BY published DESC LIMIT ?)",
                (token, iso(t), iso(t - timedelta(hours=nc["max_age_hours"])), nc["max_judge"]))
     db.commit()
     todo = db.execute("SELECT * FROM items WHERE claim = ? ORDER BY published DESC", (token,)).fetchall()
@@ -637,15 +644,20 @@ def toml_value(v) -> str:
     if isinstance(v, list):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
     if isinstance(v, dict):
-        return "{ " + ", ".join(f"{json.dumps(k)} = {toml_value(x)}" for k, x in v.items()) + " }"
+        return "{ " + ", ".join(f"{json.dumps(k, ensure_ascii=False)} = {toml_value(x)}" for k, x in v.items()) + " }"
     raise ClipperError(f"can't write {type(v).__name__} to TOML")
+
+
+def toml_key(k: str) -> str:
+    """A key as TOML reads it back: bare when it can be, else quoted (a dotted or spaced key)."""
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k, ensure_ascii=False)
 
 
 def write_toml(path: Path, data: dict) -> None:
     out = []
     for section, values in data.items():
-        out.append(f"[{section}]")
-        out += [f"{k} = {toml_value(v)}" for k, v in values.items()]
+        out.append(f"[{toml_key(section)}]")
+        out += [f"{toml_key(k)} = {toml_value(v)}" for k, v in values.items()]
         out.append("")
     tmp = path.with_suffix(".toml.tmp")
     tmp.write_text("\n".join(out), encoding="utf-8")
@@ -698,11 +710,20 @@ def apply_pending(cfg: dict, sdir: Path, say=print) -> int:
                 e["used"] = "expired"
         due = [e for e in data.get("pending", []) if e["show"] == show and not e["used"]
                and datetime.fromisoformat(e["at"]) <= start + timedelta(hours=12)]
-        if due:
-            add_stream_context(cfg, sdir, "\n".join(e["text"] for e in due))
-            for e in due:
-                e["used"] = sdir.name
+        was = [e["used"] for e in due]
+        for e in due:   # marked first: a note in config.toml whose mark didn't save would go in twice
+            e["used"] = sdir.name
+        due = json.loads(json.dumps(due))
     if due:
+        try:
+            add_stream_context(cfg, sdir, "\n".join(e["text"] for e in due))
+        except BaseException:
+            with jsonstate.update(path, {}) as data:   # not added: queued again
+                for e in data.get("pending", []):
+                    for d, w in zip(due, was, strict=True):
+                        if e["used"] == sdir.name and (e["at"], e["text"], e["show"]) == (d["at"], d["text"], d["show"]):
+                            e["used"] = w
+            raise
         say(f"news: {len(due)} context note(s) added to {sdir.name}'s stream_context")
     return len(due)
 

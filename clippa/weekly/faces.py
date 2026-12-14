@@ -4,6 +4,8 @@ thumbnail stage picked (thumbnails.json)."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -153,7 +155,11 @@ class Faces:
         f = self.best(person)
         if not (f and Path(f["frame"]).exists()):
             return None
-        cache = here / f"cutout_{re.sub(r'[^a-z0-9]+', '-', person.lower())}_{Path(f['frame']).stem}.png"
+        # the frame's whole path (its stream and cover) and the box: a frame of the same name
+        # elsewhere, or the same frame with a new face box, is a different cut-out
+        sig = hashlib.sha1(json.dumps([str(f["frame"]), f["face"], f.get("bottom", 1.0)],
+                                      sort_keys=True).encode()).hexdigest()[:10]
+        cache = here / f"cutout_{re.sub(r'[^a-z0-9]+', '-', person.lower())}_{Path(f['frame']).stem}_{sig}.png"
         if cache.exists():
             return Image.open(cache).convert("RGBA")
         try:

@@ -5,8 +5,9 @@ one source. `clippa agent-config --role checkup|audit --json` prints what a head
 should call. OpenCode takes ``provider/model`` and an optional ``#effort``; Claude Code
 takes a bare ``claude-*`` name and an ``--effort`` flag.
 
-``python -m clippa.agent run`` is what ``deploy/agent/agent-run.sh`` execs after it has
-parked the prompt in a 0600 file. It does not interpolate that text into a shell.
+``main(['run', ...])`` is what ``deploy/agent/agent-run.sh`` execs (``python3 -c``; the module
+has no ``__main__``) after it has parked the prompt in a 0600 file. It does not interpolate
+that text into a shell.
 """
 from __future__ import annotations
 
@@ -345,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     """``run --json <resolved> --prompt-file <path> [--fix-dir <path>] [--dry-run]``."""
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] != "run":
-        sys.stderr.write("usage: python -m clippa.agent run --json <json> --prompt-file <path> "
+        sys.stderr.write("usage: clippa.agent.main run --json <json> --prompt-file <path> "
                          "[--fix-dir <path>] [--dry-run]\n")
         return 2
     payload, prompt_path, fix_dir, dry = "", "", "", False

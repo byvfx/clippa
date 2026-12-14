@@ -113,6 +113,32 @@ def apply_filters(segs: list[dict], seg_cfg: dict) -> None:
         s["skip_reasons"] = reasons
 
 
+RETAKE_FIELDS = ("start_s", "end_s", "duration_s", "orig_start_s", "orig_end_s")
+
+
+def keep_retake_edits(data: dict, now: dict) -> None:
+    """Into `data` (this run's segments.json, read before its model calls), what a retake
+    (retake.py) wrote to the file since: a segment's in and out points and a compilation's
+    parts_override, as `now` (the file as it is) has them."""
+    segs = {s["id"]: s for s in now.get("segments", [])}
+    for s in data.get("segments", []):
+        cur = segs.get(s["id"])
+        if cur is None:
+            continue
+        for k in RETAKE_FIELDS:
+            if k in cur:
+                s[k] = cur[k]
+            else:
+                s.pop(k, None)
+    overs = {c["file"]: c.get("parts_override") for c in now.get("compilations", [])}
+    for c in data.get("compilations", []):
+        if c["file"] in overs:
+            if overs[c["file"]]:
+                c["parts_override"] = overs[c["file"]]
+            else:
+                c.pop("parts_override", None)
+
+
 def report_resplits(segs: list[dict], limit: float) -> None:
     """One line per segment flagged for a re-split. Stages print; the worker copies stdout
     into the stage log, which is where this is read."""
@@ -124,9 +150,18 @@ def report_resplits(segs: list[dict], limit: float) -> None:
                   f"[segments] split_over_s ({limit / 60:.0f} min): flagged for a re-split")
 
 
+def words_or_raise(stream_dir: Path) -> list[dict]:
+    """The stream's words; a transcript with none (no speech recognized) has nothing to split."""
+    words = load_words(stream_dir)
+    if not words:
+        raise ClipperError(f"segments: {stream_dir.name} has no words in words.jsonl "
+                           "(no speech recognized): nothing to split")
+    return words
+
+
 def split(stream_dir: Path, cfg: dict, claude: Claude, prompts: Prompts) -> dict:
     seg_cfg = cfg["segments"]
-    words = load_words(stream_dir)
+    words = words_or_raise(stream_dir)
     transcript = "\n".join(transcript_lines(words, 0, words[-1]["end"] + 1))
     out, meta = claude.json_call(seg_cfg["model"], prompts.get("segments"), transcript, SCHEMA,
                                  seg_cfg["effort"], fallback=True, stream=True)
@@ -153,6 +188,15 @@ def compilations(data: dict, cfg: dict, claude: Claude, prompts: Prompts) -> lis
         if s["cut"]:
             by_topic.setdefault(s["topic"], []).append(s)
     out = []
+
+    def unique_file(topic: str) -> str:
+        """<slug>.mp4, or <slug>-2.mp4 ... when another topic has that file (it is the Kitsu key)."""
+        used = {c["file"] for t, c in known.items() if t != topic} | {c["file"] for c in out}
+        base, n = slug(topic), 2
+        name = f"{base}.mp4"
+        while name in used:
+            name, n = f"{base}-{n}.mp4", n + 1
+        return name
     for topic, segs in by_topic.items():
         if len(segs) < seg_cfg["compile_min_segments"]:
             continue
@@ -168,7 +212,7 @@ def compilations(data: dict, cfg: dict, claude: Claude, prompts: Prompts) -> lis
                                    COMPILATION_SCHEMA, seg_cfg["effort"], fallback=True)
         if text is None:
             text = {"title": f"{topic}: every segment", "description": ""}
-        out.append({"topic": topic, "segments": ids, "file": f"{slug(topic)}.mp4", **text})
+        out.append({"topic": topic, "segments": ids, "file": unique_file(topic), **text})
     return out
 
 
@@ -179,7 +223,7 @@ def estimate(stream_dir: Path, cfg: dict, prompts: Prompts, split: bool) -> list
     tail = f"  plus one small call (~$0.02) per topic with {seg_cfg['compile_min_segments']}+ segments to cut"
     if not split:
         return ["  segments.json is kept (no --force): no split call", tail]
-    words = load_words(stream_dir)
+    words = words_or_raise(stream_dir)
     transcript = "\n".join(transcript_lines(words, 0, words[-1]["end"] + 1))
     rows = [("split", seg_cfg["model"], 1, tokens(prompts.get("segments") + transcript), 4000)]
     return estimate_lines(cfg, rows) + [tail]
@@ -235,7 +279,8 @@ def run(stream_dir: Path, cfg: dict, force: bool = False, dry_run: bool = False,
         return []
     claude = Claude(cfg)
 
-    if path.exists() and not force:
+    fresh = force or not path.exists()
+    if not fresh:
         data = jsonstate.load(path)
     else:
         preflight(claude, seg_cfg["model"])
@@ -249,7 +294,13 @@ def run(stream_dir: Path, cfg: dict, force: bool = False, dry_run: bool = False,
 
         score_stream(stream_dir, cfg, data, claude, force=score_now)
     data["cost_usd"] = round(data.get("cost_usd", 0) + claude.cost, 4)
-    jsonstate.write(path, data)
+    if fresh:
+        jsonstate.write(path, data)
+    else:   # a retake may have moved a segment's points while the calls ran: keep them
+        with jsonstate.update(path, {}) as now:
+            keep_retake_edits(data, now)
+            now.clear()
+            now.update(data)
 
     print(f"{len(segs)} segments, {sum(s['cut'] for s in segs)} to cut; "
           f"this run ${claude.cost:.3f}")

@@ -31,7 +31,7 @@ from .media import link_or_raise
 
 API = "https://kick.com/api/v2"
 PAGE_RETRIES = 8
-CHAT_CHUNK_S = 900  # chat_parts/<epoch start>.jsonl each cover this many seconds
+CHAT_CHUNK_S = 900  # chat_parts/<epoch start>-<end>.jsonl each cover this many seconds
 
 
 class RateLimiter:
@@ -43,6 +43,7 @@ class RateLimiter:
         self.max_rps, self.min_rps = max_rps, min_rps
         self.rps = max_rps
         self.next_at = 0.0
+        self.paused_until = 0.0     # a 429's pause, which a request already given a slot waits out too
         self.lock = threading.Lock()
 
     def wait(self) -> None:
@@ -51,6 +52,12 @@ class RateLimiter:
             at = max(now, self.next_at)
             self.next_at = at + 1.0 / self.rps
         time.sleep(max(0.0, at - now))
+        while True:     # a 429 while this one slept (throttled()) pauses it too, not only later ones
+            with self.lock:
+                left = self.paused_until - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(left)
 
     def ok(self) -> None:
         with self.lock:
@@ -60,6 +67,7 @@ class RateLimiter:
         with self.lock:
             self.rps = max(self.min_rps, self.rps / 2)
             self.next_at = max(self.next_at, time.monotonic() + pause)
+            self.paused_until = max(self.paused_until, time.monotonic() + pause)
 
 
 THROTTLED_MAX_S = 900  # one request throttled this long is a blocked IP
@@ -267,8 +275,7 @@ def fetch_video(stream_dir: Path, meta: dict, cfg: dict, fixup: bool = False) ->
             except OSError as e:  # the share gone too: say so, but keep the download's own error
                 print(f"{stream_dir.name}: couldn't keep the skip count ({skipped}): {e}", file=sys.stderr)
     if not ok:
-        raise subprocess.CalledProcessError(proc.returncode, proc.args)
-    tally.unlink(missing_ok=True)
+        raise ClipperError(f"{stream_dir.name}: yt-dlp exited {proc.returncode}: the download didn't finish (a retry resumes it)")
     # yt-dlp stamps source.ts with the VOD's own Last-Modified (there is no --no-mtime here), which
     # can be older than an audio.wav still beside it: the mtime rule would then serve the previous
     # file's audio for this source. The marker is what says otherwise, and the next transcribe
@@ -289,6 +296,7 @@ def fetch_video(stream_dir: Path, meta: dict, cfg: dict, fixup: bool = False) ->
     keys = ["skipped_fragments"] if resuming else ["skipped_fragments", "timeline_overlap_s"]
     if skipped or (stream_dir / "meta.json").exists():  # no meta yet and nothing to say
         jsonstate.merge(stream_dir / "meta.json", found, keys)
+    tally.unlink(missing_ok=True)  # only once meta.json has its count
     if fixup and out.exists():
         _store_jump(stream_dir, _remux_guarded(stream_dir, out, cfg))
     return out
@@ -511,12 +519,12 @@ def fetch_chat(stream_dir: Path, meta: dict, cfg: dict, chunk_s: int = CHAT_CHUN
 
     def run(c: tuple[float, float]) -> list[dict]:
         nonlocal done
-        part = parts / f"{c[0]}.jsonl"
+        part = parts / f"{c[0]}-{c[1]:.3f}.jsonl"   # by both ends: a grown duration is a new chunk
         if part.exists():
             msgs = [json.loads(line) for line in part.read_text(encoding="utf-8").splitlines()]
         else:
             msgs = _page_chunk(meta["channel_id"], c[0], c[1], ua, limiter)
-            tmp = part.with_suffix(".tmp")
+            tmp = part.with_name(f"{part.name}.{os.getpid()}.tmp")   # two fetches at once: each its own
             tmp.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in msgs),
                            encoding="utf-8")
             tmp.replace(part)
@@ -532,7 +540,7 @@ def fetch_chat(stream_dir: Path, meta: dict, cfg: dict, chunk_s: int = CHAT_CHUN
             for m in msgs:
                 seen[m["id"]] = m
     rows = sorted(seen.values(), key=lambda m: (m["ts"], m["id"]))
-    tmp = out.with_suffix(".tmp")
+    tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         for m in rows:
             m["t"] = round(m["ts"] - t0, 3)

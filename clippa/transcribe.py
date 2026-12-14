@@ -231,7 +231,7 @@ def extract_audio(stream_dir: Path, *, trust_mtime: bool = True) -> Path:
                                f"({e.strerror or 'the system refused it'})") from None
         clear_stale(stream_dir)  # the wav it was about is gone
         forget_stamp(stream_dir)  # and so is the file it named
-    tmp = wav.with_suffix(".tmp.wav")
+    tmp = decode_tmp(wav)
     # Which file this decode reads, as its own lstat says: a --fixup or a re-download can replace the
     # source while a long decode is still on the old one, and audio of a file that is gone must not
     # be installed for this one (after a repair the two lengths agree, so the timeline check cannot
@@ -279,6 +279,12 @@ def extract_audio(stream_dir: Path, *, trust_mtime: bool = True) -> Path:
         except OSError:
             pass
     return wav
+
+
+def decode_tmp(wav: Path) -> Path:
+    """This decode's own temp beside audio.wav: a hand run during the worker's must not write
+    into the same file (audio.<pid>-<random>.tmp.wav)."""
+    return wav.with_name(f"{wav.stem}.{os.getpid()}-{os.urandom(4).hex()}.tmp.wav")
 
 
 def check_audio_timeline(stream_dir: Path) -> None:
@@ -626,13 +632,14 @@ def write(stream_dir: Path, tc: dict, segments: list[dict], dur: float, t0: floa
             words.append({
                 "word": w["word"],
                 **({"start": round(w["start"], 3), "end": round(w["end"], 3)} if "start" in w else {}),
-                "score": round(w["score"], 3) if "score" in w else None,
+                "score": round(w["score"], 3) if w.get("score") is not None else None,
                 "speaker": w.get("speaker"),
                 "seg": si,
             })
     missing = fill_missing_times(words)
-    jsonstate.write_text(stream_dir / "words.jsonl",
-                         "".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words))
+    with jsonstate.locked(stream_dir / "words.jsonl"):   # speakers.apply rewrites it under this lock
+        jsonstate.write_text(stream_dir / "words.jsonl",
+                             "".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words))
 
     total = time.time() - t0
     print(f"{len(segments)} segments, {len(words)} words ({missing} interpolated); "

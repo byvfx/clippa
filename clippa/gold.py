@@ -142,7 +142,14 @@ def propose(cfg: dict, streams: int = 12, seed: int = 72) -> dict:
         lead_in_s = for_stream(cfg, root / p["stream"])["scoring"]["lead_in_s"]
         p["lead_in"], p["transcript"] = excerpt(words[p["stream"]], p["window"], lead_in_s)
     path.parent.mkdir(parents=True, exist_ok=True)
-    jsonstate.write(path, have)
+    with jsonstate.update(path, {"items": []}) as fresh:  # a confirm made meanwhile keeps its label
+        mine = {(i["stream"], i["id"]): i for i in have["items"]}
+        for i in fresh.setdefault("items", []):
+            m = mine.pop((i["stream"], i["id"]), None)
+            if m and "lead_in" not in i and "lead_in" in m:
+                i["lead_in"], i["transcript"] = m["lead_in"], m["transcript"]
+        fresh["items"] += list(mine.values())
+    have = fresh
     n = Counter(i["proposed"] for i in have["items"])
     print(f"gold: {len(added)} new proposal(s) from {len(dirs)} stream(s); {len(have['items'])} in {path} ("
           + ", ".join(f"{k} {v}" for k, v in n.most_common()) + f"); "
@@ -182,7 +189,8 @@ def score(gold: list[dict], said: dict[tuple[str, str], str]) -> dict:
     hard = sum(t in ("third_party", "casino") and p == "keep" for t, p in rows)
     confusion = Counter(f"{t}>{p}" for t, p in rows if t != p)
     return {"n": len(rows), "right": sum(t == p for t, p in rows),
-            "keep_right": sum((t == "keep") == (p == "keep") for t, p in rows), "per_label": per,
+            # a failed call ("error") said nothing: not a right reject
+            "keep_right": sum(p != "error" and (t == "keep") == (p == "keep") for t, p in rows), "per_label": per,
             "kept_hard_rule": hard, "confusion": dict(confusion.most_common())}
 
 
@@ -201,7 +209,7 @@ def run(cfg: dict, model: str, effort: str = "", prompt_version: str = "", budge
     by_stream: dict[str, list[dict]] = {}
     for g in gold:
         by_stream.setdefault(g["stream"], []).append(g)
-    jobs, est = [], 0.0
+    jobs, est, rebuilt = [], 0.0, set()
     for name, items in sorted(by_stream.items()):
         sdir = root / name
         scfg = copy.deepcopy(for_stream(cfg, sdir))
@@ -217,10 +225,11 @@ def run(cfg: dict, model: str, effort: str = "", prompt_version: str = "", budge
         words, sig = load_words(sdir), load_signals(sdir)
         prompts = Prompts(scfg)
         system = prompts.get("score_a")
-        est += llm.estimate(cfg, model, sum(len(system) + len(pass_a_user(w, words, sig, sc["lead_in_s"]))
+        est += llm.estimate(scfg, model, sum(len(system) + len(pass_a_user(w, words, sig, sc["lead_in_s"]))
                                             for w in windows) / 4,
                             out_tokens(model, sc["effort_a"], "a") * len(windows))
         jobs.append((sdir, scfg, prompts, windows, words, sig, len(want) - len(windows)))
+        rebuilt |= {(name, w.get("id") or f"w{w['rank']:02d}") for w in windows}
     missing = sum(j[-1] for j in jobs)
     version = prompt_version or cfg["scoring"]["prompt_version"]
     print(f"gold {model}" + (f" @{effort}" if effort else "") + f" (prompt {version}): {len(gold) - missing} "
@@ -251,8 +260,10 @@ def run(cfg: dict, model: str, effort: str = "", prompt_version: str = "", budge
                             "why": rec.get("why") or rec.get("error", "")})
     for g in gold:
         theirs[(g["stream"], g["id"])] = g["model_said"]
+    # both on the windows the candidate saw: one not rebuilt would count as its error alone
+    seen = [g for g in gold if (g["stream"], g["id"]) in rebuilt]
     res = {"model": model, "effort": effort, "prompt_version": version, "cost_usd": round(sum(c.cost for c in clients), 4),
-           "candidate": score(gold, said), "original": score(gold, theirs),
+           "candidate": score(seen, said), "original": score(seen, theirs),
            "original_models": sorted({g["model"] for g in gold}), "windows": results}
     out = path.parent / f"gold_{slug(f'{model} {effort} {version}')}.json"
     jsonstate.write(out, res)

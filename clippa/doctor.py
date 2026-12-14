@@ -75,6 +75,8 @@ def report(results: list[tuple[str, str, str, str]]) -> dict[str, int]:
 def encoder_works(codec: str) -> tuple[bool, str]:
     """Test-encode a fraction of a second of black with this ffmpeg encoder."""
     vf = ["-vf", "format=nv12"] if codec == "h264_qsv" else []
+    if codec == "h264_vaapi":   # as cut.encode_args gives it: the frames go up to the device
+        vf = ["-vaapi_device", "/dev/dri/renderD128", "-vf", "format=nv12,hwupload"]
     r = run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
              "color=c=black:s=320x240:d=0.2", *vf, "-c:v", codec, "-f", "null", "-"])
     return r.returncode == 0, r.stderr.strip()
@@ -340,7 +342,7 @@ def diarizing(cfg: dict) -> list[str]:
     return [k or "base" for k in ["", *base(cfg)["shows"]] if for_show(cfg, k)["transcribe"]["diarize"]]
 
 
-def check_gpu(cfg: dict) -> None:
+def check_gpu(cfg: dict, role: str = "all") -> None:
     tc = cfg["transcribe"]
     if diarizing(cfg) and tc["backend"] == "whisperx":
         if os.environ.get("HF_TOKEN"):
@@ -374,9 +376,9 @@ def check_gpu(cfg: dict) -> None:
         return
     try:
         import torch
-    except ImportError:
-        warn("gpu", "torch not installed: this machine can't transcribe",
-             "only the GPU worker needs it: uv sync --extra gpu")
+    except ImportError:    # the GPU worker's whole job: a fail there, a note on any other machine
+        (fail if role == "gpu" else warn)("gpu", "torch not installed: this machine can't transcribe",
+                                          "only the GPU worker needs it: uv sync --extra gpu")
         return
     if tc["device"] == "cuda":
         if torch.cuda.is_available():
@@ -795,7 +797,7 @@ def online_hindsight() -> None:
     """The claude container's memory (#435): its `hindsight-check` script, which knows the
     server's endpoints. Nothing to check where memory is off or the script isn't there."""
     script = shutil.which("hindsight-check")
-    if not os.environ.get("HINDSIGHT_API_URL") or not script:
+    if os.environ.get("HINDSIGHT_API_URL", "") in ("", "off") or not script:   # deploy.sh ships "off"
         return
     try:
         r = run([script], timeout=30)
@@ -1585,7 +1587,7 @@ def check_agent(cfg: dict) -> None:
     from . import agent as agent_mod
 
     hint = wiki.page("Agent-on-the-NAS")
-    resolved = None
+    resolved = audit = None
     try:
         resolved = agent_mod.resolve(cfg, "checkup")
         audit = agent_mod.resolve(cfg, "audit")
@@ -1601,7 +1603,7 @@ def check_agent(cfg: dict) -> None:
         if os.environ.get(env, "").strip():
             fail("agent", f"{env} is set in the environment",
                  "deploy/agent keeps API keys in files, not the environment; " + hint)
-    if _needs_openrouter_file(cfg, resolved):
+    if _needs_openrouter_file(cfg, resolved) or (audit and _needs_openrouter_file(cfg, audit)):
         found = openrouter_key_file(cfg)
         if not found:
             fail("agent", "OpenRouter key file is missing or empty",
@@ -1681,12 +1683,13 @@ def check_shared_with_serve(cfg: dict) -> None:
     streams = Path(cfg["paths"]["streams"]).resolve()
     for key in ("schedule", "news"):
         p = Path(cfg["paths"][key]).resolve()
-        shared = streams == p or streams in p.parents
+        # under streams, or beside it (the default layout: streams/, schedule.json, news/ in one folder)
+        shared = streams == p or streams.parent in p.parents
         where = "on the streams share" if shared else "is local to this checkout"
         (ok if shared else fail)(
             "config", f"[paths] {key} {where}: {p}",
-            "" if shared else f"serve on another machine writes it: put [paths] {key} under [paths] streams "
-                              "on both machines (the same path)")
+            "" if shared else f"serve on another machine writes it: put [paths] {key} in the folder that holds "
+                              "[paths] streams, or under it, on both machines (the same path)")
 
 
 def check_role_settings(cfg: dict, role: str) -> None:
@@ -1752,7 +1755,7 @@ def main(cfg: dict, offline: bool = False, role: str = "all") -> int:
         check_photos(cfg)
         check_faces(cfg)
         check_review_cams(cfg)
-        check_gpu(cfg)
+        check_gpu(cfg, role)
         check_music(cfg)
     check_keys(cfg, role)
     if role not in ("nas", "control"):

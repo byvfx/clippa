@@ -98,7 +98,10 @@ def walk(folder):
 
 
 def same(path: str) -> str:
-    return str(path).replace("\\", "/").lower()
+    """A path as Resolve's pool and the build compare it: case folded only where the file
+    system folds it (Windows, macOS, and an SMB share's //server/share path anywhere)."""
+    p = str(path).replace("\\", "/")
+    return p.lower() if sys.platform in ("win32", "darwin") or p.startswith("//") else p
 
 
 def pool_items(pool, media: dict[str, str]) -> dict:
@@ -132,6 +135,21 @@ def used_media(b: dict) -> dict[str, str]:
     return {n: b["media"][n] for n in names}
 
 
+def add_tracks(tl, name: str) -> None:
+    """The build's video and audio tracks, named; a track Resolve won't add is an error (the
+    count would never grow)."""
+    while tl.GetTrackCount("video") < V_TEXT:
+        if not tl.AddTrack("video"):
+            raise ClipperError(f"{name}: Resolve refused to add a video track; delete it and build again")
+    while tl.GetTrackCount("audio") < A_TONE:
+        if not tl.AddTrack("audio", A_TRACKS[tl.GetTrackCount("audio")][1]):
+            raise ClipperError(f"{name}: Resolve refused to add an audio track; delete it and build again")
+    for i, n in enumerate(V_NAMES, 1):
+        tl.SetTrackName("video", i, n)
+    for i, (n, _) in enumerate(A_TRACKS, 1):
+        tl.SetTrackName("audio", i, n)
+
+
 def build(resolve, b: dict, project_name: str = "") -> str:
     """A new timeline from a build; returns its name. Read back afterwards: every row must be
     on its track at its frame with its length."""
@@ -143,17 +161,11 @@ def build(resolve, b: dict, project_name: str = "") -> str:
     tl = pool.CreateEmptyTimeline(name)
     if tl is None:
         raise ClipperError(f"Resolve refused to make the timeline {name!r}")
-    project.SetCurrentTimeline(tl)
+    if not project.SetCurrentTimeline(tl):
+        raise ClipperError(f"Resolve wouldn't open the new timeline {name!r}; delete it and build again")
     tl.SetStartTimecode("00:00:00:00")
     t0 = tl.GetStartFrame()
-    while tl.GetTrackCount("video") < V_TEXT:
-        tl.AddTrack("video")
-    while tl.GetTrackCount("audio") < A_TONE:
-        tl.AddTrack("audio", A_TRACKS[tl.GetTrackCount("audio")][1])
-    for i, n in enumerate(V_NAMES, 1):
-        tl.SetTrackName("video", i, n)
-    for i, (n, _) in enumerate(A_TRACKS, 1):
-        tl.SetTrackName("audio", i, n)
+    add_tracks(tl, name)
     for key in ("sync", "v1", "v2", "v3", "audio"):
         rows = []
         for r in b[key]:
@@ -180,6 +192,8 @@ def build(resolve, b: dict, project_name: str = "") -> str:
     if unset:
         raise ClipperError(f"{name}: Resolve refused {unset} gains or fades, so its mix isn't the plan's; delete the "
                            "timeline and build again")
+    if not saved:
+        raise ClipperError(f"{name}: Resolve didn't save the project; save it in Resolve (Ctrl+S) before rendering")
     return name
 
 
@@ -208,6 +222,11 @@ def check(tl, t0: int, b: dict) -> int:
             on = {it.GetStart() - t0: it.GetDuration() for it in tl.GetItemListInTrack(kind, track) or []}
             for r in (r for k in keys for r in b[k] if r["track"] == track):
                 bad += on.get(r["record"]) != r["end"] - r["start"]
+    # a clip with its sound (no type) also has that sound on A_CLIP, the way set_sound finds it
+    on = {it.GetStart() - t0: it.GetDuration() for it in tl.GetItemListInTrack("audio", A_CLIP) or []}
+    for r in b["sync"]:
+        if r.get("type") is None:
+            bad += on.get(r["record"]) != r["end"] - r["start"]
     return bad
 
 
@@ -217,7 +236,8 @@ def render(resolve, name: str, folder: Path, dc: dict, project_name: str = "") -
     tl = timelines(project).get(name)
     if tl is None:
         raise ClipperError(f"no timeline {name!r} in {project.GetName()}")
-    project.SetCurrentTimeline(tl)
+    if not project.SetCurrentTimeline(tl):
+        raise ClipperError(f"Resolve wouldn't open the timeline {name!r} to render it")
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
     project.SetCurrentRenderFormatAndCodec(dc["render_format"], dc["render_codec"])
     if not project.SetRenderSettings({"SelectAllFrames": True, "TargetDir": str(folder), "CustomName": stem,

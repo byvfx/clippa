@@ -252,8 +252,9 @@ def archive_search(cfg: dict, target: str, n: int, since: str | None, before: st
 
 
 def in_window(results: list[dict], since: str | None, before: str | None) -> list[dict]:
-    """Results dated inside [since, before); undated ones stay."""
-    return [r for r in results if not r.get("date")
+    """Results dated inside [since, before); undated ones stay, and so do ones whose date isn't
+    YYYY-MM-DD (Brave's "age" can be "3 days ago"), which a string compare would misplace."""
+    return [r for r in results if not re.match(r"\d{4}-\d\d-\d\d", r.get("date") or "")
             or ((not since or r["date"] >= since) and (not before or r["date"] < before))]
 
 
@@ -299,10 +300,12 @@ def default_tools(cfg: dict, days: int = 0, since: str | None = None, before: st
         "youtube_channel": lambda u, n: in_window(youtube_channel(u, depth, pace("youtube")), since, before),
         "kick_videos": lambda ch, n: in_window(kick_videos(cfg, ch, depth, limits.get("kick")), since, before),
         "odysee_channel": lambda name, n: in_window(odysee_channel(name, depth, pace("odysee")), since, before),
-        "reddit_search": lambda q, n: paced("reddit", lambda: investigate.reddit_search(cfg, q, n)),
-        "web_search": lambda q, n: paced("web", lambda: investigate.brave_search(cfg, q, n, "web")),
+        "reddit_search": lambda q, n: in_window(paced("reddit", lambda: investigate.reddit_search(cfg, q, n)),
+                                                since, before),
+        "web_search": lambda q, n: in_window(paced("web", lambda: investigate.brave_search(cfg, q, n, "web")),
+                                             since, before),
         "archive_search": lambda t, n: archive_search(cfg, t, n, since, before),
-        "our_streams": lambda q, n: investigate.our_streams(cfg, investigate.terms(q), n),
+        "our_streams": lambda q, n: in_window(investigate.our_streams(cfg, investigate.terms(q), n), since, before),
     }
 
 
@@ -343,6 +346,9 @@ def merge(found: dict[str, dict], task_id: str, result: dict, relevance: str, wh
         return True
     if task_id not in old["found_by"]:
         old["found_by"].append(task_id)
+    for k, v in result.items():  # a field the first sighting lacked (a Kick VOD's id and m3u8, found by web first)
+        if v not in (None, "", [], {}) and old.get(k) in (None, "", [], {}):
+            old[k] = v
     if RELEVANCE[relevance] < RELEVANCE[old["relevance"]]:
         old.update(relevance=relevance, why=why)
     return False
@@ -600,7 +606,7 @@ def run(cfg: dict, goal: str, trail_path: Path, context: str = "", seeds: list[d
     usd = r.budget.spent
     trail["runs"].append({"at": datetime.now(UTC).isoformat(timespec="seconds"), "tasks": r.ran,
                           "usd": round(usd, 4), "stopped": r.stopped,
-                          "s": round(time.monotonic() - r.t0, 1)})
+                          "s": round(time.monotonic() - r.t0, 1), **({"limit": r.limit} if r.limit else {})})
     r.save()
     found = trail["findings"]
     strong = sum(f["relevance"] == "strong" for f in found)

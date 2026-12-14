@@ -101,7 +101,8 @@ def test_a_new_revision_takes_an_automatic_approval_back(tmp_path):
     assert review_auto.load(tmp_path) == {"v01": {"was_approved_at": T0.isoformat()}, "v02": {"out": "hold"}}
     rv = jsonstate.read(tmp_path / "review.json")
     assert rv["v01"] == {"decision": "pending", "status": "wfa"}       # not read as a person's approval
-    assert rv["v02"]["decision"] == "approved"                         # a person's stands
+    # a person's too: Kitsu has the new revision waiting, so review.json says so before a sync
+    assert rv["v02"] == {"decision": "pending", "status": "wfa"}
 
 
 def test_an_action_refused_for_bad_input_doesnt_count(tmp_path):
@@ -171,7 +172,7 @@ def test_run_approves_whats_due_and_replans_once(cfg, tmp_path, monkeypatch):
     sd = fake(cfg, tmp_path)
     monkeypatch.setattr(review_auto, "for_stream", lambda c, d: cfg)
     monkeypatch.setattr(review, "sync", lambda *a, **k: {})
-    monkeypatch.setattr(review_check, "run", lambda *a, **k: {})
+    monkeypatch.setattr(review_check, "run", lambda *a, keys=None, **k: dict.fromkeys(keys or [], []))
     approved, replans = [], []
     monkeypatch.setattr(actions, "approve", lambda c, item, comment, who, **k: approved.append((item.key, comment, who)))
     monkeypatch.setattr(schedule, "run", lambda c, sync_first: replans.append(sync_first))
@@ -201,7 +202,7 @@ def test_a_person_acting_mid_run_wins(cfg, tmp_path, monkeypatch):
     def sync_then_a_reject(*a, **k):   # the user rejects v01 just after the sync read Kitsu
         review_auto.touch(sd, "v01_t1", "reject", "Brandon")
     monkeypatch.setattr(review, "sync", sync_then_a_reject)
-    monkeypatch.setattr(review_check, "run", lambda *a, **k: {})
+    monkeypatch.setattr(review_check, "run", lambda *a, keys=None, **k: dict.fromkeys(keys or [], []))
     approved = []
     monkeypatch.setattr(actions, "approve", lambda c, item, comment, who, **k: approved.append(item.key))
     assert review_auto.approve_due(cfg, sd, ["v01_t1"], say=lambda *_: None) == [] and approved == []
@@ -225,7 +226,7 @@ def test_approve_waits_for_a_retake_plan(cfg, tmp_path, monkeypatch):
 
     monkeypatch.setattr(review_auto, "for_stream", lambda c, d: cfg)
     monkeypatch.setattr(review, "sync", lambda *a, **k: {})
-    monkeypatch.setattr(review_check, "run", lambda *a, **k: {})
+    monkeypatch.setattr(review_check, "run", lambda *a, keys=None, **k: dict.fromkeys(keys or [], []))
     said = []
     assert review_auto.approve_due(cfg, sd, ["v01_t1"], say=said.append) == [] and wrote == []
     assert not any("not approved" in x for x in said)   # not due, so never tried and refused
@@ -360,7 +361,7 @@ def stub(cfg, tmp_path, monkeypatch, approve=None):
     monkeypatch.setattr(review_auto, "for_stream", lambda c, d: cfg)
     monkeypatch.setattr(review, "sync", lambda *a, **k: {})
     monkeypatch.setattr(review, "set_checks", lambda *a, **k: [])
-    monkeypatch.setattr(review_check, "run", lambda *a, **k: {})
+    monkeypatch.setattr(review_check, "run", lambda *a, keys=None, **k: dict.fromkeys(keys or [], []))
     approved, replans = [], []
     monkeypatch.setattr(actions, "approve", approve or (lambda c, item, comment, who, **k: approved.append(item.key)))
     monkeypatch.setattr(actions, "refresh", lambda c, item: {})
@@ -433,7 +434,7 @@ def test_a_check_that_fails_again_doesnt_stop_the_due_items(cfg, tmp_path, monke
     def boom(sdir, c, keys=None, **k):
         if keys == ["v03_t3"]:
             raise RuntimeError("people.json unreadable")
-        return {}
+        return dict.fromkeys(keys or [], [])
     monkeypatch.setattr(review_check, "run", boom)
     review_auto.run(cfg, say=lambda *_: None)
     assert approved == ["v01_t1"]

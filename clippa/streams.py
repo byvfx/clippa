@@ -74,10 +74,17 @@ def sizes(sdir: Path) -> dict[str, int]:
     return out
 
 
-def _schedule(cfg: dict) -> dict[str, dict]:
+def _schedule(cfg: dict, strict: bool = True) -> dict[str, dict]:
     """schedule.json's entries by key. A schedule that can't be read stops prune: without it,
-    an item scheduled and not yet uploaded would look let go."""
-    data = jsonstate.read(cfg["paths"]["schedule"], {})
+    an item scheduled and not yet uploaded would look let go. Missing counts as can't be read
+    (strict); the listing alone goes on without it."""
+    path = cfg["paths"]["schedule"]
+    try:
+        data = jsonstate.load(path)
+    except FileNotFoundError:
+        if strict:
+            raise ClipperError(f"no {path}: prune needs the schedule to tell what is still to upload") from None
+        data = {}
     return {e["key"]: e for e in data.get("entries", [])}
 
 
@@ -137,7 +144,10 @@ def _check(cfg: dict, sdir: Path, entries: dict[str, dict], older_than_days: flo
     state = jsonstate.load(sdir / "review_state.json")
     decisions = jsonstate.read(sdir / "review.json", {})
     stale = stale_at(cfg, sdir, meta)
-    waiting, scheduled, held = 0, 0, 0
+    from .retake import music_held
+
+    music = music_held(sdir)   # a music fix queued or failed: its cut needs the source again
+    waiting, scheduled, held, fixing = 0, 0, 0, 0
     for key, st in state.items():
         r = decisions.get(key, {})
         decision = r.get("decision", "pending")
@@ -149,6 +159,8 @@ def _check(cfg: dict, sdir: Path, entries: dict[str, dict], older_than_days: flo
             out["done"].append(key)
         elif entry and entry.get("status") == "uploaded":
             out["done"].append(key)
+        elif key in music:
+            fixing += 1
         elif entry:
             scheduled += 1
         elif truthy((r.get("fields") or {}).get("Hold") or "") and (
@@ -156,8 +168,12 @@ def _check(cfg: dict, sdir: Path, entries: dict[str, dict], older_than_days: flo
             held += 1   # could still go out: pinned (never stale), or inside its release window
         # else approved and let go, or never scheduled (a horizontal clip): its cut stays, the
         # source isn't needed for it
+    # scheduled with no review row of its own (a compilation of approved segments)
+    scheduled += sum(1 for k, e in entries.items() if e.get("stream") == sdir.name
+                     and k.split("/", 1)[-1] not in state and e.get("status") != "uploaded")
     why = [f"{n} {what}" for n, what in ((waiting, "waiting on a decision"),
-                                         (scheduled, "scheduled, not uploaded"), (held, "held")) if n]
+                                         (scheduled, "scheduled, not uploaded"), (held, "held"),
+                                         (fixing, "waiting on a music fix")) if n]
     out["why"] = "; ".join(why)
     out["ok"] = not why
     return out
@@ -191,7 +207,7 @@ def removable(sdir: Path, c: dict, cuts: bool) -> list[Path]:
 def listing(cfg: dict, everything: bool = False, older_than_days: float | None = None) -> dict:
     """Every stream folder with its sizes and whether prune would take its source."""
     older = default_days(cfg) if older_than_days is None else older_than_days
-    entries = _schedule(cfg)
+    entries = _schedule(cfg, strict=False)
     rows = []
     for d in _stream_dirs(cfg):
         c = check(cfg, d, entries, older)
@@ -272,6 +288,8 @@ def prune(cfg: dict, older_than_days: float | None = None, cuts: bool = False,
                 out.append(f"{now:.1f}% of the share is free (keep_free_pct {while_free_below:g}%): "
                            f"the rest of the old streams stay")
                 break
+        if d is not dirs[0]:
+            entries = _schedule(cfg)   # a replan (a pin) may have landed since the last stream
         c = check(cfg, d, entries, older)   # just before removing: a stream's state changes while prune runs
         if not c["ok"]:
             if only:

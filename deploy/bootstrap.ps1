@@ -21,7 +21,7 @@ function Update-SessionPath {
 }
 function Test-Command($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 function Add-UserPath($dir) {
-    $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $user = [string][Environment]::GetEnvironmentVariable('Path', 'User')   # $null on a profile with no user Path
     if (($user -split ';') -notcontains $dir) {
         [Environment]::SetEnvironmentVariable('Path', ($user.TrimEnd(';') + ";$dir").TrimStart(';'), 'User')
     }

@@ -158,8 +158,12 @@ def _acquire_file(lock_path: Path, wait_s: float) -> tuple[str, float]:
             # (its holder just let go) refuses opens and stats until it is gone. Wait for it.
             denied = e if isinstance(e, PermissionError) else None
             try:
+                seen = lock_path.read_text(encoding="utf-8")
                 if time.time() - lock_path.stat().st_mtime > STALE_S:
-                    lock_path.unlink(missing_ok=True)  # its owner died holding it
+                    # Its owner died holding it. Delete it only if it is still that lock: another
+                    # waiter may have reclaimed it and made its own (a new token) since we read it.
+                    if lock_path.read_text(encoding="utf-8") == seen:
+                        lock_path.unlink(missing_ok=True)
                     continue
             except FileNotFoundError:
                 if not denied:

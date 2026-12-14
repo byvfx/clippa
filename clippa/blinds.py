@@ -337,6 +337,8 @@ def store(db: sqlite3.Connection, src: dict, items: list[dict], since: datetime 
         bid, text = blind_id(src, kind, e), text_of(e["html"])
         if not text:
             continue
+        before = edited
+
         # OR IGNORE: a check by hand and serve's can store the same post at once.
         if db.execute("INSERT OR IGNORE INTO blinds (id, source, kind, title, url, published, day, seen_at, text, "
                       "status, guesses, history) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]')",
@@ -347,11 +349,23 @@ def store(db: sqlite3.Connection, src: dict, items: list[dict], since: datetime 
                         "json_object('at', ?, 'what', 'edited', 'text', text)), text = ?, edited_at = ? "
                         "WHERE id = ? AND text != ?", (t, text, t, bid, text)).rowcount:
             edited += 1
+            # A blind's new text is read again (clues, private, sensitive) before Discord sees it:
+            # its old reading was of the old text. One already asked about isn't asked again.
+            db.execute("UPDATE blinds SET clued_at = NULL, clue_tries = 0, "
+                       "status = CASE WHEN status = 'waiting' THEN 'unread' ELSE status END "
+                       "WHERE id = ? AND kind = 'blind'", (bid,))
             if kind == "reveal":  # a corrected reveal is matched again; the answer it gave stays in history
                 db.execute("UPDATE blinds SET reveal_of = NULL, reveal_score = NULL WHERE id = ?", (bid,))
                 db.execute("UPDATE blinds SET history = json_insert(COALESCE(history, '[]'), '$[#]', "
                            "json_object('at', ?, 'what', 'unrevealed', 'reveal', ?, 'was', revealed)), "
                            "revealed = NULL, reveal_id = NULL, revealed_at = NULL, reveal_told = NULL WHERE reveal_id = ?", (t, bid, bid))
+        # A post retitled into the other kind (a blind's title now says "Revealed"): only Blogger's
+        # ids carry the kind, so elsewhere it is the same row, which takes the new kind and title
+        retitled = db.execute("UPDATE blinds SET kind = ?, title = ?, "
+                              "status = CASE WHEN ? = 'reveal' THEN 'reveal' "
+                              "WHEN status = 'reveal' THEN 'unread' ELSE status END "
+                              "WHERE id = ? AND kind != ?", (kind, e["title"], kind, bid, kind)).rowcount
+        edited += 1 if retitled and edited == before else 0
     return new, edited
 
 
@@ -590,8 +604,22 @@ def apply_pairs(db: sqlite3.Connection, batch: list, pool: dict, pairs: list[dic
         cur = db.execute("UPDATE blinds SET pair = ?, pair_why = ? WHERE id IN (?, ?) AND pair IS NULL AND "
                          "(SELECT COUNT(*) FROM blinds WHERE id IN (?, ?) AND pair IS NULL) = 2",
                          (f"e-{older}", (p.get("why") or "")[:300], mine["id"], other, mine["id"], other))
-        made += cur.rowcount == 2
+        if cur.rowcount == 2:
+            made += 1
+            _share_reveal(db, mine["id"], other)
     return made
+
+
+def _share_reveal(db: sqlite3.Connection, x: str, y: str) -> None:
+    """A twin paired after one half's reveal was matched gets that reveal too (match_reveals only
+    copies it to twins paired by then)."""
+    for src, dst in ((x, y), (y, x)):
+        r = db.execute("SELECT revealed, reveal_id, revealed_at FROM blinds WHERE id = ?", (src,)).fetchone()
+        if r and r["revealed"] is not None:
+            db.execute("UPDATE blinds SET revealed = ?, reveal_id = ?, revealed_at = ?, "
+                       "history = json_insert(COALESCE(history, '[]'), '$[#]', "
+                       "json_object('at', ?, 'what', 'revealed', 'reveal', ?)) WHERE id = ? AND revealed IS NULL",
+                       (r["revealed"], r["reveal_id"], r["revealed_at"], news.iso(news.now()), r["reveal_id"], dst))
 
 
 # ---------- reveals (step 4) ----------
@@ -1088,7 +1116,14 @@ def alertable(cfg: dict, b: dict) -> bool:
     """Waiting for a guess, not about a private person, not hidden by [blinds] hide, and not
     sensitive unless [blinds] sensitive_alerts."""
     return (b["kind"] == "blind" and b["status"] == "waiting" and not b.get("revealed")  # a guess now is late
-            and not b["private"] and not hidden(cfg, b)
+            and discord_ok(cfg, b))
+
+
+def discord_ok(cfg: dict, b: dict) -> bool:
+    """Whether a blind may be shown in Discord at all: not about a private person, not hidden by
+    [blinds] hide, not sensitive unless [blinds] sensitive_alerts, and read by the clue pass (one it
+    refused was never judged on any of those)."""
+    return (not b["private"] and not hidden(cfg, b) and b.get("clue_model") != "refused"
             and (cfg["blinds"]["sensitive_alerts"] or not b["sensitive"]))
 
 
@@ -1228,6 +1263,20 @@ def start_digest(cfg: dict, day: str) -> tuple[list[dict], int]:
         db.close()
 
 
+def undo_digest(cfg: dict, day: str) -> None:
+    """The day's digest couldn't be posted at all (its first message failed): the claim goes, and
+    the blinds start_digest set aside for it, so the next pass posts it again."""
+    db = connect(cfg)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM blinds WHERE digest_day = ?", (day,)).fetchone() is None:
+            db.execute("UPDATE blinds SET digest_day = NULL WHERE digest_day IN (?, ?)", (f"left:{day}", f"twin:{day}"))
+            db.execute("DELETE FROM digests WHERE day = ?", (day,))
+        db.commit()
+    finally:
+        db.close()
+
+
 def mark_digested(cfg: dict, bid: str, day: str, thread: str = "") -> None:
     """A blind was posted in the day's digest (thread: the digest's thread id, kept on the day)."""
     db = connect(cfg)
@@ -1315,6 +1364,8 @@ def reveal_follow_ups(cfg: dict) -> list[dict]:
     pm, out = _people_map(cfg), []
     for r in raw:
         b = as_dict(r)  # it drops the alert columns: where comes from the row
+        if not discord_ok(cfg, b):   # answered in the war room only: its reveal stays there too
+            continue
         b["grade"] = grade(b, pm)
         b["at_reveal"], g = answer_at_reveal(b)
         b["scored_guess"] = g["name"] if g else ""
@@ -1344,11 +1395,16 @@ def reveal_text(b: dict) -> str:
     return f"{head}\n{said}\n{line or 'You had no idea'}."
 
 
-def mark_told(cfg: dict, bid: str) -> None:
-    """Its reveal was posted in Discord (or can't be: it is not asked again)."""
+def mark_told(cfg: dict, bid: str, posted: dict | None = None) -> None:
+    """Its reveal was posted in Discord (or can't be: it is not asked again). posted: the row
+    as it was posted; a reveal corrected while that post went out is left untold, to go next."""
     db = connect(cfg)
     try:
-        db.execute("UPDATE blinds SET reveal_told = ? WHERE id = ?", (news.iso(news.now()), bid))
+        where, args = "id = ?", [bid]
+        if posted is not None:
+            where += " AND reveal_id IS ? AND revealed IS ?"
+            args += [posted.get("reveal_id"), posted.get("revealed")]
+        db.execute(f"UPDATE blinds SET reveal_told = ? WHERE {where}", (news.iso(news.now()), *args))
         db.commit()
     finally:
         db.close()

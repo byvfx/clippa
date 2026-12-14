@@ -65,18 +65,38 @@ if [ -z "$FORCE" ]; then
         [ -n "$c" ] && [ -x "$c" ] && { CLIPPA=$c; break; }
     done
     [ -n "$CLIPPA" ] || { echo "no clippa in $ROOT/.venv, on PATH or in $MAIN/.venv: run deploy/bootstrap, or deploy with --force" >&2; exit 1; }
+fi
+# Not with --force; run before the build and again after it, since the build takes minutes and a
+# show can start meanwhile (the restart would cut it into a new part). The heartbeat is read on
+# $HOST, the recorder this deploy restarts (not whatever this machine's config points at), and
+# judged by this checkout's `clippa record status` from a copy.
+check_live() {
+    [ -z "$FORCE" ] || return 0
+    local rc hb hbw beat
+    hb=$(mktemp -d)
+    # No .record folder: a recorder that never ran (nothing printed). A folder whose file can't be
+    # read on three tries (the writer replaces it every few seconds) is unknown, never quiet.
+    if ! beat=$(ssh "$HOST" "d='$DATA/streams/.record'; [ -d \"\$d\" ] || exit 0; \
+            for i in 1 2 3; do cat \"\$d/status.json\" 2>/dev/null && exit 0; sleep 0.3; done; exit 4"); then
+        rm -rf "$hb"
+        echo "couldn't read the recorder's heartbeat on $HOST ($DATA/streams/.record); to deploy anyway: bash deploy/record/deploy.sh --force" >&2
+        exit 1
+    fi
+    if [ -n "$beat" ]; then mkdir -p "$hb/.record" && printf '%s\n' "$beat" > "$hb/.record/status.json"; fi
+    hbw=$(cygpath -m "$hb" 2>/dev/null || echo "$hb")   # a Windows clippa.exe reads a Windows path
     set +e
-    (cd "$ROOT" && "$CLIPPA" record status)
+    (cd "$ROOT" && CLIPPA_PATHS_STREAMS="$hbw" "$CLIPPA" record status)
     rc=$?
     set -e
+    rm -rf "$hb"
     if [ $rc -eq 3 ]; then
-        echo "a show is being recorded: deploy after it ends, or: bash deploy/record/deploy.sh --force" >&2
+        echo "a show is being recorded${1:+ $1}: deploy after it ends, or: bash deploy/record/deploy.sh --force" >&2
         exit 1
     elif [ $rc -ne 0 ]; then
         echo "couldn't read the recorder's state (exit $rc); to deploy anyway: bash deploy/record/deploy.sh --force" >&2
         exit 1
     fi
-fi
+}
 
 [ -f "$ENV_LOCAL" ] || env_from_nas "$HOST" "$DIR" "$ENV_LOCAL" || true   # another machine: the NAS's own .env (#498)
 if [ ! -f "$ENV_LOCAL" ]; then
@@ -85,6 +105,7 @@ if [ ! -f "$ENV_LOCAL" ]; then
     echo "created $ENV_LOCAL (add CLIPPA_ALERT_WEBHOOK for Discord alerts; an older env.local's CLIPPER_ALERT_WEBHOOK works too)"
 fi
 DATA=$(data_dir "$ENV_LOCAL")   # CLIPPA_DATA, or an older env.local's CLIPPER_DATA
+check_live
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -101,13 +122,23 @@ printf '\nCLIPPA_DATA=%s\n' "$DATA" >> "$TMP/.env"   # compose.yaml's mount read
 
 pack_dir "$TMP" | ssh "$HOST" "mkdir -p '$DIR' && rm -rf '$DIR/src' && tar -C '$DIR' -xzf - \
     && chmod 600 '$DIR/.env' && mkdir -p '$DATA/streams'"
+# Sent to a .new file and renamed: a dropped connection mid-send can't leave the live config
+# (which the hub reads too) empty or cut short. UGOS sftp is chrooted; plain ssh isn't.
+put_toml() { ssh "$HOST" "cat > '$DATA/clipper.toml.new' && mv -f '$DATA/clipper.toml.new' '$DATA/clipper.toml'" < "$1"; }
 if [ -n "$TOML" ]; then
-    ssh "$HOST" "cat > '$DATA/clipper.toml'" < "$TOML"   # UGOS sftp is chrooted; plain ssh isn't
-elif ! ssh "$HOST" "test -f '$DATA/clipper.toml'"; then
-    [ -f "$ROOT/clipper.toml" ] || { echo "no $DATA/clipper.toml on $HOST and no $ROOT/clipper.toml: give one with CLIPPA_TOML=<file>" >&2; exit 1; }
-    ssh "$HOST" "cat > '$DATA/clipper.toml'" < "$ROOT/clipper.toml"
+    put_toml "$TOML"
+else
+    # test's 1 is "no file"; anything else (ssh's 255) is a failed check, never a missing file
+    has=0; ssh "$HOST" "test -f '$DATA/clipper.toml'" || has=$?
+    if [ "$has" -gt 1 ]; then
+        echo "couldn't check for $DATA/clipper.toml on $HOST (ssh exit $has): nothing sent" >&2; exit 1
+    elif [ "$has" -eq 1 ]; then
+        [ -f "$ROOT/clipper.toml" ] || { echo "no $DATA/clipper.toml on $HOST and no $ROOT/clipper.toml: give one with CLIPPA_TOML=<file>" >&2; exit 1; }
+        put_toml "$ROOT/clipper.toml"
+    fi
 fi
 ssh "$HOST" "cd '$DIR' && ${RECORD_SUDO:-} docker compose build"
+check_live "(it started during the build; the new image is built, the old recorder still runs)"
 retire_old "$HOST" clipper-record "$DIR" "${RECORD_SUDO:-}"   # after the build, so the old one records until then
 ssh "$HOST" "cd '$DIR' && ${RECORD_SUDO:-} docker compose up -d --remove-orphans && ${RECORD_SUDO:-} docker compose ps"
 echo "logs: ssh $HOST 'cd $DIR && docker compose logs -f'"

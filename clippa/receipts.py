@@ -53,7 +53,7 @@ from .archive import subject_dir
 from .bleep import Bleeper
 from .config import for_stream
 from .cut import encode_args
-from .errors import ClipperError
+from .errors import ClipperError, exit_code
 from .timefmt import clock
 
 STORIES_SCHEMA = {
@@ -79,12 +79,17 @@ def load(sdir: Path) -> dict:
     return jsonstate.load(p)
 
 
-def save(sdir: Path, data: dict) -> None:
+def save(sdir: Path, data: dict, keys: tuple[str, ...] | None = None) -> None:
+    """receipts.json through jsonstate: the whole file (a new find), or only `keys` of data,
+    re-read under its lock, so a command run alongside (an upload during a cut) keeps what it
+    wrote meanwhile."""
     p = out_dir(sdir) / "receipts.json"
     p.parent.mkdir(exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(p)
+    if keys is None:
+        with jsonstate.locked(p):
+            jsonstate.write(p, data)
+    else:
+        jsonstate.merge(p, data, keys)
 
 
 def about_subject(seg: dict, rc: dict) -> bool:
@@ -167,7 +172,10 @@ def find(sdir: Path, cfg: dict, only: list[str] | None = None) -> None:
     preflight(claude, rc["model"])
     out, _ = claude.json_call(rc["model"], prompts.get("receipts_stories"), user, STORIES_SCHEMA,
                               rc["effort"], stream=True)
-    stories = (out or {}).get("stories", [])[:rc["max_stories"]]
+    if out is None:   # a refusal is no answer, not "no stories": the edit there stays
+        raise ClipperError(f"{sdir.name}: the model refused the receipts search (~${claude.cost:.2f}); "
+                           "receipts.json left as it was")
+    stories = out.get("stories", [])[:rc["max_stories"]]
     print(f"{len(stories)} stories (~${claude.cost:.2f} so far)")
 
     seen: set[tuple[str, int]] = set()  # one archive moment in one story only
@@ -180,11 +188,12 @@ def find(sdir: Path, cfg: dict, only: list[str] | None = None) -> None:
             key = (h["item"], int(h["start"] // 30))
             if key in seen:
                 continue
-            seen.add(key)
             a, b, found = clip_bounds(adir / h["item"], h["start"], h["quote"], rc)
             ok = h["fit"] == "strong" or rc["maybe"]
             use = ok and found and used < rc["per_story"]
             used += use
+            if use:   # a hit left out here leaves the moment free for a later story
+                seen.add(key)
             receipts.append({
                 "id": f"r{k}{chr(96 + len(receipts) + 1)}", "use": use, "fit": h["fit"],
                 "item": h["item"], "date": h["date"], "channel": h["channel"], "title": h["title"],
@@ -264,14 +273,15 @@ def text_file(work: Path, name: str, text: str) -> Path:
 
 def drawtext(font: Path, txt: Path, size: int, color: str, x: str, y: str, extra: str = "") -> str:
     return (f"drawtext=fontfile={esc(font)}:textfile={esc(txt)}:fontsize={size}:fontcolor={color}"
-            f":x={x}:y={y}{extra}")
+            f":x={x}:y={y}:expansion=none{extra}")
 
 
 def ffmpeg(*args: str) -> None:
     r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=False,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
-        raise RuntimeError(f"ffmpeg: {r.stderr.strip()[-800:]}")
+        lines = r.stderr.strip().splitlines()
+        raise ClipperError(f"ffmpeg: {lines[-1] if lines else f'exit {exit_code(r.returncode)}'}")
 
 
 def loudnorm(rc: dict) -> str:
@@ -295,7 +305,7 @@ def download(cfg: dict, r: dict, dst: Path) -> None:
             "-o", str(tmp), r["url"]]
     res, _ = ytdl.run_retrying(cfg, *args, retry_on=ytdl.AGE)
     if res.returncode or not tmp.exists():
-        raise RuntimeError(f"{r['id']} yt-dlp: {ytdl.last_error(res)}")
+        raise ClipperError(f"{r['id']} yt-dlp: {ytdl.last_error(res)}")
     tmp.replace(dst)
 
 
@@ -396,7 +406,7 @@ def script(sdir: Path, cfg: dict) -> None:
         by = {r["id"]: r["vo"] for r in got.get("receipts", [])}
         for r in rs:
             r["vo"] = by.get(r["id"], "")
-    save(sdir, data)
+    save(sdir, data, ("script", "stories"))
     print(f"script by {rc['script_model']} (~${claude.cost:.2f}):\n")
     print_script(data)
 
@@ -465,11 +475,15 @@ def join(parts: list[Path], lst: Path, dst: Path) -> None:
 
 
 def describe(data: dict, chapters: list[tuple[float, str]]) -> str:
+    from . import archive_index
+
     parts = [data["description"].strip(), ""]
     for st, rs in used(data):
         parts.append(f"{st['story']}: {st['now']}")
         for r in rs:
-            parts.append(f"- {r['date'] or 'undated'}, {r['channel']}, \"{r['title']}\": {r['link']}")
+            # from the start as it is now: a hand trim moves the clip, so the link moves too
+            link = archive_index.link(r["url"], r["source"], r["start"] + 3) if r.get("url") else r.get("link", "")
+            parts.append(f"- {r['date'] or 'undated'}, {r['channel']}, \"{r['title']}\": {link}")
         parts.append("")
     if len(chapters) >= 3:
         parts += ["Chapters:", *(f"{clock(t)} {name}" for t, name in chapters), ""]
@@ -530,11 +544,23 @@ def cut(sdir: Path, cfg: dict) -> Path:
     join(parts, work / "concat.txt", final)
     desc = describe(data, chapters)
     (out_dir(sdir) / "description.txt").write_text(f"{data['title']}\n\n{desc}\n", encoding="utf-8")
-    data.update(cut_at=datetime.now(UTC).isoformat(timespec="seconds"), duration_s=round(t, 1))
-    save(sdir, data)
+    host_warning(data["title"], desc)
+    data.update(cut_at=datetime.now(UTC).isoformat(timespec="seconds"), duration_s=round(t, 1),
+                chapters=[[round(at, 3), name] for at, name in chapters])   # upload describes it again from these
+    save(sdir, data, ("cut_at", "duration_s", "chapters"))
     print(f"{final} ({clock(t)}, {len(chapters)} stories, {time.time() - t0:.0f} s); "
           f"title and description in {out_dir(sdir) / 'description.txt'}")
     return final
+
+
+def host_warning(title: str, description: str) -> None:
+    """Generated story names go into the title and description as they are: say so when one
+    says "host(s)" (house style), to fix in receipts.json before the upload."""
+    from .review_check import HOST_WORD
+
+    where = [n for n, text in (("title", title), ("description", description)) if HOST_WORD.search(text or "")]
+    if where:
+        print(f"  warning: the {' and '.join(where)} say host(s); change it in receipts.json before the upload")
 
 
 # ---------- upload ----------
@@ -553,10 +579,14 @@ def upload(sdir: Path, cfg: dict, again: bool = False) -> None:
         raise ClipperError("receipts.mp4 is older than the last cut; cut again")
     yc = cfg["youtube"]
     mask = Bleeper({**cfg["bleep"], "mode": "bleep"}).mask
-    desc_file = (out_dir(sdir) / "description.txt").read_text(encoding="utf-8")
-    description = desc_file.split("\n\n", 1)[1] if "\n\n" in desc_file else desc_file
+    if data.get("chapters") is not None:   # from receipts.json as it is now: an edit since the cut counts
+        description = describe(data, [tuple(c) for c in data["chapters"]])
+    else:   # cut before the chapters were kept: as that cut wrote it
+        desc_file = (out_dir(sdir) / "description.txt").read_text(encoding="utf-8")
+        description = desc_file.split("\n\n", 1)[1] if "\n\n" in desc_file else desc_file
+    host_warning(data["title"], description)
     body = {
-        "snippet": {"title": clean(mask(data["title"]), 100), "description": clean(mask(description), 5000),
+        "snippet": {"title": clean(mask(data["title"]), 100, chars=True), "description": clean(mask(description), 5000),
                     "tags": [*cfg["receipts"]["tags"], data["show"]],
                     "categoryId": yc["category_id"], "defaultLanguage": yc["language"],
                     "defaultAudioLanguage": yc["language"]},
@@ -567,5 +597,5 @@ def upload(sdir: Path, cfg: dict, again: bool = False) -> None:
     data["youtube"] = {"id": vid, "url": f"https://youtu.be/{vid}", "privacy": "private",
                        "studio": f"https://studio.youtube.com/video/{vid}/edit",
                        "uploaded_at": datetime.now(UTC).isoformat(timespec="seconds")}
-    save(sdir, data)
+    save(sdir, data, ("youtube",))
     print(f"  {data['youtube']['url']} (private; Studio: {data['youtube']['studio']})")

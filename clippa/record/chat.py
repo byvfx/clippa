@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 import uuid
 from typing import TYPE_CHECKING
@@ -25,16 +26,18 @@ log = logging.getLogger("clippa.record")
 DEFAULT_CHAT_WS = "wss://realtime.us-east-1.platform.kick.com/connection/websocket"
 
 
-def listen(rec: Recording) -> None:  # noqa: C901
-    """Until rec.stop_evt: connect, subscribe, append rows; reconnect with backoff."""
+def listen(rec: Recording, stop: threading.Event | None = None) -> None:  # noqa: C901
+    """Until stop (rec.stop_evt by default): connect, subscribe, append rows; reconnect
+    with backoff."""
     from websockets.exceptions import WebSocketException
     from websockets.sync.client import connect
 
     st, http = rec.st, rec.chat_http
+    stop = stop or rec.stop_evt
     backoff = 1
     rows = open(rec.d / LIVE_CHAT, "a", encoding="utf-8")  # closed in finally
     try:
-        while not rec.stop_evt.is_set():
+        while not stop.is_set():
             span = None
             try:
                 ws_url = DEFAULT_CHAT_WS
@@ -64,7 +67,7 @@ def listen(rec: Recording) -> None:  # noqa: C901
                     ws.send(json.dumps({"id": 2, "subscribe": {"channel": channel}}))
                     cmd_id = 3
                     log.info("%s: chat connected (%s)", st.stream_id, channel)
-                    while not rec.stop_evt.is_set():
+                    while not stop.is_set():
                         if span:
                             span[1] = _now()
                         if refresh_at and time.monotonic() > refresh_at:
@@ -99,13 +102,17 @@ def listen(rec: Recording) -> None:  # noqa: C901
                                 rows.flush()
             except (WebSocketException, OSError, ConnectionError, requests.RequestException,
                     ValueError, KeyError) as e:
-                if not rec.stop_evt.is_set():
+                if span:   # the span ends now, not after the backoff below
+                    span[1] = _now()
+                    rec.save()
+                    span = None
+                if not stop.is_set():
                     log.warning("%s: chat dropped: %r; reconnecting in %d s",
                                 st.stream_id, e, backoff)
                     if backoff >= 60:
                         rec.alert(f"{st.stream_id}: chat keeps dropping ({e!r}); "
                                   "the gaps are backfilled at finalize")
-                rec.stop_evt.wait(backoff)
+                stop.wait(backoff)
                 backoff = min(backoff * 2, 120)
             finally:
                 if span:

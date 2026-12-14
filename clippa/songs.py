@@ -55,7 +55,8 @@ def name(ref: dict) -> str:
     claim: `an unnamed song (r0006)`, by its reference, so two are never taken for one song)."""
     if ref.get("title"):
         return f'"{ref["title"]}"' + (f", {ref['artist']}" if ref.get("artist") else "")
-    return f"an unnamed song ({ref.get('label') or ref.get('ref') or ref.get('id') or '?'})"
+    key = ref.get("ref") or ref.get("id")  # the reference first: one label can claim several songs
+    return f"an unnamed song ({', '.join(x for x in (ref.get('label'), key) if x) or '?'})"
 
 
 def _print_path(cfg: dict, ref: dict) -> Path:
@@ -114,6 +115,11 @@ def add(cfg: dict, src: Path, start: float, dur: float, *, title: str = "", arti
         with jsonstate.update(store_path(cfg), {}) as store:
             rs = store.setdefault("refs", [])
             store.setdefault("version", 1)
+            # a claim another `songs learn` filed while this one read the file: not twice
+            cid = (source or {}).get("claim")
+            if cid and (twin := next((r for r in rs if isinstance(r.get("from"), dict)
+                                      and r["from"].get("claim") == cid), None)):
+                raise ClipperError(f"that claim is already learned as {twin['id']}")
             # Ids are never used twice, a removed one's included: a stream's cached matches name
             # the library by its ids (stamp).
             n = max([store.get("next", 1),

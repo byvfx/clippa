@@ -69,7 +69,7 @@ from pathlib import Path
 
 from . import jsonstate
 from .archive import load_catalog, subject_dir
-from .errors import ClipperError, OpenRouterLimit
+from .errors import ClipperError, OpenRouterLimit, stops_run
 from .llm import Budget, OverBudget, estimate  # [investigate] budget_usd
 from .receipts import tokens
 
@@ -151,9 +151,13 @@ def log_run(d: Path, rec: dict) -> None:
 
 def llm_setup(cfg: dict, model: str):
     from .archive_index import quiet_http
-    from .llm import Claude, preflight
+    from .llm import Claude, known_price, preflight
     from .prompts import Prompts
 
+    if cfg["investigate"]["budget_usd"] > 0 and known_price(cfg, model) is None:
+        # an unpriced model costs $0 to the budget, which would never stop it
+        raise ClipperError(f"{model} has no price, so [investigate] budget_usd can't hold it: "
+                           f"add it to [llm.prices] in clipper.toml")
     claude = Claude(cfg)
     quiet_http()
     preflight(claude, model)
@@ -235,6 +239,16 @@ def numbers(toks: list[str]) -> set[str]:
     return {t for t in toks if t.isdigit() or t in NUM_WORDS}
 
 
+def number_seq(toks: list[str]) -> list[str]:
+    return [t for t in toks if t.isdigit() or t in NUM_WORDS]
+
+
+def in_order(sub: list[str], seq: list[str]) -> bool:
+    """Whether sub's items come up in seq in the same order (a subsequence)."""
+    it = iter(seq)
+    return all(x in it for x in sub)
+
+
 def negated(toks: list[str]) -> bool:
     return any(t in NEG or t.endswith("n't") for t in toks)
 
@@ -261,6 +275,8 @@ def locate(ws: Words, quote: str, lo: float | None = None, hi: float | None = No
     core, near = ws.toks[at:at + len(q)], ws.toks[max(0, at - 2):at + len(q) + 2]
     if not (numbers(q) <= numbers(near) and numbers(core) <= numbers(q)) or negated(q) != negated(core):
         return None
+    if not in_order(number_seq(core), number_seq(q)):     # "ten ... twenty" said as "twenty ... ten"
+        return None
     return at
 
 
@@ -282,7 +298,9 @@ def item_facts(cfg: dict, subject: str, it: dict, claude, system: str, budget: B
     chunks = windows(segs, ic["chunk_s"])
     kept, dropped, refused = [], 0, 0
     for k, (start, text) in enumerate(chunks):
-        end = chunks[k + 1][0] if k + 1 < len(chunks) else it["duration_s"] or start
+        # the last chunk of an item of unknown length runs to its last segment's end
+        end = chunks[k + 1][0] if k + 1 < len(chunks) else (
+            it["duration_s"] or max(start, float(segs[-1].get("end") or start)))
         user = (f"Video: {it['title']}\nChannel: {it['channel']}\nDate: {it['date'] or 'unknown'}\n"
                 f"Part {k + 1} of {len(chunks)} ({clock(start)}-{clock(end)})\n\n<transcript>\n{text}\n</transcript>")
         est = estimate(cfg, ic["facts_model"], (len(system) + len(user)) / 4, len(user) / 4 * OUT_RATIO)
@@ -301,10 +319,31 @@ def item_facts(cfg: dict, subject: str, it: dict, claude, system: str, budget: B
                 continue
             kept.append({**f, "id": f"{it['id']}:{len(kept)}", "t": round(ws.starts[at], 2),
                          "quote": ws.text(at, len(tokens(f["quote"])))})
-    return {"item": it["id"], "key": sig, "model": ic["facts_model"], "prompt_version": ic["prompt_version"],
+    # a refused chunk wasn't read: no signature, so the next run reads the item again
+    return {"item": it["id"], "key": sig if not refused else None, "model": ic["facts_model"], "prompt_version": ic["prompt_version"],
             "read_at": datetime.now(UTC).isoformat(timespec="seconds"),
             **{k: it[k] for k in ("date", "title", "channel", "url", "source", "duration_s")},
             "chunks": len(chunks), "dropped": dropped, "refused": refused, "facts": kept}
+
+
+def facts_floor(cfg: dict, subject: str, since: str | None, new: bool, every: list[dict] | None = None) -> str | None:
+    """The first date facts reads: since, or [investigate] since_days back; in new mode from the
+    newest item read on (that day again: the cache skips what's done). After a facts run that a
+    budget or a limit stopped, new mode starts where that run started, so the older items it
+    didn't reach are read rather than left below the floor for good."""
+    ic = cfg["investigate"]
+    if not since and ic["since_days"]:
+        since = (date.today() - timedelta(days=ic["since_days"])).isoformat()
+    if not new:
+        return since
+    runs = jsonstate.read(inv_dir(cfg, subject) / "runs.json", []) or []
+    last = next((r for r in reversed(runs) if r.get("step") == "facts"), None)
+    if last and last.get("stopped") and "floor" in last:
+        return last["floor"]
+    d = inv_dir(cfg, subject) / "facts"
+    done = [it["date"] for it in (every if every is not None else items(cfg, subject))
+            if it["date"] and (d / f"{it['id']}.json").exists()]
+    return max([since or "", *done]) or None
 
 
 def facts_todo(cfg: dict, subject: str, since: str | None, before: str | None, limit: int | None,
@@ -312,12 +351,8 @@ def facts_todo(cfg: dict, subject: str, since: str | None, before: str | None, l
     """(items whose facts are missing or stale, items already current in the range)."""
     ic = cfg["investigate"]
     d = inv_dir(cfg, subject) / "facts"
-    if not since and ic["since_days"]:
-        since = (date.today() - timedelta(days=ic["since_days"])).isoformat()
     every = items(cfg, subject)
-    if new:  # from the newest item read on (that day again: the cache skips what's done)
-        done = [it["date"] for it in every if it["date"] and (d / f"{it['id']}.json").exists()]
-        since = max([since or "", *done]) or None
+    since = facts_floor(cfg, subject, since, new, every)
     picked = [it for it in every if in_range(it["date"], since, before)]
     todo, current = [], 0
     root = subject_dir(cfg, subject)
@@ -351,11 +386,18 @@ def facts_estimate(cfg: dict, subject: str, todo: list[dict]) -> tuple[float, in
     return tok_in, calls, estimate(cfg, ic["facts_model"], tok_in, talk * OUT_RATIO + calls * OUT_PER_CALL)
 
 
+def why_stopped(refused: BaseException | None) -> str:
+    if refused is None:
+        return "over budget"
+    return "an OpenRouter limit" if isinstance(refused, OpenRouterLimit) else type(refused).__name__
+
+
 def run_facts(cfg: dict, subject: str, since: str | None = None, before: str | None = None,
               limit: int | None = None, new: bool = False, dry_run: bool = False) -> float:
     """Read the items not read yet; returns what it spent."""
     ic = cfg["investigate"]
     d = inv_dir(cfg, subject)
+    floor = facts_floor(cfg, subject, since, new)
     todo, current = facts_todo(cfg, subject, since, before, limit, new)
     hours = sum(it["duration_s"] or 0 for it in todo) / 3600
     span = f"{todo[-1]['date'] or '?'} to {todo[0]['date'] or '?'}" if todo else ""
@@ -373,7 +415,7 @@ def run_facts(cfg: dict, subject: str, since: str | None = None, before: str | N
     (d / "facts").mkdir(parents=True, exist_ok=True)
     stop = threading.Event()
     t0, done, n_facts, n_dropped, failed, why = time.time(), 0, 0, 0, 0, ""
-    refused: OpenRouterLimit | None = None  # a spending limit stopped it
+    refused: BaseException | None = None  # a spending limit, a rejected key or no credits stopped it
 
     def one(it: dict) -> dict | None:
         if stop.is_set():
@@ -399,6 +441,12 @@ def run_facts(cfg: dict, subject: str, since: str | None = None, before: str | N
                     print(f"stopping: {e}", flush=True)
                 continue
             except Exception as e:  # noqa: BLE001  # one bad item doesn't end the run
+                if stops_run(e):    # every other call would meet it too: stop, and exit with it
+                    stop.set()
+                    if refused is None:
+                        why, refused = str(e), e
+                        print(f"stopping: {e}", flush=True)
+                    continue
                 failed += 1
                 print(f"  {it['id']} failed: {e}", flush=True)
                 continue
@@ -413,8 +461,8 @@ def run_facts(cfg: dict, subject: str, since: str | None = None, before: str | N
                       flush=True)
     left = len(todo) - done - failed
     print(f"{subject}: {done} items read, {n_facts} facts kept, {n_dropped} dropped (quote not in the "
-          f"words), {failed} failed; ~${claude.cost:.2f}" + (f"; {left} left ({'an OpenRouter limit' if refused else 'over budget'})" if why else ""))
-    log_run(d, {"step": "facts", "since": since, "before": before, "items": done, "facts": n_facts,
+          f"words), {failed} failed; ~${claude.cost:.2f}" + (f"; {left} left ({why_stopped(refused)})" if why else ""))
+    log_run(d, {"step": "facts", "since": since, "floor": floor, "before": before, "items": done, "facts": n_facts,
                 "dropped": n_dropped, "failed": failed, "usd": round(claude.cost, 4), "stopped": why})
     if refused is not None:
         raise refused
@@ -763,10 +811,11 @@ def still_silent(cfg: dict, subject: str, cands: list[dict]) -> list[dict]:
             try:
                 later = hits(db, f'"{name}"', after, None, 1)
             except sqlite3.OperationalError:
-                later = []
+                later = None    # the search didn't run: no claim either way
             if later:
                 continue
-            c["why"] += "; not in any later transcript"
+            if later is not None:
+                c["why"] += "; not in any later transcript"
         out.append(c)
     db.close()
     return out
@@ -832,10 +881,29 @@ def load_leads(cfg: dict, subject: str) -> dict:
     return jsonstate.load(p)
 
 
-def save_leads(cfg: dict, subject: str, data: dict) -> None:
+CHECK_FIELDS = ("coverage",)               # what run_check writes on a lead
+CONFIRM_FIELDS = ("confirm", "confidence")  # what run_confirm writes on a lead
+
+
+def save_leads(cfg: dict, subject: str, data: dict, fields: tuple[str, ...] | None = None) -> None:
+    """Write leads.json. fields: only those keys of each lead, re-read under the file's lock, so
+    a hand edit (keep, a headline, notes) made during a check or confirm stays; nothing is
+    written when a new leads run has replaced the file meanwhile."""
     d = inv_dir(cfg, subject)
     d.mkdir(parents=True, exist_ok=True)
-    jsonstate.write(d / "leads.json", data)
+    if fields is None:
+        jsonstate.write(d / "leads.json", data)
+    else:
+        with jsonstate.update(d / "leads.json", {}) as fresh:
+            if fresh.get("made_at") != data.get("made_at"):
+                print("leads.json was replaced by a newer leads run: these results are not saved")
+                return
+            mine = {x["id"]: x for x in data["leads"]}
+            for lead in fresh.get("leads", []):
+                for k in fields:
+                    if lead["id"] in mine and k in mine[lead["id"]]:
+                        lead[k] = mine[lead["id"]][k]
+            data = fresh
     (d / "leads.md").write_text(dossier(data), encoding="utf-8")
 
 
@@ -888,9 +956,11 @@ def run_leads(cfg: dict, subject: str, about: str | None = None, since: str | No
     if why:
         print(f"stopped early: {why}")
     leads = rank(leads, max_leads or ic["max_leads"])
-    p = d / "leads.json"
+    p, stamp = d / "leads.json", f"{datetime.now():%Y%m%d-%H%M%S}"
     if p.exists():
-        p.replace(p.with_name(f"leads.{datetime.now():%Y%m%d-%H%M%S}.json"))
+        p.replace(p.with_name(f"leads.{stamp}.json"))
+    if (d / "swarm").is_dir():   # the old leads' checks go with them: lead ids start at L01 again
+        (d / "swarm").replace(d / f"swarm.{stamp}")
     data = {"subject": subject, "about": about or "", "since": since or "", "before": before or "",
             "made_at": datetime.now(UTC).isoformat(timespec="seconds"), "model": ic["leads_model"],
             "candidates": len(cands), "cost_usd": round(claude.cost, 3), "leads": leads,
@@ -932,6 +1002,9 @@ def run_confirm(cfg: dict, subject: str, only: str | None = None) -> float:
             break
         try:
             picks = answer(cfg, subject, f"{lead['headline']}. {lead['confirm_or_kill']}", None, None, claude)
+        except Exception:
+            save_leads(cfg, subject, data, CONFIRM_FIELDS)  # the confirmations already made (and paid for) are kept
+            raise
         finally:
             budget.release(0.02)
         seen = {(r["item"], int(r["t"] // 30)) for r in lead["receipts"]}
@@ -964,7 +1037,7 @@ def run_confirm(cfg: dict, subject: str, only: str | None = None) -> float:
         try:
             out, _ = claude.json_call(ic["check_model"], system, user, CONFIRM_SCHEMA, ic["check_effort"])
         except Exception:
-            save_leads(cfg, subject, data)  # a limit or a failed call: the verdicts made are kept
+            save_leads(cfg, subject, data, CONFIRM_FIELDS)  # a limit or a failed call: the verdicts made are kept
             raise
         finally:
             budget.release(est)
@@ -975,7 +1048,7 @@ def run_confirm(cfg: dict, subject: str, only: str | None = None) -> float:
                            "evidence": used, "at": datetime.now(UTC).isoformat(timespec="seconds")}
         lead["confidence"] = out["confidence"]
         print(f"  {out['verdict']}, {lead['confirm']['was']} -> {out['confidence']}: {out['note']}")
-    save_leads(cfg, subject, data)
+    save_leads(cfg, subject, data, CONFIRM_FIELDS)
     log_run(inv_dir(cfg, subject), {"step": "confirm", "lead": only or "", "usd": round(claude.cost, 4)})
     print(f"\nconfirm ~${claude.cost:.2f}")
     maybe_post(cfg, subject)
@@ -1143,7 +1216,7 @@ def run_check(cfg: dict, subject: str, only: str | None = None) -> float:
         try:
             found, errors = findings(cfg, subject, lead, claude)
         except Exception:
-            save_leads(cfg, subject, data)  # a limit or a failed call: the leads done stay done
+            save_leads(cfg, subject, data, CHECK_FIELDS)  # a limit or a failed call: the leads done stay done
             raise
         print(f"{lead['id']} {lead['headline']}: {len(found)} results"
               + (f" ({', '.join(f'{k} failed' for k in errors)})" if errors else ""), flush=True)
@@ -1164,15 +1237,17 @@ def run_check(cfg: dict, subject: str, only: str | None = None) -> float:
             try:
                 out, _ = claude.json_call(ic["check_model"], system, user, CHECK_SCHEMA, ic["check_effort"])
             except Exception:
-                save_leads(cfg, subject, data)  # a limit or a failed call: the leads done stay done
+                save_leads(cfg, subject, data, CHECK_FIELDS)  # a limit or a failed call: the leads done stay done
                 raise
             finally:
                 budget.release(est)
             verdict = out or {"coverage": "unchecked", "note": "the model declined to judge", "matches": []}
         matched = [found[k] for k in verdict["matches"] if 0 <= k < len(found)]
         cut_short = str(errors.get("swarm", "")).startswith("stopped by an OpenRouter limit")
-        if cut_short and (not found or verdict["coverage"] == "fresh"):
-            verdict = {"coverage": "unchecked", "note": "an OpenRouter limit cut the search short", "matches": []}
+        # no search finished (his own titles may still be in found): nobody covering it isn't shown
+        if "swarm" in errors and (not found or verdict["coverage"] == "fresh"):
+            verdict = {"coverage": "unchecked", "matches": [],
+                       "note": "an OpenRouter limit cut the search short" if cut_short else "no search finished"}
         elif errors and not found:
             verdict = {"coverage": "unchecked", "note": "every search failed", "matches": []}
         lead["coverage"] = {"label": verdict["coverage"], "note": verdict["note"],
@@ -1183,7 +1258,7 @@ def run_check(cfg: dict, subject: str, only: str | None = None) -> float:
                          "terms": terms(lead["search"] or lead["headline"]), "at": lead["coverage"]["checked_at"],
                          "errors": errors, "results": found, "verdict": verdict})
         print(f"  {verdict['coverage']}: {verdict['note']}", flush=True)
-    save_leads(cfg, subject, data)
+    save_leads(cfg, subject, data, CHECK_FIELDS)
     log_run(d, {"step": "check", "lead": only or "", "usd": round(claude.cost, 4)})
     print(f"check ~${claude.cost:.3f}")
     maybe_post(cfg, subject)

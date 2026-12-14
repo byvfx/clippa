@@ -31,6 +31,7 @@ dm() {  # the DM: stdin
 
 if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
     git -C /app worktree prune
+    git -C /app fetch -q origin "$REF" || true   # a CHECKUP_REF new since /app's last fetch has no origin/ ref yet
     git -C /app worktree add -q --detach "$WT" "origin/$REF" || { echo "can't make $WT" >&2; exit 1; }
 fi
 git -C "$WT" fetch -q origin "$REF" && git -C "$WT" checkout -q --detach FETCH_HEAD \
@@ -48,26 +49,28 @@ cd "$WT"
 # Memory (#435): a stopped Hindsight or a lost key gets a DM of its own, whatever the checkup
 # finds. Here, once dm's `clippa` is the worktree's.
 hs_note=""
-hs=$(hindsight-check) || { echo "Checkup $day: $hs" | dm; hs_note=" but for Hindsight (above)"; }
+hs=$(hindsight-check) || { echo "Checkup $day: $hs" | dm || echo "couldn't send the Hindsight DM" >&2; hs_note=" but for Hindsight (above)"; }
 
 if ! clippa checkup -h >/dev/null 2>&1; then
     echo "Checkup $day: origin/$REF has no \`clippa checkup\` yet (#185 not merged?), so nothing was checked." | dm
-    exit 0
+    exit $?   # a DM that didn't go out is a failed checkup (entrypoint logs it), not a quiet success
 fi
-mark=--mark
-[ -n "$DRY" ] && mark=""   # a test run mustn't use up what the next real one reports as new
-report=$(clippa checkup --json $mark 2>/tmp/checkup.err)
+# Seen-state (what the next run reports as new) is marked only once the DM went out, so a failed
+# DM leaves its findings new; never in a dry run, which mustn't use up what the next real one reports.
+mark() { [ -n "$DRY" ] || clippa checkup --mark >/dev/null 2>&1 || [ $? -eq 1 ]; }   # 1 = findings
+report=$(clippa checkup --json 2>/tmp/checkup.err)
 code=$?
 if [ "$code" -eq 0 ]; then
     # and what serve's `checkup --fix` repaired (or would have) in the last 24 h, when anything (#287)
-    { echo "Checkup $day: all good$hs_note."; clippa checkup 2>/dev/null | tail -n +2; } | dm
-    exit 0
+    { echo "Checkup $day: all good$hs_note."; clippa checkup 2>/dev/null | tail -n +2; } | dm || exit $?
+    mark
+    exit $?
 fi
-# Exit 1 is findings only with a report; without one (a CLI error, --mark's write failing) the
-# checkup itself broke: say so without a model run.
+# Exit 1 is findings only with a report; without one (a CLI error) the checkup itself broke: say
+# so without a model run.
 if [ "$code" -ne 1 ] || ! printf '%s' "$report" | grep -q '"findings"'; then
     echo "Checkup $day: \`clippa checkup\` exited $code: $(tail -n 3 /tmp/checkup.err)" | dm
-    exit 0
+    exit $?
 fi
 printf '%s\n' "$report" > /tmp/checkup.json
 
@@ -92,5 +95,6 @@ if ! HINDSIGHT_DISABLED=1 claude -p "$prompt" --max-turns 40 \
         --allowedTools "$@" </dev/null; then
     # No diagnosis (signed out, usage limit): the findings alone still go out (alert send cuts
     # them to Discord's length by characters).
-    clippa checkup 2>&1 | dm
+    clippa checkup 2>&1 | dm || exit $?
 fi
+mark

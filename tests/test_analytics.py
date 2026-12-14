@@ -141,7 +141,11 @@ def test_run_saves_what_came_in_and_gives_up_after_a_few_runs(share, capsys):
     assert jsonstate.load(analytics.path_of(cfg))["a"]["d7_errors"] == analytics.GIVE_UP
 
     ya.errors = {}
+    with jsonstate.update(analytics.path_of(cfg)) as saved:   # b was private, and is listed again
+        saved["b"]["missing"] = True
     assert analytics.run(cfg)["a"]["d7"] == {"views": 40}
+    saved = jsonstate.load(analytics.path_of(cfg))   # what the run cleared stays cleared on the file
+    assert "d7_errors" not in saved["a"] and "missing" not in saved["b"]
 
 
 def test_run_saves_before_a_lasting_error(share):

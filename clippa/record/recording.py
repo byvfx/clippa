@@ -49,18 +49,23 @@ class Recording:
         return self.st.last_seen
 
     def start(self) -> None:
-        self.stop_evt.clear()
+        # Each start gets its own stop event: a thread from before a pause that is still
+        # stuck in a request past pause()'s join sees its own (set) event and ends, rather
+        # than a cleared shared one that would keep it running beside the new threads.
+        stop = self.stop_evt = threading.Event()
         self.ended = False
         self.crashed = False
         self.new_part = True
         self.st.status = "recording"
-        self.save()
-        self.threads = [threading.Thread(target=self._video, name=f"video-{self.st.stream_id}",
-                                         daemon=True),
-                        threading.Thread(target=self._chat, name=f"chat-{self.st.stream_id}",
-                                         daemon=True)]
+        self.threads = [threading.Thread(target=self._video, args=(stop,),
+                                         name=f"video-{self.st.stream_id}", daemon=True),
+                        threading.Thread(target=self._chat, args=(stop,),
+                                         name=f"chat-{self.st.stream_id}", daemon=True)]
         for t in self.threads:
             t.start()
+        # Saved after the threads start: a failed save (disk full) must not leave the
+        # channel marked recording with nothing recording it.
+        self.save()
 
     def pause(self) -> None:
         self.stop_evt.set()
@@ -82,7 +87,8 @@ class Recording:
         log.info("%s: resolving playback", self.st.stream_id)
         return pick_variant(master, url, self.st.max_height)
 
-    def _video(self) -> None:  # noqa: C901
+    def _video(self, stop: threading.Event | None = None) -> None:  # noqa: C901
+        stop = stop or self.stop_evt
         media, fails, alerted, saved = None, 0, False, time.monotonic()
         began = _now()  # #77 M10: a stream that never sends a segment still counts as stalled
         resolved = time.monotonic()
@@ -93,7 +99,7 @@ class Recording:
         # seconds, before writing past it as a gap.
         retry: dict[int, float] = {}  # sequence -> when it first failed
         try:
-            while not self.stop_evt.is_set():
+            while not stop.is_set():
                 try:
                     if media is None:
                         media = self._resolve()
@@ -110,16 +116,18 @@ class Recording:
                     if stalled > self.rc["stall_alert_s"] and not alerted:
                         self.alert(f"{self.st.stream_id}: no video for {stalled:.0f} s ({e})")
                         alerted = True
-                    self.stop_evt.wait(min(2 * fails, 15))
+                    stop.wait(min(2 * fails, 15))
                     continue
                 fails = 0
                 retry_soon = False
                 for s in segs:
                     if self._have(s):
                         continue
-                    if self.stop_evt.is_set():
+                    if stop.is_set():
                         break
-                    data = self._download(s.url)
+                    data = self._download(s.url, stop)
+                    if stop.is_set():
+                        break   # paused while it downloaded: the next start fetches it again
                     if data is None:
                         first = retry.setdefault(s.seq, time.monotonic())
                         waited = time.monotonic() - first
@@ -170,22 +178,24 @@ class Recording:
                 if time.monotonic() - saved > 10:
                     self.save()
                     saved = time.monotonic()
-                if endlist:
+                if endlist and not retry_soon:   # a held segment's retries still run
                     log.info("%s: playlist ended", self.st.stream_id)
                     self.ended = True
                     break
-                self.stop_evt.wait(1.0 if retry_soon else max(1.0, target / 2))
+                stop.wait(1.0 if retry_soon else max(1.0, target / 2))
         except Exception as e:
             log.exception("%s: video thread crashed", self.st.stream_id)
             self.alert(f"{self.st.stream_id}: video thread crashed: {e!r}", logging.ERROR)
-            self.crashed = True
-            self.ended = True
+            if not stop.is_set():   # a thread from before a pause doesn't end the new one
+                self.crashed = True
+                self.ended = True
         finally:
             if out:
                 out.close()
             self.save()
 
-    def _download(self, url: str) -> bytes | None:
+    def _download(self, url: str, stop: threading.Event | None = None) -> bytes | None:
+        stop = stop or self.stop_evt
         for i in range(3):
             try:
                 r = self.kick.s.get(url, timeout=20)
@@ -193,7 +203,7 @@ class Recording:
                     return r.content
             except requests.RequestException:
                 pass
-            if self.stop_evt.wait(0.5 * (i + 1)):
+            if stop.wait(0.5 * (i + 1)):
                 break
         return None
 
@@ -217,5 +227,5 @@ class Recording:
         return open(self.d / name, "ab")
 
     # -- chat --
-    def _chat(self) -> None:
-        chat.listen(self)
+    def _chat(self, stop: threading.Event | None = None) -> None:
+        chat.listen(self, stop)

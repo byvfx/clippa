@@ -80,12 +80,12 @@ function findCost(est) {  // #203: " (labels: up to $0.002 a source)" before a F
   return est.label_usd == null ? ` (a label call for each new photo, up to ${est.per_source} a source)`
     : ` (labels: up to ${usd(est.label_usd * est.per_source)} a source)`;
 }
-async function castPost(path, body, msg) {
+async function castPost(path, body, msg, done) {   // done: after it worked, before the redraw
   const { win } = CS;
   try {
     const r = await api(path, { person: CS.person, ...body });
     if (msg) toast(msg);
-    if (castWin(win)) { CS.data = r; renderCast(); }
+    if (castWin(win)) { done?.(); CS.data = r; renderCast(); }
   } catch (e) { toast(e.message, true); }
 }
 
@@ -99,8 +99,8 @@ document.addEventListener("click", e => {
   if (t.id === "castAdd") {
     const name = $("#castNew").value.trim();
     if (!name) return toast("Type a name first.", true);
-    CS.person = name;
-    return castPost("/api/cast/set", { person: name }, `Added ${name}`);
+    // the page moves to them once the add worked: a failed one leaves Save on whoever was shown
+    return castPost("/api/cast/set", { person: name }, `Added ${name}`, () => { if (CS) CS.person = name; });
   }
   if (ds.ckeep) return castPost("/api/cast/mark", { ids: [ds.ckeep], status: "keep" });
   if (ds.cdrop) {  // #203: no undo for this one
@@ -128,4 +128,8 @@ document.addEventListener("keydown", e => {
   if (e.key === "Enter" && e.target.id === "castNew") { e.preventDefault(); $("#castAdd").click(); }
   if (e.key === "Enter" && e.target.id === "castUrl") { e.preventDefault(); $("#castUrlBtn").click(); }
 });
-$("#tool").addEventListener("close", () => { CS = null; CASTSHOWN = null; CASTWIN++; });
+$("#tool").addEventListener("close", () => {
+  // the close event comes as a task: when the palette closed it and opened Cast again, it's open
+  if ($("#tool").open && $("#tool").dataset.kind === "cast") return;
+  CS = null; CASTSHOWN = null; CASTWIN++;
+});

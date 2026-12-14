@@ -58,7 +58,7 @@ def parse_media(text: str, base: str) -> tuple[list[Segment], bool, float]:
         elif line.startswith("#EXTINF:"):
             d, _, title = line[8:].partition(",")
             dur = float(d)
-        elif line.startswith("#EXT-X-DISCONTINUITY"):
+        elif line.strip() == "#EXT-X-DISCONTINUITY":  # not #EXT-X-DISCONTINUITY-SEQUENCE:<n>
             disc = True
         elif line.startswith("#EXT-X-TARGETDURATION:"):
             target = float(line.split(":", 1)[1])
@@ -76,6 +76,8 @@ def have(s: Segment, last_seq: int, last_end: float) -> bool:
     """Already written? By sequence number; program date-times only decide whether
     a lower sequence is a new broadcast (sequence reset) rather than a repeat."""
     if last_seq >= 0:
+        if s.seq < last_seq and s.pdt >= last_end - 0.5:
+            return False   # a lower sequence stamped after the last written end: a restart
         return s.seq <= last_seq and s.pdt < last_end + 30
     return bool(last_end) and s.pdt + s.dur <= last_end + 0.5   # state from before last_seq
 

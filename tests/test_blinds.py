@@ -579,7 +579,7 @@ def test_blinds_never_reach_anything_published():
     assert used == {"alert_text", "digest_head", "answered_text", "reveal_text"}  # the rest go through asyncio.to_thread
     called = set(re.findall(r"to_thread\(blinds\.(\w+)", (src / "bot.py").read_text(encoding="utf-8")))
     assert called == {"own_alerts", "digest_due", "start_digest", "mark_alerted", "mark_digested", "answer",
-                      "reveal_follow_ups", "mark_told"}
+                      "reveal_follow_ups", "mark_told", "undo_digest"}
 
 
 def test_doctor_checks_the_sources(cfg, monkeypatch):

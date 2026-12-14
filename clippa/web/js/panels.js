@@ -30,7 +30,7 @@ function renderUploads() {
       ? ` · <span style="color:var(--accent)">uploading now (since ${esc(r.running_since.slice(11, 16))})</span>` : ""}${runAt
       ? ` · last run ${ago(runAt.toISOString())}, ${r.exit === "0" ? `<span style="color:var(--green)">ok</span>` : `<span style="color:var(--red)">exit ${esc(r.exit)}</span>`}` : ""}</div>
     ${r.lines?.length ? `<div class="log">${r.lines.map(logLine).join("")}</div>` : ""}
-    ${u.next.length ? `<div class="nx">${u.next.map(e => `<span class="${e.due ? "due" : ""}">${new Date(e.publish_at).toLocaleString([], { timeZone: tz, weekday: "short", hour: "2-digit", minute: "2-digit" })}</span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(e.last_error ? `${e.title}\nlast upload failed: ${e.last_error}` : e.title)}">${e.last_error ? `<span class="bad">failed</span> ` : ""}${esc(e.title)}</span>`).join("")}</div>` : ""}`;
+    ${u.next.length ? `<div class="nx">${u.next.map(e => `<span class="${e.due ? "due" : ""}">${new Date(e.publish_at).toLocaleString([], { timeZone: tz, weekday: "short", hour: "2-digit", minute: "2-digit" })}</span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(e.last_error ? `${e.title}\nlast upload failed: ${e.last_error}` : e.title)}">${e.last_error ? `<span class="bad">failed</span> ` : ""}${e.missed ? `<span class="bad">missed</span> ` : ""}${esc(e.title)}</span>`).join("")}</div>` : ""}`;
 }
 
 // ---------- #20 drag and drop on the schedule ----------
@@ -91,7 +91,7 @@ function dayPin(ref, kind, day) {  // a day, not a slot: ask the time
   if (!/^\d{1,2}:\d{2}$/.test(hm.trim())) return toast("Use HH:MM", true);
   const [h, m] = hm.trim().split(":").map(Number);
   if (h > 23 || m > 59) return toast("Use HH:MM", true);
-  const guess = new Date(`${day}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`);
+  const guess = new Date(tzMidnight(day) + (h * 60 + m) * 6e4);  // in the schedule's zone, not the browser's
   const text = `${day} ${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
   const warn = ruleWarnings(guess.toISOString(), kind, ref);
   if (warn.length && !confirm(`Pin for ${text}?\n\n` + warn.map(x => "• " + x).join("\n"))) return;
@@ -188,13 +188,18 @@ document.addEventListener("change", e => {
 // ---------- #18 cover editor ----------
 
 let CV = null;  // {ref, info, changes, box: "face" | "inset_face"}
+let CV_OPEN = 0;  // one per open (and close): a late answer for an earlier open is dropped
 async function showCover(ref) {
-  const d = $("#tool");
+  const d = $("#tool"), mine = ++CV_OPEN;
   d.dataset.kind = "cover"; d.classList.add("cover");
   d.innerHTML = `<div class="m-head"><b>Cover</b><span style="color:var(--faint);font-size:12px">${esc(ref)}</span><button class="x" aria-label="Close" title="Close (Esc)" data-close>${ic("close")}</button></div><div class="tbody">Loading the frames…</div>`;
   if (!d.open) d.showModal();
   let info;
-  try { info = await api("/api/cover?ref=" + encodeURIComponent(ref)); } catch (e) { d.querySelector(".tbody").innerHTML = `<span style="color:var(--red)">${esc(e.message)}</span>`; return; }
+  try { info = await api("/api/cover?ref=" + encodeURIComponent(ref)); } catch (e) {
+    if (mine === CV_OPEN && d.open) d.querySelector(".tbody").innerHTML = `<span style="color:var(--red)">${esc(e.message)}</span>`;
+    return;
+  }
+  if (mine !== CV_OPEN || !d.open || d.dataset.kind !== "cover") return;   // closed, or another opened since
   CV = { ref, info, changes: {}, box: "face" };
   renderCover();
 }
@@ -262,15 +267,18 @@ function wireCover() {
 async function coverSend(preview) {
   const btn = preview ? $("#cvPrev") : $("#cvSave");
   btn.disabled = true; btn.textContent = preview ? "Rendering…" : "Saving…";
+  const cv = CV, sent = { ...CV.changes };   // what goes: an edit typed during the save stays unsaved
   try {
-    const r = await api("/api/cover", { ref: CV.ref, changes: CV.changes, preview });
+    const r = await api("/api/cover", { ref: cv.ref, changes: sent, preview });
+    if (!preview && r.row) upsert(r.row);
+    if (CV !== cv) { if (!preview) { toast("Cover saved and re-rendered"); refresh(); } return; }   // closed meanwhile
     if (preview) { CV.preview = r.url; renderCover(); return; }
-    if (r.row) upsert(r.row);
     toast("Cover saved and re-rendered");
     CV.info.cover_url = r.url; CV.preview = null;
-    Object.assign(CV.info.fields, CV.changes); CV.changes = {};
+    Object.assign(CV.info.fields, sent);
+    for (const k of Object.keys(sent)) if (JSON.stringify(CV.changes[k]) === JSON.stringify(sent[k])) delete CV.changes[k];
     renderCover(); refresh();
-  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = preview ? "Preview" : "Save and re-render"; }
+  } catch (e) { toast(e.message, true); if (CV === cv) { btn.disabled = false; btn.textContent = preview ? "Preview" : "Save and re-render"; } }
 }
 document.addEventListener("click", e => {
   const c = e.target.closest?.("[data-cover]");
@@ -285,7 +293,11 @@ document.addEventListener("click", e => {
   const bx = e.target.closest?.("[data-cvbox]");
   if (bx && CV) { CV.box = bx.dataset.cvbox; renderCover(); }
 });
-$("#tool").addEventListener("close", () => { $("#tool").classList.remove("cover"); CV = null; });
+$("#tool").addEventListener("close", () => {
+  // the close event comes as a task: when the palette closed it and opened the cover again, it's open
+  if ($("#tool").open && $("#tool").dataset.kind === "cover") return;
+  $("#tool").classList.remove("cover"); CV = null; CV_OPEN++;
+});
 
 // ---------- Analytics (#42): the same numbers as `clippa analytics --report` ----------
 
@@ -299,8 +311,8 @@ async function refreshStats() {
   renderStats(a);
 }
 function monthsBack(n) {
-  const out = [], d = new Date(); d.setDate(1);
-  for (let k = 0; k < n; k++) { out.push(d.toISOString().slice(0, 7)); d.setMonth(d.getMonth() - 1); }
+  const out = [], d = new Date(); d.setDate(1);  // local year and month: toISOString is UTC (a month early east of it)
+  for (let k = 0; k < n; k++) { out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`); d.setMonth(d.getMonth() - 1); }
   return out;
 }
 function renderStats(a) {

@@ -21,7 +21,7 @@ env_setting() {
     local env_local=$1 name=$2 alt v n
     alt=${name/#CLIPPA_/CLIPPER_}
     for n in "$name" "$alt"; do
-        v=$(grep -m1 "^$n=" "$env_local" 2>/dev/null | cut -d= -f2- | tr -d '\r' \
+        v=$(grep "^$n=" "$env_local" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' \
             | sed -E "s/^\"(.*)\"\$/\1/; s/^'(.*)'\$/\1/" || true)
         if [ -n "$v" ]; then echo "$v"; return 0; fi
     done

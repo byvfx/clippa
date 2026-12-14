@@ -173,7 +173,10 @@ def pass_a_user(w: dict, words: list[dict], sig: dict, lead_in_s: int) -> str:
 def stream_summary(stream_dir: Path, words: list[dict], n: int, cfg: dict,
                    claude: Claude, prompts: Prompts) -> list[dict]:
     path = stream_dir / f"summary_{prompts.version}.json"
-    if path.exists():
+    # the transcript it summed up: a stream transcribed again since needs a new summary (a
+    # summary from before this was kept has none, and is used as before)
+    digest, side = words_sha(words), summary_side(path)
+    if path.exists() and (jsonstate.read(side) or {}).get("words_sha", digest) == digest:
         return jsonstate.load(path)
     sc = cfg["scoring"]
     system = prompts.get("summary")
@@ -204,7 +207,20 @@ def stream_summary(stream_dir: Path, words: list[dict], n: int, cfg: dict,
         print(f"summary: {failed} block(s) failed; not cached")
     else:
         jsonstate.write(path, blocks)
+        jsonstate.write(side, {"words_sha": digest})
     return blocks
+
+
+def summary_side(path: Path) -> Path:
+    """summary_<v>.json's record of the transcript it was made from (not summary_v*: pick.py
+    reads every file named so as a summary)."""
+    return path.with_name(path.name.replace("summary_", "summary_words_", 1))
+
+
+def words_sha(words: list[dict]) -> str:
+    """A short digest of the transcript's words and times (not the speaker names a later
+    `clippa speakers` adds): a stream transcribed again changes it."""
+    return prompt_sha(" ".join(f"{w['start']:.2f}:{w['word']}" for w in words))
 
 
 def transcript_scan(stream_dir: Path, words: list[dict], n: int, cfg: dict,
@@ -214,7 +230,7 @@ def transcript_scan(stream_dir: Path, words: list[dict], n: int, cfg: dict,
     sc = cfg["scoring"]
     system = prompts.get("scan")
     sha = prompt_sha(system)
-    cached = cached_scan(path, sha)
+    cached = cached_scan(path, sha, words_sha(words))
     if cached is not None:
         return cached
     halt: list[OpenRouterLimit] = []
@@ -248,7 +264,7 @@ def transcript_scan(stream_dir: Path, words: list[dict], n: int, cfg: dict,
     if failed:  # #75: not cached, so the next run scans those blocks again
         print(f"scan: {failed} block(s) failed or refused; not cached")
     else:
-        jsonstate.write(path, {"prompt_sha": sha, "moments": moments})
+        jsonstate.write(path, {"prompt_sha": sha, "words_sha": words_sha(words), "moments": moments})
     return moments
 
 
@@ -259,13 +275,14 @@ def prompt_sha(*texts: str) -> str:
     return hashlib.sha1("|".join(texts).encode("utf-8")).hexdigest()[:12]
 
 
-def cached_scan(path: Path, sha: str = "") -> list[dict] | None:
+def cached_scan(path: Path, sha: str = "", words: str = "") -> list[dict] | None:
     """The moments in a scan cache, or None when there is none or (with `sha`) it was made
-    from other prompts. A scan cached before the digest was kept is a bare list: current."""
+    from other prompts, or (with `words`, words_sha) from another transcript. A scan cached
+    before the digest was kept is a bare list: current."""
     data = jsonstate.read(path)
     if isinstance(data, list):
         return data
-    if not data or (sha and data.get("prompt_sha") != sha):
+    if not data or (sha and data.get("prompt_sha") != sha) or (words and data.get("words_sha", words) != words):
         return None
     return data["moments"]
 
@@ -407,6 +424,10 @@ def run_pass_b(kept: list[dict], summary: list[dict], words: list[dict], cfg: di
             had.add(p["id"])
         else:
             dropped.append(p["id"] + ("" if p["id"] in ids else " (not a kept candidate)"))
+    if len(picks) > sc["max_picks"]:   # the prompt asks for the cap; nothing else held it
+        over = [p["id"] for p in picks[sc["max_picks"]:]]
+        picks = picks[:sc["max_picks"]]
+        dropped += [f"{i} (over max_picks {sc['max_picks']})" for i in over]
     if dropped:
         print(f"Pass B: {len(dropped)} pick(s) dropped: {', '.join(dropped)}")
         result["dropped"] = dropped
@@ -424,13 +445,16 @@ def estimate(stream_dir: Path, cfg: dict, prompts: Prompts, windows: list[dict],
     blocks = [b for b in blocks if b]
     block_in = sum(tokens(b) for b in blocks)
     rows, notes = [], []
-    if not (stream_dir / f"summary_{prompts.version}.json").exists():
+    summary_path = stream_dir / f"summary_{prompts.version}.json"
+    if not summary_path.exists() or (jsonstate.read(summary_side(summary_path)) or {}).get(
+            "words_sha", words_sha(words)) != words_sha(words):
         rows.append(("summary", sc["model_a"], len(blocks),
                      len(blocks) * tokens(prompts.get("summary")) + block_in, 150 * len(blocks)))
     scan_system = prompts.get("scan") if sc["transcript_scan"] else ""
     ckpt_sha = prompt_sha(prompts.get("score_a"), scan_system)
     saved = jsonstate.read(stream_dir / f"pass_a_{prompts.version}.json")
-    if saved and saved.get("prompt_sha", ckpt_sha) != ckpt_sha:
+    wsha = file_sha(stream_dir / "windows.json")
+    if saved and (saved.get("prompt_sha", ckpt_sha) != ckpt_sha or saved.get("windows_sha", wsha) != wsha):
         saved = None
     if saved:
         by_id = {w.get("id") or f"w{w['rank']:02d}": w for w in windows + saved.get("scan_windows", [])}
@@ -440,7 +464,8 @@ def estimate(stream_dir: Path, cfg: dict, prompts: Prompts, windows: list[dict],
         notes.append(f"  Pass A from the saved checkpoint: {len(redo)} errored window(s) asked again, "
                      f"{len(saved['pass_a']) - len(redo)} kept as they are; no scan")
     else:
-        if scan_system and cached_scan(stream_dir / f"scan_{prompts.version}.json", prompt_sha(scan_system)) is None:
+        if scan_system and cached_scan(stream_dir / f"scan_{prompts.version}.json", prompt_sha(scan_system),
+                                       words_sha(words)) is None:
             rows.append(("scan", sc["model_a"], len(blocks), len(blocks) * tokens(scan_system) + block_in,
                          300 * len(blocks)))
         a_windows = b_windows = windows
@@ -490,8 +515,12 @@ def run(stream_dir: Path, cfg: dict, dry_run: bool = False, force: bool = False)
     ckpt = stream_dir / f"pass_a_{prompts.version}.json"
     ckpt_sha = prompt_sha(prompts.get("score_a"), prompts.get("scan") if sc["transcript_scan"] else "")
     saved = jsonstate.read(ckpt)
+    windows_sha = file_sha(stream_dir / "windows.json")
     if saved and saved.get("prompt_sha", ckpt_sha) != ckpt_sha:
         print(f"{ckpt.name} was saved with other prompt settings: scoring every window again")
+        saved = None
+    elif saved and saved.get("windows_sha", windows_sha) != windows_sha:
+        print(f"{ckpt.name} was saved for another windows.json (signals ran again): scoring every window again")
         saved = None
     if saved:
         summary = stream_summary(stream_dir, words, n, cfg, claude, prompts)
@@ -501,7 +530,10 @@ def run(stream_dir: Path, cfg: dict, dry_run: bool = False, force: bool = False)
                                                 words, sig, cfg, claude, prompts)}
         results = [fresh.get(r["id"], r) for r in saved["pass_a"]]
         print(f"Pass A from {ckpt.name} (saved before a failed run); {len(redo)} errored window(s) asked again")
-        return _finish(stream_dir, cfg, meta, prompts, claude, summary, words, results, ckpt, t0)
+        prior = float(saved.get("cost_usd") or 0)   # what the earlier runs paid for Pass A
+        # the windows asked again kept too, so another Pass B failure doesn't pay for them again
+        jsonstate.write(ckpt, {**saved, "pass_a": results, "cost_usd": round(prior + claude.cost, 4)})
+        return _finish(stream_dir, cfg, meta, prompts, claude, summary, words, results, ckpt, t0, prior)
     extra: list[dict] = []
     with ThreadPoolExecutor(3) as pool:
         f_sum = pool.submit(stream_summary, stream_dir, words, n, cfg, claude, prompts)
@@ -515,14 +547,17 @@ def run(stream_dir: Path, cfg: dict, dry_run: bool = False, force: bool = False)
                                  cfg["signals"]["chat_lag_s"])
             print(f"transcript scan: {len(moments)} moments, {len(extra)} new windows")
             results += run_pass_a(extra, words, sig, cfg, claude, prompts)
-    jsonstate.write(ckpt, {"prompt_version": prompts.version, "prompt_sha": ckpt_sha, "pass_a": results,
-                           "scan_windows": extra, "cost_usd": round(claude.cost, 4)})
+    jsonstate.write(ckpt, {"prompt_version": prompts.version, "prompt_sha": ckpt_sha, "windows_sha": windows_sha,
+                           "pass_a": results, "scan_windows": extra, "cost_usd": round(claude.cost, 4)})
     return _finish(stream_dir, cfg, meta, prompts, claude, summary, words, results, ckpt, t0)
 
 
 def _finish(stream_dir: Path, cfg: dict, meta: dict, prompts: Prompts, claude: Claude,
-            summary: list[dict], words: list[dict], results: list[dict], ckpt: Path, t0: float) -> dict:
-    """Pass B over the kept Pass A results, then candidates.json (the stage's done marker)."""
+            summary: list[dict], words: list[dict], results: list[dict], ckpt: Path, t0: float,
+            prior_cost: float = 0.0) -> dict:
+    """Pass B over the kept Pass A results, then candidates.json (the stage's done marker).
+    prior_cost: what earlier runs paid for the Pass A in the checkpoint. A refused Pass B
+    writes nothing and keeps the checkpoint: the next run asks Pass B again, not Pass A."""
     kept = [r for r in results if r["status"] == "kept"]
     counts = {s: sum(r["status"] == s for r in results)
               for s in ("kept", "no_clip", "rejected", "refused", "error")}
@@ -530,6 +565,14 @@ def _finish(stream_dir: Path, cfg: dict, meta: dict, prompts: Prompts, claude: C
 
     pass_b = run_pass_b(kept, summary, words, cfg, claude, prompts) if kept else {
         "pass": "B", "status": "skipped", "picks": [], "rejected": []}
+    if pass_b["status"] == "refused":
+        saved = jsonstate.read(ckpt) or {}
+        if not saved.get("pass_b_refused"):   # once: a refusal may not happen twice, but each try is paid
+            jsonstate.write(ckpt, {**saved, "pass_b_refused": True})
+            raise ClipperError(f"{stream_dir.name}: the model refused Pass B; Pass A is kept in {ckpt.name}, "
+                               "so scoring again asks only Pass B (clippa score <stream>, --force on a re-score)")
+        # refused again: the stream is scored with no picks (as before), not retried at a cost
+        print(f"Pass B refused again: {stream_dir.name} is scored with no picks")
     # A re-score keeps hand picks (`clippa pick`) and the numbers in existing keys (#77 L13).
     old = jsonstate.read(stream_dir / "candidates.json", {})
     old_b = old.get("pass_b") or {}
@@ -553,7 +596,7 @@ def _finish(stream_dir: Path, cfg: dict, meta: dict, prompts: Prompts, claude: C
     pass_b["picks"], pass_b["numbers"] = carry_numbers(
         old_b, pass_b.get("picks", []) + [p for p in old_b.get("picks", []) if p["id"] in hand_ids])
     out = {"stream_id": stream_dir.name, "title": meta.get("title"),
-           "prompt_version": prompts.version, "cost_usd": round(claude.cost, 4),
+           "prompt_version": prompts.version, "cost_usd": round(prior_cost + claude.cost, 4),
            "windows_sha": windows_sha, "pass_a": results, "pass_b": pass_b,
            "length": cfg.get("_length")}  # #430: set when max_picks was scaled for a long stream
     jsonstate.write(stream_dir / "candidates.json", out)

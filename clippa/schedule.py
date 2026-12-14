@@ -122,6 +122,15 @@ def segment_rank(seg_data: dict, heat: dict[str, float]) -> tuple[dict[str, floa
             for s, r in zip(cut, order, strict=True)}, True
 
 
+def stream_end(meta: dict) -> datetime:
+    """When a recorded stream ended on the wall clock: the recorder's ended_at, else
+    started_at + duration_s (the joined media, short of the wall time by any gap)."""
+    ended = (meta.get("recording") or {}).get("ended_at")
+    if ended:
+        return datetime.fromisoformat(ended)
+    return datetime.fromisoformat(meta["started_at"]) + timedelta(seconds=meta["duration_s"])
+
+
 def release_window(cfg: dict, sdir: Path, meta: dict) -> tuple[datetime, datetime | None]:
     """When a stream's items may go out (kick_first_hours after it ended) and when they go
     stale (stale_days after that; None: never). A pre-show is already public on the show's
@@ -134,10 +143,13 @@ def release_window(cfg: dict, sdir: Path, meta: dict) -> tuple[datetime, datetim
     started = datetime.fromisoformat(meta["started_at"])
     kind = meta.get("kind")
     earliest = (started if kind in ("preshow", "story")
-                else started + timedelta(seconds=meta["duration_s"], hours=ssc["kick_first_hours"]))
+                else stream_end(meta) + timedelta(hours=ssc["kick_first_hours"]))
     asap = kind in ("preshow", "story") and scfg[kind]["publish"] == "asap"
     return earliest, (earliest + timedelta(days=ssc["stale_days"])
                       if ssc["stale_days"] and not asap else None)
+
+
+OLD_SOUND = "a part is on YouTube with the old sound (approve it again in Kitsu to upload it as it is)"
 
 
 def music_hold(cfg: dict, e: dict) -> str:
@@ -146,12 +158,12 @@ def music_hold(cfg: dict, e: dict) -> str:
     upload (#396): a plan made earlier, or kept when a replan failed, may predate either."""
     from .config import for_stream
     from .music import held_songs
-    from .retake import music_held
+    from .retake import music_held, old_sound
 
     sdir = cfg["paths"]["streams"] / e["stream"]
     key = split_key(e["key"])[1]
     if key in music_held(sdir):
-        return "a music fix not cut yet"
+        return OLD_SOUND if key in old_sound(sdir) else "a music fix not cut yet"
     return held_songs(sdir, for_stream(cfg, sdir)["music"], {key: video(cfg, e)}).get(key, "")
 
 
@@ -187,9 +199,10 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         comps_of = compilations_of(sdir.name, seg_data)
         approved_segments = set()
         from .music import held_songs
-        from .retake import music_held
+        from .retake import music_held, old_sound
 
         held = music_held(sdir)   # #396: a music fix saved in the war room, not cut yet
+        stale = old_sound(sdir)   # ...or one that couldn't cut a compilation again
         mc = for_stream(cfg, sdir)["music"]
         # #396 step 6: a known song left in, not cleared ([music] block_upload)
         songs = held_songs(sdir, mc, {key: sdir / r["file"].replace("\\", "/") for key, r in review.items()
@@ -197,7 +210,8 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         for key, r in review.items():
             kind = RELEASE_KIND[r["kind"]]
             fields = r.get("fields", {})
-            score = rank.get(r["id"], 0) if kind == "segment" else (fields.get("Score") or 0)
+            # a hand-typed Score that isn't a number ("N/A") counts as none, not a failed plan
+            score = rank.get(r["id"], 0) if kind == "segment" else (number(fields.get("Score")) or 0)
             item = {"key": f"{sdir.name}/{key}", "stream": sdir.name, "show": show, "kind": kind,
                     "id": r["id"], "file": f"{sdir.name}/" + r["file"].replace("\\", "/"),
                     "title": fields.get("YouTube title") or key,
@@ -214,7 +228,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
             elif truthy(fields.get("Hold")):
                 skipped.append({"key": item["key"], "reason": "hold"})
             elif key in held:
-                skipped.append({"key": item["key"], "reason": "a music fix not cut yet"})
+                skipped.append({"key": item["key"], "reason": OLD_SOUND if key in stale else "a music fix not cut yet"})
             elif key in songs:
                 skipped.append({"key": item["key"], "reason": songs[key]})
             else:
@@ -255,7 +269,17 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                           "earliest": earliest, "entity": None, "override_text": "",
                           "segment_keys": seg_keys(comp), "priority": priority,
                           "budget": budget.get("compilation"), "expires": expires})
+        drop_unsplit(items, skipped, sdir.name)
     return items, skipped
+
+
+def drop_unsplit(items: list[dict], skipped: list[dict], stream: str) -> None:
+    """A compilation published to review but gone from segments.json (a re-split) has no
+    segments to wait for: left out rather than guessed at (after_segments needs them)."""
+    for it in [it for it in items if it["stream"] == stream and it["kind"] == "compilation"
+               and "segment_keys" not in it]:
+        items.remove(it)
+        skipped.append({"key": it["key"], "reason": "gone from segments.json"})
 
 
 def compilations_of(stream: str, seg_data: dict) -> dict[str, list[str]]:
@@ -347,10 +371,11 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
         for state in sorted(streams_dir.glob("*/review_state.json")):
             review.sync(state.parent, cfg)
 
-    items, skipped = candidates(cfg, streams_dir, sc, tz)
-    # Locked from reading the old plan to writing the new one, so an upload recorded
-    # meanwhile can't be planned back to "scheduled" (and uploaded twice).
+    # Locked from reading the decisions and the old plan to writing the new one, so an upload
+    # recorded meanwhile can't be planned back to "scheduled" (and uploaded twice), nor an
+    # overlapping replan with older decisions write a hold back out.
     with jsonstate.locked(out_path):
+        items, skipped = candidates(cfg, streams_dir, sc, tz)
         old, platforms = previous(out_path)
         placed, skipped = plan(items, skipped, old, platforms, sc, tz, now, start, reshuffle,
                                lead=timedelta(minutes=cfg["youtube"]["min_lead_minutes"]))
@@ -370,8 +395,11 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
 
 
 def first_day(sc: dict, now: datetime) -> date:
-    """The first day new automatic slots are filled from: [schedule] start, or tomorrow."""
-    return date.fromisoformat(sc["start"]) if sc["start"] else now.date() + timedelta(days=1)
+    """The first day new automatic slots are filled from: [schedule] start, or tomorrow. A
+    start that has passed counts from today, or the horizon would stay where it began."""
+    if sc["start"]:
+        return max(date.fromisoformat(sc["start"]), now.date())
+    return now.date() + timedelta(days=1)
 
 
 def with_pins(cfg: dict, pins: dict[str, str]) -> tuple[dict, list]:
@@ -433,16 +461,19 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
     than this ([youtube] min_lead_minutes: `clippa upload` would call it missed)."""
     p = Placed(old, platforms)
     keep_uploaded(p, items)
-    place_pinned(p, items, skipped, sc, tz, now)
+    place_pinned(p, items, skipped, sc, tz, now, lead)
     place_asap(p, items, now)
     over_budget(p, items, skipped)
-    jump = keep_earlier(p, items, tz, now, reshuffle)
+    jump = keep_earlier(p, items, skipped, sc, tz, now, reshuffle)
     queue = queues(p, items, skipped, sc, tz, now)
     # Freed slots can be today's: refill from today then, or they stay empty. With
-    # stale_days, today's open slots count too: windows are short.
-    all_slots = slots(sc, tz, min(start, now.date()) if jump or sc["stale_days"] else start)
+    # stale_days, today's open slots count too: windows are short. A [schedule] start still
+    # ahead is kept: nothing automatic goes before it.
+    later_start = bool(sc["start"]) and start > now.date()
+    all_slots = slots(sc, tz, min(start, now.date()) if (jump or sc["stale_days"]) and not later_start
+                      else start)
     fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now + lead)
-    after_segments(p, items, queue, skipped)
+    after_segments(p, items, queue, skipped, now, all_slots[-1][0] if all_slots else now)
     fill(p, queue, all_slots, ("compilation",), sc, now + lead)
     for kind, rest in queue.items():
         skipped += [{"key": it["key"], "reason":
@@ -451,6 +482,8 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
                      else f"no free {kind} slot in {sc['horizon_days']} days"} for it in rest]
     if sc["backfill"]:
         skipped = backfill(p, items, skipped, all_slots, sc, now, now + lead, reshuffle)
+    # an uploaded item now held or rejected keeps its entry (keep_uploaded): not both rows
+    skipped = [s for s in skipped if s["key"] not in p]
     keep_platforms(p, platforms, skipped)
     return p.entries, skipped
 
@@ -475,12 +508,13 @@ def keep_uploaded(p: Placed, items: list[dict]) -> None:
 
 
 def place_pinned(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: ZoneInfo,
-                 now: datetime) -> None:
-    """1. Pinned by you in Kitsu. A Publish at that doesn't parse marks the item bad."""
+                 now: datetime, lead: timedelta = timedelta(0)) -> None:
+    """1. Pinned by you in Kitsu. A Publish at that doesn't parse marks the item bad. A pin
+    before the item may go out (kick_first_hours) moves to that time."""
     for it in items:
         if it["key"] in p:
             continue
-        first = sc[f"{it['kind']}_times"][0]
+        first = (sc[f"{it['kind']}_times"] or ["12:00"])[0]   # a date alone: that kind's first time
         when = parse_when(it["override_text"], tz, first)
         if it["override_text"] and not when:
             skipped.append({"key": it["key"], "reason": f"bad Publish at {it['override_text']!r}"})
@@ -489,6 +523,13 @@ def place_pinned(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz
             print(f"  note: {it['key']} was pinned for {when:%a %m-%d %H:%M}, which has passed: "
                   "it takes the next free slot (clear or change Publish at in Kitsu)")
         elif when:
+            if when < it["earliest"]:
+                print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M}, before it may go out: "
+                      f"moved to {it['earliest'].astimezone(tz):%a %m-%d %H:%M}")
+                when = it["earliest"].astimezone(tz)
+            if when < now + lead:
+                print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M}, inside the upload "
+                      "lead time: the upload may call it missed")
             if not fits(when, p.taken, sc):
                 print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M} breaks the spacing rules")
             p.place(it, when, "pinned")
@@ -522,18 +563,27 @@ def over_budget(p: Placed, items: list[dict], skipped: list[dict]) -> None:
                             "reason": f"over the stream's {kind} budget ({group[0]['budget']})"})
 
 
-def keep_earlier(p: Placed, items: list[dict], tz: ZoneInfo, now: datetime,
-                 reshuffle: bool) -> set[str]:
+def keep_earlier(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: ZoneInfo,
+                 now: datetime, reshuffle: bool) -> set[str]:
     """2. Keep earlier assignments that are still ahead of us (or already uploaded) and
     current. A newly approved priority item frees the automatic slots of other streams'
-    items of its kind. Returns those kinds."""
+    items of its kind. Returns those kinds. Not kept: a slot a pin placed earlier now takes
+    (or that breaks the spacing rules with what's placed), a cleared pin's time (it was
+    yours, not a slot), and a compilation one of whose segments was rejected since."""
     jump = {it["kind"] for it in items if it["priority"] and it["key"] not in p.old}
+    rejected = {s["key"] for s in skipped if s["reason"] == "rejected"}
     for it in items:
         prev = p.old.get(it["key"])
         if it["key"] in p or it.get("bad") or it.get("over") or not prev or (prev["source"] in ("auto", "backfill") and (
                 reshuffle or (it["kind"] in jump and not it["priority"]))):
             continue
+        if prev["source"] == "pinned" and not it["override_text"]:
+            continue   # the pin was cleared: take a slot like anything else
+        if any(k in rejected for k in it.get("segment_keys", [])):
+            continue   # after_segments blocks it, as a fresh plan would
         when = datetime.fromisoformat(prev["publish_at"]).astimezone(tz)
+        if when in p.taken or not fits(when, p.taken, sc):
+            continue
         if when > now and when >= it["earliest"] and current(it, when):
             p.place(it, when, prev["source"] if prev["source"] not in ("pinned", "backfill") else "auto")
     return jump
@@ -577,11 +627,18 @@ def fill(p: Placed, queue: dict[str, list[dict]], all_slots: list[tuple[datetime
 
 
 def after_segments(p: Placed, items: list[dict], queue: dict[str, list[dict]],
-                   skipped: list[dict]) -> None:
+                   skipped: list[dict], now: datetime | None = None,
+                   horizon_end: datetime | None = None) -> None:
     """Compilations go out only after every one of their segments has, except segments that
-    won't go at all (over budget or stale): the compilation is where those get seen."""
+    won't go at all (over budget or stale): the compilation is where those get seen. Stale is
+    stale already (queues() left it out), or still queued with no slot and going stale within
+    the slots looked at; one that may still get a slot on a later run is waited for."""
+    queued = {it["key"] for it in queue["segment"]}
     let_go = {it["key"] for it in items if it.get("over")} | {
-        it["key"] for it in queue["segment"] if it.get("expires")}
+        it["key"] for it in items
+        if it["kind"] == "segment" and it.get("expires") and it["key"] not in p
+        and ((now is not None and not current(it, now))
+             or (it["key"] in queued and (horizon_end is None or it["expires"] <= horizon_end)))}
     for it in list(queue["compilation"]):
         keys = it["segment_keys"]
         if any(k not in p and k not in let_go for k in keys):
@@ -715,6 +772,22 @@ def needs_push(value: str, seen: str | None, last: dict | None, eid: str) -> boo
     return known is None or known != value
 
 
+def forget_synced(memo_path: Path, seen: dict[str, str]) -> dict:
+    """schedule_kitsu.json without the entries a sync has since read back (the column showed
+    what the push wrote): the memo has done its job. Kept, a blank typed in Kitsu later would
+    look like the blank from before that push and never be put right (needs_push)."""
+    memo = jsonstate.read(memo_path, {})
+    synced = [k for k, m in memo.items() if k in seen and seen[k] == (m or {}).get("value")]
+    if synced:
+        with jsonstate.update(memo_path, {}) as m:
+            for k in synced:
+                if (m.get(k) or {}).get("value") == seen[k]:
+                    del m[k]
+        for k in synced:
+            del memo[k]
+    return memo
+
+
 def push_to_kitsu(cfg: dict, items: list[dict], placed: dict, tz: ZoneInfo,
                   every: bool = False) -> None:
     """Write each item's slot to its Kitsu "Scheduled" column (blank when unscheduled).
@@ -739,7 +812,7 @@ def push_to_kitsu(cfg: dict, items: list[dict], placed: dict, tz: ZoneInfo,
             if "Scheduled" in (r.get("fields") or {}):
                 seen[f"{sname}/{key}"] = r["fields"]["Scheduled"] or ""
     memo_path = cfg["paths"]["schedule"].with_name("schedule_kitsu.json")
-    memo = jsonstate.read(memo_path, {})
+    memo = forget_synced(memo_path, seen)
     todo = []
     for (etype, eid), it in by_entity.items():
         e = placed.get(it["key"])

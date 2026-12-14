@@ -29,6 +29,7 @@ dm() {  # the DM: stdin
 
 if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
     git -C /app worktree prune
+    git -C /app fetch -q origin "$REF" || true   # a CHECKUP_REF new since /app's last fetch has no origin/ ref yet
     git -C /app worktree add -q --detach "$WT" "origin/$REF" || { echo "can't make $WT" >&2; exit 1; }
 fi
 git -C "$WT" fetch -q origin "$REF" && git -C "$WT" checkout -q --detach FETCH_HEAD \

@@ -89,7 +89,11 @@ def price_of(prices: dict, model: str) -> tuple[float, float] | None:
     for key in (model, name):
         if key in prices:
             return tuple(prices[key])
-    best = max((k for k in prices if model.startswith(k) or name.startswith(split(k)[1])),
+    prov = split(model)[0]
+    # A key that names its provider prices only that provider's models ("openai:x" never
+    # prices "local:x"); a bare key prices the name under any provider.
+    best = max((k for k in prices if model.startswith(k) or (
+                    name.startswith(split(k)[1]) and (split(k)[1] == k or split(k)[0] == prov))),
                key=lambda k: len(split(k)[1]), default=None)
     return tuple(prices[best]) if best else None
 
@@ -483,7 +487,7 @@ class LLM:
         # Keys not scoped to a workspace must name one on every request.
         self.workspace_id = workspace_id or os.environ.get("ANTHROPIC_WORKSPACE_ID", "")
         self.lc = {**DEFAULTS["llm"], **lc}
-        self.prices = prices(cfg)
+        self.prices = prices(cfg if isinstance(cfg, dict) else {})
         self.cost = 0.0
         self._lock = threading.Lock()
         self._client = None
@@ -727,8 +731,8 @@ class LLM:
         import anthropic
 
         try:
-            self.client.messages.create(model=split(model)[1], max_tokens=16,
-                                        messages=[{"role": "user", "content": "Say OK."}])
+            resp = self.client.messages.create(model=split(model)[1], max_tokens=16,
+                                               messages=[{"role": "user", "content": "Say OK."}])
         except anthropic.AuthenticationError as e:
             raise KeyRejected(f"Claude API rejected the key (ANTHROPIC_API_KEY or [paths] anthropic_key)"
                               f" ({e.status_code}): {e.message}") from None
@@ -740,6 +744,7 @@ class LLM:
             if isinstance(e, (anthropic.PermissionDeniedError, anthropic.BadRequestError)):
                 raise ClipperError(f"Claude API unavailable ({e.status_code}): {e.message}") from None
             raise
+        self._claude_meta(model, resp)     # paid like any call: in the cost and the ledger
 
     # ---------- Claude ----------
 
@@ -861,11 +866,13 @@ class LLM:
         if not key and prov != "local":
             raise ClipperError(f"{model}: set the {env} environment variable "
                                f"(or put the key in [paths] {prov}_key)")
-        asked = max_tokens
+        # The most the model writes, where it is published (OpenRouter); elsewhere a 400 about
+        # it falls back to what was asked.
+        cap = max_output(model)
+        asked = min(max_tokens, cap) if cap else max_tokens
+        max_tokens = asked
         if effort and effort != "none" and model not in self._no_effort:
-            # Thinking is output: room for it and the answer, within what the model can write
-            # (published for OpenRouter; elsewhere a 400 about it falls back to what was asked).
-            cap = max_output(model)
+            # Thinking is output: room for it and the answer, within what the model can write.
             room = thinking_tokens or self.lc["thinking_max_tokens"]
             max_tokens = max(asked, min(room, cap or room))
         limit = "max_completion_tokens" if prov == "openai" else "max_tokens"
@@ -890,13 +897,17 @@ class LLM:
                                       timeout=timeout_s or self.lc["timeout_s"])
                 except requests.RequestException as e:
                     if attempt == ATTEMPTS - 1 or timeout_s:  # a long call may have started: each try is paid for
-                        raise RuntimeError(f"{model}: {type(e).__name__}: {e}") from None
+                        # A bad header's message quotes its value: the key.
+                        said = "" if isinstance(e, requests.exceptions.InvalidHeader) else f": {e}"
+                        raise RuntimeError(f"{model}: {type(e).__name__}{said}") from None
                     time.sleep(2 ** attempt)
                     continue
                 if self._handle_compat_status(model, prov, env, r, body, limit, asked, response_format,
                                               attempt, timeout_s, waits):
                     continue
                 break
+            else:  # the last try asked for another: `r` is that refusal, not an answer
+                raise RuntimeError(f"{model}: HTTP {r.status_code}: {r.text[:300]}")
             out = self._compat_done(model, prov, name, r, length_ok)
         except Exception:
             self._openrouter_clear(waits, ok=False)

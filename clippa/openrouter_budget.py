@@ -188,9 +188,10 @@ def parse_warn(value) -> int:
     """A warning percent, 1 to 99. Anything else is an error the page can show."""
     try:
         n = int(value)
+        whole = float(value) == n     # 75.9 isn't 75
     except (TypeError, ValueError):
         raise ClipperError("the warning should be a whole percent from 1 to 99") from None
-    if isinstance(value, bool) or not WARN_MIN <= n <= WARN_MAX:
+    if isinstance(value, bool) or not whole or not WARN_MIN <= n <= WARN_MAX:
         raise ClipperError("the warning should be a whole percent from 1 to 99")
     return n
 
@@ -914,7 +915,9 @@ def _management_lookup(mgmt: str, label: str) -> tuple[dict | None, str | None, 
 
 
 def _cache_key(cfg: dict) -> str:
-    return str((cfg.get("paths") or {}).get("streams") or "")
+    # by the key too: after a rotation the old key's listing (and its hash, which an edit
+    # patches) is not this key's
+    return f"{(cfg.get('paths') or {}).get('streams') or ''}|{mask_secret(inference_key(cfg))}"
 
 
 def _finish(cfg: dict, raw: dict, now: datetime | None = None) -> dict:

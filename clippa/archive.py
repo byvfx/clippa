@@ -43,6 +43,7 @@ import json
 import logging
 import os
 import re
+import stat
 import subprocess
 import threading
 import time
@@ -52,7 +53,7 @@ from pathlib import Path
 
 import requests
 
-from . import hei, jsonstate, speakers, timeline, transcribe, ytdl
+from . import daemon, hei, jsonstate, speakers, timeline, transcribe, ytdl
 from .errors import ClipperError, exit_code
 from .media import is_link, link_or_raise, remove_link
 from .modalmon import head_record, tracked
@@ -74,9 +75,7 @@ def load_catalog(d: Path) -> dict[str, dict]:
 
 def save_json(d: Path, name: str, data: dict) -> None:
     d.mkdir(parents=True, exist_ok=True)
-    tmp = d / f"{name}.tmp"
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(d / name)
+    jsonstate.write(d / name, data, indent=1)
 
 
 def save_catalog(d: Path, cat: dict[str, dict]) -> None:
@@ -370,11 +369,10 @@ def transcribe_item(cfg: dict, idir: Path, it: dict, gpu: str, retry_on: tuple[s
         info_path.unlink()
         named = idir / f"audio.{info['ext']}" if info.get("ext") else None
         mine = named if named in audio else max(audio, key=lambda p: p.stat().st_mtime)
-        ts = info.get("timestamp") or info.get("release_timestamp")
         meta.update(title=info.get("title") or it["title"], description=info.get("description") or "",
                     channel=info.get("channel") or info.get("uploader") or it.get("channel") or "",
                     duration_s=float(info.get("duration") or it["duration_s"]),
-                    date=datetime.fromtimestamp(ts, UTC).date().isoformat() if ts else None)
+                    date=info_date(info, it.get("date")))
         data = mine.read_bytes()
         out, cost = call(worker.transcribe, data, mine.suffix, settings)
         for p in idir.glob("audio.*"):  # transcribed: this one and every leftover (other formats, resume notes) go
@@ -495,15 +493,34 @@ def transcribe_item(cfg: dict, idir: Path, it: dict, gpu: str, retry_on: tuple[s
     if not meta.get("duration_s"):  # the listing's probe failed: the audio says how long it is
         meta["duration_s"] = round(float(out["dur"]), 1)
     meta["transcribed_at"] = datetime.now(UTC).isoformat(timespec="seconds")
-    (idir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-    transcribe.write(idir, tc, out["segments"], out["dur"], t0, {"modal": cost})
-    _drop_download(idir, download)  # words.jsonl is written: the item is through, the download can go
-    if out.get("diarization"):
-        transcribe.write_diarization(idir, out["diarization"], cost)
-        speakers.apply(idir, item_cfg(cfg, idir))
+    jsonstate.write(idir / "meta.json", meta, indent=2)
+    _write_transcript(cfg, idir, tc, out, t0, cost, download)
     (idir / "error.txt").unlink(missing_ok=True)
     _clear_marker(idir)  # the item is through: a stale refusal must not hold it back next run
     return {**cost, "signed_in": signed_in, "duration_s": meta["duration_s"]}
+
+
+def _write_transcript(cfg: dict, idir: Path, tc: dict, out: dict, t0: float, cost: dict,
+                      download: Path | None) -> None:
+    """The Modal call's results: speaker turns first, then words.jsonl (an item with one is never
+    run again, so the turns paid for mustn't wait on it), the download dropped, the speakers named
+    (in words.jsonl; `clippa speakers` can redo that from diarization.json)."""
+    if out.get("diarization"):
+        transcribe.write_diarization(idir, out["diarization"], cost)
+    transcribe.write(idir, tc, out["segments"], out["dur"], t0, {"modal": cost})
+    _drop_download(idir, download)  # words.jsonl is written: the item is through, the download can go
+    if out.get("diarization"):
+        speakers.apply(idir, item_cfg(cfg, idir))
+
+
+def info_date(info: dict, known: str | None) -> str | None:
+    """A yt-dlp info's upload day: its timestamp, else upload_date (YYYYMMDD), else the date the
+    catalog already had (never None over a date that was known)."""
+    ts = info.get("timestamp") or info.get("release_timestamp")
+    if ts:
+        return datetime.fromtimestamp(ts, UTC).date().isoformat()
+    up = str(info.get("upload_date") or "")
+    return f"{up[:4]}-{up[4:6]}-{up[6:]}" if re.fullmatch(r"\d{8}", up) else known
 
 
 def transcribe_estimate(cfg: dict, subject: str, todo: list[dict], gpu: str, parallel: int) -> str:
@@ -544,57 +561,77 @@ def run_transcribe(cfg: dict, subject: str, limit: int | None, oldest: bool, gpu
         todo = [it for it in todo if it["id"] not in dead]
     if oldest:
         todo.reverse()
-    todo = todo[:limit] if limit else todo
+    todo = todo[:limit] if limit is not None else todo
     print(transcribe_estimate(cfg, subject, todo, gpu, parallel))
     if dry_run or not todo:
         return
+    # one run per subject: two would pay twice for the same items and write over each other's
+    # files (held for the process's life, as the services' own single-instance locks are)
+    lock = daemon.single_instance(cfg, f"archive transcribe {subject}", d / ".transcribe.lock")
+
     # Our own log next to the data: a detached run's shell redirect once wrote nothing (2026-10-23).
     fh = logging.FileHandler(d / "transcribe.log", encoding="utf-8")
     fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
     log.addHandler(fh)
     try:
-        _transcribe_all(cfg, d, subject, todo, gpu, parallel)
+        done, failed = _transcribe_all(cfg, d, subject, todo, gpu, parallel)
     finally:
         log.removeHandler(fh)
         fh.close()
+        lock.close()
+    if failed and not done:   # an unattended run mustn't exit 0 on nothing but failures
+        raise ClipperError(f"{subject}: all {failed} failed (each item's error.txt says why)")
 
 
 def _transcribe_all(cfg: dict, d: Path, subject: str, todo: list[dict], gpu: str, parallel: int,
-                    retry_on: tuple[str, ...] = ytdl.AGE) -> None:
+                    retry_on: tuple[str, ...] = ytdl.AGE) -> tuple[int, int]:
+    """(transcribed, failed); a failure is logged and its error.txt written, not raised."""
     log.info("%s: started, %d items on %s x%d", subject, len(todo), gpu, parallel)
     spent, done, failed, streak, signed_in = 0.0, 0, 0, 0, 0
     stop_after = cfg["archive"]["stop_after_failures"]
+    seen: set = set()
+
+    def settle(job) -> None:
+        nonlocal spent, done, failed, streak, signed_in
+        seen.add(job)
+        it = jobs[job]
+        try:
+            res = job.result()
+            if not it.get("duration_s") and res.get("duration_s"):  # status and estimates read it
+                with jsonstate.update(d / "catalog.json", {}, indent=1) as cat:
+                    if it["id"] in cat:
+                        cat[it["id"]]["duration_s"] = res["duration_s"]
+            spent += res["est_usd"]
+            signed_in += res["signed_in"]
+            done += 1
+            streak = 0
+        except Exception as e:  # noqa: BLE001
+            failed += 1
+            streak += 1
+            (d / it["id"]).mkdir(parents=True, exist_ok=True)
+            (d / it["id"] / "error.txt").write_text(f"{type(e).__name__}: {e}", encoding="utf-8")
+            log.warning("%s failed: %s: %s", it["id"], type(e).__name__, str(e)[:200])
+        log.info("[%d/%d] %s %r  (spent ~$%.2f)", done + failed, len(todo), it["id"],
+                 it["title"][:50], spent)
+
     with ThreadPoolExecutor(parallel) as pool:
         jobs = {pool.submit(transcribe_item, cfg, d / it["id"], it, gpu, retry_on): it for it in todo}
         for job in as_completed(jobs):
-            it = jobs[job]
             if job.cancelled():
                 continue
-            try:
-                res = job.result()
-                if not it.get("duration_s") and res.get("duration_s"):  # status and estimates read it
-                    with jsonstate.update(d / "catalog.json", {}, indent=1) as cat:
-                        if it["id"] in cat:
-                            cat[it["id"]]["duration_s"] = res["duration_s"]
-                spent += res["est_usd"]
-                signed_in += res["signed_in"]
-                done += 1
-                streak = 0
-            except Exception as e:  # noqa: BLE001
-                failed += 1
-                streak += 1
-                (d / it["id"]).mkdir(parents=True, exist_ok=True)
-                (d / it["id"] / "error.txt").write_text(f"{type(e).__name__}: {e}", encoding="utf-8")
-                log.warning("%s failed: %s: %s", it["id"], type(e).__name__, str(e)[:200])
-            log.info("[%d/%d] %s %r  (spent ~$%.2f)", done + failed, len(todo), it["id"],
-                     it["title"][:50], spent)
+            settle(job)
             if stop_after and streak >= stop_after:
                 # e.g. YouTube's bot check on this IP: stop before it also blocks pre-show grabs
                 log.warning("%d failures in a row: stopping (rerun to resume)", streak)
                 pool.shutdown(wait=True, cancel_futures=True)
+                # the ones running when it stopped have finished now: their spend and errors count
+                for left in jobs:
+                    if left not in seen and left.done() and not left.cancelled():
+                        settle(left)
                 break
     log.info("%s: %d transcribed (%d signed in), %d failed, ~$%.2f",
              subject, done, signed_in, failed, spent)
+    return done, failed
 
 
 # ---------- keeping videos ----------
@@ -674,6 +711,19 @@ def _unreadable(path: Path) -> bool:
     except OSError:
         return True
     return False
+
+
+def _probe(path: Path) -> tuple[bool, bool]:
+    """(_real_copy, _unreadable) of `path` from a single lstat: a regular, non-link file with
+    something in it (a link or junction is no regular file to lstat), and a stat that failed for
+    any reason but absence."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return False, False
+    except OSError:
+        return False, True
+    return stat.S_ISREG(st.st_mode) and st.st_size > 0, False
 
 
 def _real_copy(path: Path) -> bool:
@@ -1090,12 +1140,13 @@ def item_source(idir: Path) -> tuple[Path | None, Path, bool]:
     refused = idir / "source.refused.ts"
     marker = idir / ".refused"
     downloaded = idir / "source.ts"
-    have_download = _real_copy(downloaded)
+    # one lstat for both: two could disagree (a share that recovers between them), and a copy
+    # taken for absent while its stat is taken for fine would clear the marker and drop it
+    have_download, unreadable = _probe(downloaded)  # unreadable: the share won't say, not gone
     have_aside = _real_copy(refused)
     if not have_aside and not kept:
         _drop_empty(refused, idir.name)  # left there, it shadows this run's download
     marked = _there(marker) and not _link(marker)
-    unreadable = _unreadable(downloaded)  # the share won't say: not the same as gone
     if marked and not have_aside and not have_download and not unreadable:
         # the source it stood for is gone: dropped, the item downloads a replacement as if it had
         # never been refused (and one that stays is still not trusted, `marked` goes false anyway)
@@ -1146,7 +1197,7 @@ def run_videos(cfg: dict, subject: str, ids: list[str] | None, limit: int | None
     todo = videos_todo(d, cat, ids)  # catalog order: newest first (`add` puts new items ahead)
     if oldest:
         todo.reverse()
-    todo = todo[:limit] if limit else todo
+    todo = todo[:limit] if limit is not None else todo
     hours = sum(it["duration_s"] for it in todo) / 3600
     print(f"{subject}: {len(todo)} videos to keep, {hours:.1f} h, "
           f"~{hours * cfg['archive']['video_gb_per_hour']:.0f} GB, {parallel} at once (no model cost)")
@@ -1172,6 +1223,8 @@ def run_videos(cfg: dict, subject: str, ids: list[str] | None, limit: int | None
                     (d / it["id"] / "video_error.txt").write_text(f"{type(e).__name__}: {e}", encoding="utf-8")
                     log.warning("[%d/%d] %s failed: %s", done + failed, len(todo), it["id"], str(e)[:200])
         log.info("%s: %d videos kept, %d failed", subject, done, failed)
+        if failed and not done:
+            raise ClipperError(f"{subject}: all {failed} videos failed (each item's video_error.txt says why)")
     finally:
         log.removeHandler(fh)
         fh.close()
@@ -1321,14 +1374,18 @@ def check_links(cfg: dict, subject: str, ids: list[str] | None, everything: bool
         todo = [cat[i] for i in ids]
     else:
         cutoff = datetime.now(UTC) - timedelta(days=ac["link_recheck_days"])
-        todo = [it for it in cat.values() if everything or it["id"] not in links
-                or datetime.fromisoformat(links[it["id"]]["checked_at"]) < cutoff]
-    todo = todo[:limit] if limit else todo
+        # only the sources there is a check for: the others never get a checked_at, so a
+        # --limit would pick them again every run and check nothing
+        todo = [it for it in cat.values() if it["source"] in ("odysee", "youtube")
+                and (everything or it["id"] not in links
+                     or datetime.fromisoformat(links[it["id"]]["checked_at"]) < cutoff)]
+    todo = todo[:limit] if limit is not None else todo
     print(f"{subject}: checking {len(todo)} links")
     counts = {"alive": 0, "restricted": 0, "dead": 0, "unknown": 0}
     changed: list[tuple[dict, str, str]] = []
     streak = 0
     stop_after = ac["stop_after_failures"]
+    mine: dict[str, dict] = {}
 
     def record(it: dict, status: str, reason: str) -> None:
         nonlocal streak
@@ -1342,13 +1399,20 @@ def check_links(cfg: dict, subject: str, ids: list[str] | None, everything: bool
         old = links.get(it["id"], {})
         if old and old["status"] != status:
             changed.append((it, old["status"], status))
-        links[it["id"]] = {"status": status, "reason": reason, "checked_at": now,
-                           "since": old["since"] if old.get("status") == status else now}
+        links[it["id"]] = mine[it["id"]] = {"status": status, "reason": reason, "checked_at": now,
+                                            "since": old["since"] if old.get("status") == status else now}
+
+    def save() -> None:
+        # this run's results merged into the file as it is now: a second `archive check` of the
+        # same subject writes its own items too, never this run's old snapshot over them
+        d.mkdir(parents=True, exist_ok=True)
+        with jsonstate.update(d / "links.json", {}, indent=1) as cur:
+            cur.update(mine)
 
     def progress() -> None:
         n = sum(counts.values())
         if n % 200 == 0 or n == len(todo):
-            save_json(d, "links.json", links)
+            save()
             print(f"[{n}/{len(todo)}] {counts}", flush=True)
 
     od = [it for it in todo if it["source"] == "odysee"]
@@ -1361,6 +1425,7 @@ def check_links(cfg: dict, subject: str, ids: list[str] | None, everything: bool
 
     yt = [it for it in todo if it["source"] == "youtube"]
     local = threading.local()
+    streak = 0   # the stop below is for YouTube refusing this IP, not an Odysee outage before it
 
     def one(it: dict) -> tuple[str, str]:
         if not hasattr(local, "session"):
@@ -1379,7 +1444,7 @@ def check_links(cfg: dict, subject: str, ids: list[str] | None, everything: bool
                 log.warning("%d links in a row could not be checked: stopping (rerun to resume)", streak)
                 pool.shutdown(wait=True, cancel_futures=True)
                 break
-    save_json(d, "links.json", links)
+    save()
     print(f"{subject}: {counts['alive']} alive, {counts['restricted']} restricted, "
           f"{counts['dead']} dead, {counts['unknown']} could not be checked")
     for it, was, now in changed:

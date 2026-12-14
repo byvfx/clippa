@@ -27,7 +27,9 @@ else the `[record]` alert webhook or channel) and keeps it in schedule.json.
    Copy Text on the phone copies just the caption. `clippa tiktok --caption <item>` posts it again.
    A draft left unposted expires in the app (TikTok's status still says it is in the inbox):
    `clippa tiktok --items <item>,... --resend` sends it again and keeps the old send under
-   `previous` as expired, which frees its place in the 24 h count.
+   `previous` as expired, which frees its place in the 24 h count. A send whose run died midway
+   (a restart) is never sent again by itself, since TikTok may have the draft: check the inbox,
+   then `--resend` it if it isn't there.
 6. **Automatic** (optional): `clippa tiktok --auto` sends the next unsent scheduled Shorts, earliest
    YouTube slot first, as many as `max_per_24h` allows (captions saying "host(s)" are skipped).
    Set `[tiktok] auto_send_minutes` (e.g. 60) and restart serve to have it run that for you.

@@ -38,7 +38,8 @@ def test_meta_estimate_is_one_call_plus_chapters_minus_the_checkpoint(defaults, 
     # A run that failed after its calls (#75) left them in the checkpoint: not paid again, not counted.
     (tmp_path / "metadata").mkdir()
     jsonstate.write(tmp_path / "metadata" / f".checkpoint_{mc['prompt_version']}.json",
-                    {"ids": ["c01", "s01"], "gen": {"assets": []}, "chapters": {"s01": []}})
+                    {"ids": ["c01", "s01"], "model": mc["model"], "parts": {"s01": [[0.0, 1.0, "x"]], "c01": None},
+                     "gen": {"assets": []}, "chapters": {"s01": []}})
     lines = meta.estimate(tmp_path, defaults, mc, prompts, assets, ["<asset id=s01/>"], [seg], words)
     assert any("nothing to pay" in x for x in lines) and not any("~$" in x for x in lines)
 

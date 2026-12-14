@@ -113,15 +113,15 @@ def republished(sdir: Path, key: str) -> None:
     """A new revision went up (publish sets the task back to wfa): an automatic approval of the
     old one no longer stands, so the item is judged again (kept as `was_approved_at`). review.json
     says so too, since no sync may follow (a publish without cards): left "approved", the next
-    pass would take it for a person's decision."""
+    pass would take it for a person's decision, and a replan would schedule the new cut on a
+    person's approval of the old one."""
     try:
         with jsonstate.update(path(sdir), {}) as state:
             e = state.get(key)
             if e:
                 e.pop("claimed_at", None)   # a lost answer about the old revision
-            if not (e and e.get("approved_at")):
-                return
-            e["was_approved_at"] = e.pop("approved_at")
+                if e.get("approved_at"):
+                    e["was_approved_at"] = e.pop("approved_at")
         with jsonstate.update(sdir / "review.json", {}) as rv:
             if key in rv:
                 rv[key].update(decision="pending", status="wfa")
@@ -209,12 +209,26 @@ def grace_for(rc: dict, kind_of_stream: str, st: dict, r: dict) -> tuple[float |
     return rc["auto_grace_minutes"], ""
 
 
+def held_or_edited(key: str, st: dict, r: dict) -> Verdict | None:
+    """verdict's hold and edit rules: the item waits for a person, or None."""
+    from .actions import is_held
+
+    if is_held(r.get("fields") or {}):
+        # Clippa's own hold (other voices) can lift by itself; a person's, or their release of
+        # Clippa's, differs from the proposal and also shows as edited: that one lasts
+        mine = is_held(st.get("fields") or {})
+        if not (mine and r.get("edited")):
+            return Verdict(key, "person", "held for other voices" if mine else "held", lasting=not mine)
+        # edited under Clippa's own hold: the edit is a person's, remembered past the hold
+    if r.get("edited"):
+        return Verdict(key, "person", "edited in Kitsu: " + ", ".join(r["edited"]), lasting=True)
+    return None
+
+
 def verdict(cfg: dict, kind_of_stream: str, key: str, st: dict, r: dict, check: dict | None,
             auto: dict, retaken: bool, now: datetime) -> Verdict:
     """One item's state. cfg: the stream's; st: its review_state.json entry, r: review.json's
     (as last synced), check: checks.json's, auto: auto.json's."""
-    from .actions import is_held
-
     rc = cfg["review"]
     decision = r.get("decision") or "pending"
     if auto.get("approved_at"):
@@ -227,14 +241,11 @@ def verdict(cfg: dict, kind_of_stream: str, key: str, st: dict, r: dict, check: 
         return Verdict(key, "decided", decision.replace("_", " "))
     if auto.get("out"):
         return Verdict(key, "person", auto["out"])
-    fields = r.get("fields") or {}
-    if is_held(fields):
-        # Clippa's own hold (other voices) can lift by itself; a person's, or their release of
-        # Clippa's, differs from the proposal and also shows as edited: that one lasts
-        mine = is_held(st.get("fields") or {})
-        return Verdict(key, "person", "held for other voices" if mine else "held", lasting=not mine)
-    if r.get("edited"):
-        return Verdict(key, "person", "edited in Kitsu: " + ", ".join(r["edited"]), lasting=True)
+    if st.get("over_mtime") and st["over_mtime"] != st.get("preview_mtime"):
+        # review.publish skipped the new cut (over max_upload_mb): Kitsu still shows the old one
+        return Verdict(key, "person", "its new cut is over [review] max_upload_mb: Kitsu shows the previous one")
+    if (v := held_or_edited(key, st, r)) is not None:
+        return v
     if retaken:
         return Verdict(key, "person", "re-cut after a note", lasting=True)
     grace, why = grace_for(rc, kind_of_stream, st, r)
@@ -400,7 +411,7 @@ def approve_due(cfg: dict, sdir: Path, keys: list[str], say=print) -> list[str]:
 
     cfg = for_stream(cfg, sdir)
     review.sync(sdir, cfg, keys=keys, quiet=True)
-    review_check.run(sdir, cfg, keys=keys, kitsu=True, say=_column_trouble(sdir, say))
+    found = review_check.run(sdir, cfg, keys=keys, kitsu=True, say=_column_trouble(sdir, say))
     now = datetime.now(UTC)
     state = jsonstate.read_or(sdir / "review_state.json", {})
     decisions = jsonstate.read_or(sdir / "review.json", {})
@@ -411,6 +422,9 @@ def approve_due(cfg: dict, sdir: Path, keys: list[str], say=print) -> list[str]:
     for key in keys:
         v = vs.get(key)
         if not v or v.state != "due":
+            continue
+        if key not in found:   # not one of the stream's review items now: its clean check is old
+            say(f"  {sdir.name}/{key}: not approved: it couldn't be checked again")
             continue
         score = score_of(state[key], decisions.get(key, {}))
         rule = (f"no action in {rc['auto_grace_minutes']} min, checks clean"
@@ -423,7 +437,10 @@ def approve_due(cfg: dict, sdir: Path, keys: list[str], say=print) -> list[str]:
             # wait a person's touch allows (and the lock's stale age), and the re-read of the
             # item happens after the lock is let go.
             with jsonstate.locked(path(sdir)):
-                if load(sdir, strict=True).get(key, {}).get("out"):
+                cur = load(sdir, strict=True).get(key, {})
+                # a person took it, or an overlapping pass (serve's job, the worker's pre-show)
+                # approved it while this one waited for the lock
+                if cur.get("out") or cur.get("approved_at"):
                     continue
                 with jsonstate.update(path(sdir), {}) as data:
                     data.setdefault(key, {})["claimed_at"] = now_iso()

@@ -88,10 +88,11 @@ def killed(error: str) -> bool:
     return bool(KILLED_RX.match(error or ""))
 
 
-def _give_back(cfg: dict, d: Path) -> str:
+def _give_back(cfg: dict, d: Path, planned: tuple | None = None) -> str:
     """One attempt back in run.json, under the worker's takeover lock, and only while no worker
     holds the stream and it is still failed with no retries left (the worker or a person may
-    have moved it on since the plan)."""
+    have moved it on since the plan), with the failure the plan was made for (planned: its
+    error and updated; a newer failure may not be a passing one)."""
     wc = cfg["worker"]
     with jsonstate.locked(d / ".run.lock"):
         if (d / ".run.lock").exists():
@@ -100,6 +101,8 @@ def _give_back(cfg: dict, d: Path) -> str:
         if run.get("status") != "failed" or run.get("key_rejected") or run.get("out_of_credits") \
                 or run.get("attempts", 0) < wc["max_attempts"]:
             raise ClipperError(f"{d.name}: no longer failed with no retries left; left alone")
+        if planned is not None and (run.get("error", ""), run.get("updated")) != planned:
+            raise ClipperError(f"{d.name}: it failed again since the plan, maybe for another reason; left alone")
         run["attempts"] = wc["max_attempts"] - 1
         run["checkup_retries"] = run.get("checkup_retries", 0) + 1
         jsonstate.write(d / "run.json", run)
@@ -130,7 +133,9 @@ def plan_retry(cfg: dict, f: dict, now: datetime) -> Plan | None:
         tz = ZoneInfo(cfg["schedule"]["timezone"])
         return Plan("retry", False, f"one more attempt after {after.astimezone(tz):%m-%d %H:%M} "
                                     f"(the error says {cause!r})")
-    return Plan("retry", True, f"one more attempt (the error says {cause!r})", lambda: _give_back(cfg, d))
+    planned = (error, run.get("updated"))
+    return Plan("retry", True, f"one more attempt (the error says {cause!r})",
+                lambda: _give_back(cfg, d, planned))
 
 
 # ---------- tmp: temp files a killed write left ----------
@@ -215,6 +220,47 @@ def ledger(cfg: dict) -> list[dict]:
     return jsonstate.read_or(ledger_path(cfg), {}).get("log", [])
 
 
+def _trim(log: list[dict], now: datetime) -> list[dict]:
+    """The ledger cut to KEEP entries, the oldest first, but never a repair made in the last
+    CAP_DAYS: the cap counts those, and a busy week of would-fixes mustn't reset it."""
+    over = len(log) - KEEP
+    if over <= 0:
+        return log
+    since = now - timedelta(days=CAP_DAYS)
+    out = []
+    for e in log:
+        if over > 0 and not (e.get("did") and (t := _when(e.get("at"))) and t >= since):
+            over -= 1
+            continue
+        out.append(e)
+    return out
+
+
+def _reserve(cfg: dict, entry: dict, cap: int, now: datetime) -> bool:
+    """Put a repair about to be made in the ledger, under its lock, if the finding's cap still
+    allows one: a run alongside (a hand --fix during serve's) sees it and can't go past the cap."""
+    path = ledger_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with jsonstate.update(path, {}) as data:
+        log = data.get("log", [])
+        if tries(log, entry["key"], now) >= cap:
+            return False
+        data["log"] = _trim(log + [entry], now)
+    return True
+
+
+def _settle(cfg: dict, reserved: dict, entry: dict) -> None:
+    """The reserved ledger entry, now with what the repair did."""
+    with jsonstate.update(ledger_path(cfg), {}) as data:
+        log = data.get("log", [])
+        i = next((i for i, e in enumerate(log) if e == reserved), None)
+        if i is None:
+            log.append(entry)
+        else:
+            log[i] = entry
+        data["log"] = log
+
+
 def tries(log: list[dict], key: str, now: datetime) -> int:
     """Repairs made (or tried) for this finding key in the last CAP_DAYS."""
     since = now - timedelta(days=CAP_DAYS)
@@ -246,7 +292,8 @@ def apply(cfg: dict, findings: list[dict], now: datetime, fix: bool = False) -> 
     cap = cfg["checkup"]["max_repairs"]
     log = ledger(cfg)
     at = now.isoformat(timespec="seconds")
-    new: list[dict] = []
+    new: list[dict] = []    # would-fixes, written together at the end
+    done: list[dict] = []   # repairs, each written as it is made (_reserve, _settle)
     for f in findings:
         try:
             plan = _plan(cfg, f, now)
@@ -269,18 +316,24 @@ def apply(cfg: dict, findings: list[dict], now: datetime, fix: bool = False) -> 
         elif not fix:
             rep.update(state="due", text=f"{plan.text} (serve's next checkup --fix)")
         else:
+            reserved = {"at": at, "key": f["key"], "kind": plan.kind, "did": True, "ok": False,
+                        "text": f"being repaired: {plan.text}"}
+            if not _reserve(cfg, reserved, cap, now):   # another run used the last try meanwhile
+                rep.update(state="capped", text=f"tried {cap} times in {CAP_DAYS} days ({plan.text}): it needs you")
+                continue
             try:
                 rep.update(state="done", text=plan.act())
             except Exception as e:  # noqa: BLE001  # reported, and the try still counts toward the cap
                 rep.update(state="failed", text=f"{type(e).__name__}: {e}")
-            new.append({"at": at, "key": f["key"], "kind": plan.kind, "did": True,
-                        "ok": rep["state"] == "done", "text": rep["text"]})
+            entry = {**reserved, "ok": rep["state"] == "done", "text": rep["text"]}
+            _settle(cfg, reserved, entry)
+            done.append(entry)
     if new:
         path = ledger_path(cfg)
         path.parent.mkdir(parents=True, exist_ok=True)
         with jsonstate.update(path, {}) as data:
-            data["log"] = (data.get("log", []) + new)[-KEEP:]
-    return new
+            data["log"] = _trim(data.get("log", []) + new, now)
+    return done + new
 
 
 def recent(cfg: dict, now: datetime, hours: float = 24) -> list[dict]:

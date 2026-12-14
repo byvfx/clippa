@@ -123,18 +123,18 @@ def check_disk(cfg: dict, now: datetime, days: int) -> dict:
 
 
 def check_backups(cfg: dict, now: datetime, days: int) -> dict:
-    """The newest file in [backup] folder (`clippa backup` writes there; relative: the config
-    file's folder)."""
+    """The newest backup zip in [backup] folder (`clippa backup` writes there; relative: the
+    config file's folder)."""
     from . import backup
 
     try:
         where = backup.folder(cfg)
     except ClipperError:
         return {"set_up": False}
-    # a .part is a backup that never finished
-    times = [p.stat().st_mtime for p in where.iterdir() if p.is_file() and p.suffix != ".part"] \
-        if where.is_dir() else []
-    return {"set_up": True, "age_days": round((now.timestamp() - max(times)) / 86400, 1) if times else None}
+    # the newest backup zip, as backup writes them: not a stray file or a lock left there
+    newest = backup.newest(cfg) if where.is_dir() else None
+    return {"set_up": True,
+            "age_days": round((now.timestamp() - newest.stat().st_mtime) / 86400, 1) if newest else None}
 
 
 def check_repo(cfg: dict, now: datetime, days: int) -> dict:
@@ -143,10 +143,14 @@ def check_repo(cfg: dict, now: datetime, days: int) -> dict:
     headers = {"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {token}"} if token else {})}
 
     def get(what: str) -> list[dict]:
-        r = requests.get(f"https://api.github.com/repos/{REPO}/{what}", headers=headers,
-                         params={"per_page": 100}, timeout=20)
-        r.raise_for_status()
-        return r.json()
+        out: list[dict] = []
+        url, params = f"https://api.github.com/repos/{REPO}/{what}", {"per_page": 100}
+        while url:   # every page: the Link header names the next one
+            r = requests.get(url, headers=headers, params=params, timeout=20)
+            r.raise_for_status()
+            out += r.json()
+            url, params = (getattr(r, "links", None) or {}).get("next", {}).get("url"), None
+        return out
 
     stale = cfg["audit"]["stale_pr_days"]
     prs = [{"number": p["number"], "title": p["title"], "days": (now - checkup._when(p["updated_at"])).days}

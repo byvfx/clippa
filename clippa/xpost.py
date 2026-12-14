@@ -28,8 +28,11 @@ does), so nothing goes twice. A run first claims the entry there under the sched
 max_per_24h. X doesn't wait for YouTube (a clip is worth most on X while the topic is
 hot); with [x] after_youtube it does, and asks YouTube that each Short is really public
 (an upload can stay private). --auto tries a failed post again up to MAX_TRIES times, and skips titles that say
-"host(s)". A post call that times out is recorded "unknown" and never retried: X may have
-created it, so check x.com by hand, then `clippa x --mark <key> posted[:url]|failed`.
+"host(s)". A post call that times out or loses its connection is recorded "unknown" and never
+retried: X may have created it, so check x.com by hand, then `clippa x --mark <key> posted[:url]|failed`
+(a weekly issue's post: `--mark weekly/<day> posted:<url>|failed`). A claim left "posting" by a
+run that died is tried again once it is CLAIM_S old, unless it had reached the post call (step
+"tweet"): that one is "unknown" too.
 Settings are the Short's show's ([shows.<key>.x]); the allowance is the account's.
 A failed post makes the command exit non-zero, so the bot DMs it.
 
@@ -239,20 +242,25 @@ def post_text(title: str, tags: list[str], limit: int, max_tags: int, credit: st
         tail = "\n".join(p for p in (" ".join(own + keep), credit) if p)
         return f"{head}\n\n{tail}".strip()
 
+    def cut(s: str, n: int) -> str:  # to n of X's weight (x_len), an ellipsis on the end
+        while s and x_len(s) > n - 1:
+            s = s[:-1]
+        return s.rstrip() + "…"
+
     text = join(title)
-    while len(text) > limit and own:
+    while x_len(text) > limit and own:
         own.pop()
         text = join(title)
-    while len(text) > limit:
-        room = limit - (len(join("")) + 2 if keep or credit else 0)
+    while x_len(text) > limit:
+        room = limit - (x_len(join("")) + 2 if keep or credit else 0)
         if room >= 20:
-            return join(title[:room - 1].rstrip() + "…")
+            return join(cut(title, room))
         if keep:  # the tail alone fills the post
             keep.pop()
         elif credit:
             credit = ""
         else:
-            return title[:limit - 1].rstrip() + "…"
+            return cut(title, limit)
         text = join(title)
     return text
 
@@ -306,6 +314,8 @@ def active(x: dict, now: datetime) -> datetime | None:
         return datetime.fromisoformat(x["posted_at"])
     if x.get("status") == "posting":
         at = datetime.fromisoformat(x["claimed_at"])
+        if x.get("step") == "tweet":   # it reached the post call: X may have the post, never retried
+            return at
         return at if (now - at).total_seconds() < CLAIM_S else None
     if x.get("status") == "unknown":  # a timed-out post: X may have it, so it keeps its place
         return datetime.fromisoformat(x["failed_at"])
@@ -361,7 +371,9 @@ def due(sched: dict, xc_for, now: datetime | None = None, aired=lambda e: None,
         xc, x = xc_for(e), x_of(e)
         if e["kind"] not in xc["kinds"]:
             return False
-        if x and not (x.get("status") == "failed" and x.get("tries", 1) < MAX_TRIES):
+        retry = ((x.get("status") == "failed" and x.get("tries", 1) < MAX_TRIES)
+                 or (x.get("status") == "posting" and active(x, now) is None))  # a run that died
+        if x and not retry:
             return False
         if not approved(e):
             return False
@@ -386,6 +398,8 @@ def mark(cfg: dict, key: str, status: str) -> None:
     status, _, url = status.partition(":")
     if status not in ("posted", "failed"):
         raise ClipperError("clippa x --mark KEY posted[:URL] or failed")
+    if key.startswith("weekly/"):
+        return mark_issue(cfg, key.removeprefix("weekly/"), status, url)
     sched = jsonstate.load(cfg["paths"]["schedule"])
     if not any(e["key"] == key for e in sched["entries"] + sched.get("unscheduled", [])):
         raise ClipperError(f"{key}: not in schedule.json (a full key, e.g. kick-1/v01_t20)")
@@ -394,6 +408,25 @@ def mark(cfg: dict, key: str, status: str) -> None:
            else {"status": "failed", "tries": 0, "error": "not on X (checked by hand)", "failed_at": now})
     rumble.save_platform(cfg, {key: rec}, "x")
     print(f"{key}: X record set to {status}")
+
+
+def mark_issue(cfg: dict, day: str, status: str, url: str) -> None:
+    """`clippa x --mark weekly/<day> posted:<url>|failed` after a hand check of a weekly post
+    that got no answer: posted (its link, for the replies that follow) or failed (not on X)."""
+    here = issue_folder(cfg, day)
+    with jsonstate.update(here / "x.json", {}) as rec:
+        lost = rec.get("unknown")
+        if not lost:
+            raise ClipperError(f"issue {here.name}: no post waiting for a hand check")
+        if status == "posted":
+            pid = re.search(r"/status/(\d+)", url)
+            if not pid:
+                raise ClipperError("posted needs the post's link: posted:https://x.com/<user>/status/<id>")
+            rec["posts"] = [*(rec.get("posts") or []),
+                            {"id": pid[1], "url": url, "text": lost.get("text", ""),
+                             "posted_at": lost.get("failed_at") or costs.now_iso(), "by_hand": True}]
+        del rec["unknown"]
+    print(f"issue {here.name}: post {lost.get('post')} set to {status}")
 
 
 def claim(cfg: dict, key: str) -> str:
@@ -408,14 +441,24 @@ def claim(cfg: dict, key: str) -> str:
         x = x_of(e)
         if x.get("status") == "posted":
             return f"already on X ({x['url']})"
-        if x.get("status") == "unknown":
-            return "a post call timed out: check x.com by hand, then clippa x --mark <key> posted|failed"
+        if lost(x, now):
+            return "a post call got no answer: check x.com by hand, then clippa x --mark <key> posted|failed"
         if active(x, now):
             return "being posted by another run"
         if used_last_24h(cfg, sched, now) >= cfg["x"]["max_per_24h"]:
             return f"not posted, {cfg['x']['max_per_24h']} posts in the last 24 h ([x] max_per_24h)"
-        e.setdefault("platforms", {})["x"] = {**x, "status": "posting", "claimed_at": now.isoformat(timespec="seconds")}
+        e.setdefault("platforms", {})["x"] = {**{k: v for k, v in x.items() if k != "step"}, "status": "posting",
+                                              "claimed_at": now.isoformat(timespec="seconds")}
     return ""
+
+
+def mark_step(cfg: dict, key: str, step: str, media_id: str) -> None:
+    """Note on this run's claim how far it got (the claim itself stays)."""
+    with jsonstate.update(cfg["paths"]["schedule"]) as sched:
+        for e in sched["entries"] + sched.get("unscheduled", []):
+            x = x_of(e)
+            if e["key"] == key and x.get("status") == "posting":
+                e["platforms"]["x"] = {**x, "step": step, "media_id": media_id}
 
 
 def post(cfg: dict, items: list[str], stream: str | None = None, dry_run: bool = False) -> None:
@@ -447,7 +490,9 @@ def post(cfg: dict, items: list[str], stream: str | None = None, dry_run: bool =
             print(f"  {e['key']}: would post {video.name} ({video.stat().st_size / MB:.0f} MB, "
                   f"{media.duration(video):.0f} s)\n    text: {text!r}")
             continue
-        why = claim(cfg, e["key"])
+        # review.json read again now, not as it was when this run picked the item: a reject
+        # or a Hold may have come in while earlier items uploaded
+        why = "no longer approved in Kitsu, or on hold" if not approved_of(cfg)(e) else claim(cfg, e["key"])
         if why:
             print(f"  {e['key']}: {why}")
             continue
@@ -455,15 +500,19 @@ def post(cfg: dict, items: list[str], stream: str | None = None, dry_run: bool =
         try:
             sendable = fit(video, paths["streams"] / e["stream"], xc["max_height"])
             mid = upload_video(paths, sendable)
+            # From here X may create the post: a run that dies before the answer is written
+            # leaves a claim at this step, which is never retried (lost), only checked by hand.
+            mark_step(cfg, e["key"], "tweet", mid)
             try:
                 pid = call(paths, "POST", "/tweets", json={"text": text, "media": {"media_ids": [mid]}})["data"]["id"]
-            except requests.Timeout as ex:
-                # X may well have created the post before the answer was lost: never retried
-                # (that posted and billed a Short twice); `clippa x` lists it for a hand check.
-                rumble.save_platform(cfg, {e["key"]: {"status": "unknown", "error": f"timed out: {ex}"[:300],
+            except requests.RequestException as ex:
+                # A timeout or a dropped connection: X may well have created the post before the
+                # answer was lost, so never retried (that posted and billed a Short twice);
+                # `clippa x` lists it for a hand check.
+                rumble.save_platform(cfg, {e["key"]: {"status": "unknown", "error": f"no answer: {ex}"[:300],
                                                       "text": text, "media_id": mid, "failed_at": costs.now_iso()}}, "x")
-                print(f"  {e['key']}: UNKNOWN: the post call timed out; check x.com by hand (not retried)")
-                failed.append(f"{e['key']}: timed out, check x.com")
+                print(f"  {e['key']}: UNKNOWN: the post call got no answer; check x.com by hand (not retried)")
+                failed.append(f"{e['key']}: no answer, check x.com")
                 continue
         except (ClipperError, requests.RequestException, subprocess.CalledProcessError) as ex:
             rumble.save_platform(cfg, {e["key"]: {"status": "failed", "error": str(ex)[:300], "text": text,
@@ -577,7 +626,11 @@ def post_issue(cfg: dict, day: str | None = None, dry_run: bool = False) -> None
     pages = issue_pages(here)
     mask = Bleeper(cfg["bleep"]).mask
     thread = [(mask(t), g) for t, g in issue_thread(issue, pages, xc["max_chars"])]
-    done = jsonstate.read(here / "x.json", {}).get("posts") or []
+    rec = jsonstate.read(here / "x.json", {})
+    done = rec.get("posts") or []
+    if rec.get("unknown"):
+        raise ClipperError(f"issue {here.name}: post {rec['unknown'].get('post')} got no answer from X; "
+                           f"check x.com, then clippa x --mark weekly/{here.name} posted:<url> or failed")
     print(f"issue {int(issue.get('issue') or 0):02d} ({here.name}): {len(thread)} posts, {len(pages)} pages")
     if len(done) >= len(thread):
         print(f"  already on X: {done[0]['url']}")
@@ -605,7 +658,14 @@ def post_issue(cfg: dict, day: str | None = None, dry_run: bool = False) -> None
                 body["reply"] = {"in_reply_to_tweet_id": done[-1]["id"]}
             try:
                 pid = call(paths, "POST", "/tweets", json=body)["data"]["id"]
-            except (ClipperError, requests.RequestException) as ex:
+            except requests.RequestException as ex:
+                # no answer: X may have the post, and a rerun would post it again
+                with jsonstate.update(here / "x.json", {}) as rec:
+                    rec["unknown"] = {"post": i + 1, "text": text, "error": str(ex)[:300],
+                                      "failed_at": costs.now_iso()}
+                raise ClipperError(f"X post {i + 1} of issue {here.name} got no answer: {ex}; check x.com, "
+                                   f"then clippa x --mark weekly/{here.name} posted:<url> or failed") from ex
+            except ClipperError as ex:
                 raise ClipperError(f"X post {i + 1} of issue {here.name} failed: {ex}; "
                                    "run it again to carry on") from ex
             done.append({"id": pid, "url": f"https://x.com/{user}/status/{pid}", "text": text,
@@ -659,6 +719,18 @@ def auto(cfg: dict, dry_run: bool = False) -> None:
         post(cfg, picked, dry_run=dry_run)
 
 
+def lost(x: dict, now: datetime | None = None) -> bool:
+    """X may have this post and nobody knows: a post call with no answer ("unknown"), or a run
+    that died in the post call (a claim at step "tweet" older than CLAIM_S). Never retried:
+    check x.com, then `clippa x --mark`."""
+    if x.get("status") == "unknown":
+        return True
+    if x.get("status") == "posting" and x.get("step") == "tweet":
+        at = datetime.fromisoformat(x["claimed_at"])
+        return ((now or datetime.now(UTC)) - at).total_seconds() >= CLAIM_S
+    return False
+
+
 def status(cfg: dict, stream: str | None = None) -> None:
     sched = rumble.load_schedule(cfg)
     rows = [e for e in sched["entries"] + sched.get("unscheduled", [])
@@ -666,7 +738,9 @@ def status(cfg: dict, stream: str | None = None) -> None:
     for e in rows:
         x = x_of(e)
         when = (x.get("posted_at") or x.get("failed_at") or "")[:16]
-        print(f"  {when}  {x['status']:<6} {e['key']:<34} {x.get('url') or x.get('error', '')[:80]}")
+        shown = "unknown" if lost(x) else x["status"]
+        why = x.get("url") or x.get("error", "")[:80] or ("the run died in the post call: check x.com" if lost(x) else "")
+        print(f"  {when}  {shown:<6} {e['key']:<34} {why}")
     print(f"{len(rows)} on X; {used_last_24h(cfg, sched)} posted in the last 24 h (max {cfg['x']['max_per_24h']})")
     if not stream:
         n = len(due(sched, xc_of(cfg), aired=aired_of(cfg), approved=approved_of(cfg)))

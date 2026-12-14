@@ -113,6 +113,8 @@ def refresh_stream(cfg: dict, sdir: Path, api: notify.Rest | None = None,
             log.warning("could not refresh %s card: %s", row["short"], e)
             if "Unknown Message" in str(e) or " 404 " in str(e):
                 seen[mid] = sig  # gone for good; stop trying
+                if new_thumb:    # the thumbnail too, or new_thumb stays true and it's tried every pass
+                    seen[f"{mid}/thumb"] = row["thumb_mtime"]
             continue
         seen[mid] = sig
         edited += 1

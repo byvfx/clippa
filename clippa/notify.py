@@ -509,7 +509,13 @@ def discord_preview(r: dict, dc: dict) -> tuple[Path, bool]:
         video = budget_kbit / span - audio
     video = min(video, dc["max_video_kbps"])
     excerpt = span < duration - 1
-    if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime and dst.stat().st_size <= limit:
+    side = dst.with_suffix(".span")   # how much of it the cached preview holds: settings change
+    try:
+        same_span = side.read_text(encoding="utf-8").strip() == f"{span:.2f}"
+    except OSError:
+        same_span = False
+    if (same_span and dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime
+            and dst.stat().st_size <= limit):
         return dst, excerpt
     tmp = dst.with_name(dst.stem + ".tmp.mp4")
     media.drop_output_link(tmp, dst.parent.name)
@@ -524,6 +530,7 @@ def discord_preview(r: dict, dc: dict) -> tuple[Path, bool]:
                         "-movflags", "+faststart", str(tmp)], check=True)
         if tmp.stat().st_size <= limit:
             tmp.replace(dst)
+            side.write_text(f"{span:.2f}", encoding="utf-8")
             return dst, excerpt
         video *= 0.8
     raise ClipperError(f"{r['key']}: preview still over {dc['max_upload_mb']} MB")
@@ -555,6 +562,31 @@ def save_state(dpath: Path, dstate: dict, key: str | None = None) -> None:
             fresh["starter"] = dstate["starter"]
 
 
+POSTING_S = 900   # a card claim older than this was left by a run that died mid-upload
+
+
+def claim_card(dpath: Path, key: str, revision, force: bool) -> dict | None:
+    """Take card `key` (this revision) for this run, under discord.json's lock. None when taken;
+    else the card as recorded or being posted by another run, which this one leaves alone."""
+    now = time.time()
+    with jsonstate.update(dpath, {}) as fresh:
+        done = (fresh.get("messages") or {}).get(key) or {}
+        if done.get("revision") == revision and not force:
+            return done
+        going = (fresh.get("posting") or {}).get(key) or {}
+        if going.get("revision") == revision and now - going.get("at", 0) < POSTING_S:
+            return done   # {} while it posts: nothing to record here
+        fresh.setdefault("posting", {})[key] = {"revision": revision, "at": now}
+    return None
+
+
+def unclaim_card(dpath: Path, key: str) -> None:
+    with jsonstate.update(dpath, {}) as fresh:
+        (fresh.get("posting") or {}).pop(key, None)
+        if "posting" in fresh and not fresh["posting"]:
+            del fresh["posting"]
+
+
 def stream_thread(api: Rest, cfg: dict, sdir: Path, dstate: dict, rows: list[dict]) -> tuple[str, dict | None]:
     """The stream's review thread, made on the first post, and Discord's channel object for it
     when it was there already (None for a new one: old_thread reads it). Its starter says how
@@ -572,7 +604,7 @@ def stream_thread(api: Rest, cfg: dict, sdir: Path, dstate: dict, rows: list[dic
     if dstate.get("thread_id") and dstate.get("channel_id") == channel_id:
         try:
             thread = api("GET", f"/channels/{dstate['thread_id']}")
-        except ClipperError:
+        except Missing:
             pass  # deleted: make a new one
         else:
             refresh_starter(api, dstate, embed)
@@ -690,10 +722,10 @@ def open_thread(api: Rest, channel_id: str, name: str, header: dict) -> tuple[st
 
 
 def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = False,
-         note: str = "", undo: bool = False) -> int:
+         note: str = "", undo: bool = False, cards: bool = True) -> int:
     """Post (or repost, for a new Kitsu revision) review cards for a stream's items.
     keys: item keys or their short names (c01, s02). undo: the card is for a retake, and has
-    its Undo button (#306)."""
+    its Undo button (#306). cards=False posts only the re-split notices."""
     cfg = for_stream(cfg, sdir)
     from . import actions, review
 
@@ -708,13 +740,16 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
     if not rows and not notices:
         print("nothing published to Kitsu for this stream yet")
         return 0
+    if not cards and not notices:
+        return 0
     want = set(keys or [])
-    todo = [r for r in rows if not want or r["key"] in want or r["key"].split("_")[0] in want]
+    todo = [r for r in rows if cards and (not want or r["key"] in want or r["key"].split("_")[0] in want)]
     api = Rest(cfg)
     dpath = sdir / "discord.json"
-    dstate = jsonstate.read(dpath, {})
-    thread_id, thread = stream_thread(api, cfg, sdir, dstate, rows)
-    save_state(dpath, dstate)
+    with jsonstate.locked(dpath):   # two first posts at once (the worker, a retake) make one thread
+        dstate = jsonstate.read(dpath, {})
+        thread_id, thread = stream_thread(api, cfg, sdir, dstate, rows)
+        save_state(dpath, dstate)
     posted, first, shorts = 0, "", []
     for r in todo:
         prev = dstate["messages"].get(r["key"])
@@ -731,13 +766,26 @@ def post(sdir: Path, cfg: dict, keys: list[str] | None = None, force: bool = Fal
         if note:
             content = note + (f"\n{content}" if content else "")
         files = [file] + ([r["thumbnail"]] if r["thumbnail"] else [])
-        msg = api("POST", f"/channels/{thread_id}/messages",
-                  {"content": content, "embeds": [embed], "components": components,
-                   "attachments": [{"id": i, "filename": f.name} for i, f in enumerate(files)]},
-                  files=files)
+        # Another post of this revision (the worker and a retake at once) may have gone first, or
+        # be going: claimed under the lock, posted outside it (an upload can take minutes, longer
+        # than others may wait for discord.json), recorded under it again.
+        done = claim_card(dpath, r["key"], r["revision"], force)
+        if done is not None:
+            if done:
+                dstate["messages"][r["key"]] = done
+            continue
+        try:
+            msg = api("POST", f"/channels/{thread_id}/messages",
+                      {"content": content, "embeds": [embed], "components": components,
+                       "attachments": [{"id": i, "filename": f.name} for i, f in enumerate(files)]},
+                      files=files)
+        except BaseException:
+            unclaim_card(dpath, r["key"])
+            raise
         dstate["messages"][r["key"]] = {"id": msg["id"], "revision": r["revision"],
                                         "thumb": r["thumb_mtime"]}
         save_state(dpath, dstate, r["key"])
+        unclaim_card(dpath, r["key"])
         posted += 1
         first, shorts = first or msg["id"], [*shorts, r["short"]]
         print(f"discord {r['short']}: {file.stat().st_size / 1e6:.1f} MB"
@@ -864,9 +912,18 @@ def publish_and_post(stream_dir: Path, cfg: dict, force: bool = False, only: lis
                 review_auto.run(cfg, stream=stream_dir.name)
             except Exception as e:  # noqa: BLE001  # serve's next pass tries again
                 print(f"auto-approve: {type(e).__name__}: {e}")
-    if post_cards and published and cfg["discord"]["enabled"]:
-        post(stream_dir, cfg, keys=published)
+    if post_cards and cfg["discord"]["enabled"]:
+        if published:
+            post(stream_dir, cfg, keys=published)
+        elif resplit_flagged(stream_dir):     # nothing new, but a re-split notice may still be owed
+            post(stream_dir, cfg, cards=False)
     return published
+
+
+def resplit_flagged(sdir: Path) -> bool:
+    """Whether any segment is flagged for a re-split: the cheap check before post() asks Kitsu."""
+    data = jsonstate.read_or(sdir / "segments.json", {}) or {}
+    return any(s.get("resplit") for s in data.get("segments") or [])
 
 
 def post_issue(cfg: dict, day: str | None = None) -> int:
