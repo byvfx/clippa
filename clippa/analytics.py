@@ -147,6 +147,9 @@ def run(cfg: dict, sign_in: bool = False) -> dict:
         with jsonstate.update(p, {}) as cur:
             for vid, rec in data.items():
                 cur[vid] = {**(cur.get(vid) or {}), **rec}
+                for k in CLEARED:   # cleared by this run (listed again, a 7-day number came in)
+                    if k not in rec:
+                        cur[vid].pop(k, None)
         data = cur
     d7 = sum(1 for r in data.values() if r.get("d7"))
     print(f"{len(data)} videos in {p.name} ({d7} with 7-day numbers"
@@ -169,6 +172,9 @@ def short(e: Exception) -> str:
     if isinstance(e, HttpError):
         return f"HttpError {e.resp.status} {getattr(e, 'reason', '') or ''}".strip()
     return f"{type(e).__name__}: {str(e)[:160]}"
+
+
+CLEARED = ("missing", "d7_errors")   # keys a run removes: a merge must not bring them back
 
 
 def refresh_counts(cfg: dict, data: dict, by_id: dict, yt, now: datetime) -> None:
