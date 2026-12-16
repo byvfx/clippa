@@ -12,6 +12,8 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-15: `clippa claims todo` and the daily digest count a video YouTube blocks nearly everywhere
+  (`MOSTLY_GLOBAL_BLOCK`) as blocked, and leave out videos deleted on YouTube.
 - 12-13: A full code audit (OpenRouter, GPT-6.3 Astra; report in `reports/astra-audit-2026-12-13/`)
   found about 400 bugs. The real ones are fixed here, among them:
   - **Uploads:**

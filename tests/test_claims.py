@@ -262,6 +262,29 @@ def test_the_same_match_twice_keeps_its_worst_policy(cfg, tmp_path):
         assert row["blocked"] and len(row["claims"]) == 1
 
 
+def test_a_block_nearly_everywhere_is_a_block(cfg, tmp_path):
+    nearly = {**FREE_BIRD, "policy": "MOSTLY_GLOBAL_BLOCK"}
+    claims.import_file(cfg, studio_file(tmp_path, [
+        {"video_id": "vidA", "claims": [nearly], "err": None},
+        {"video_id": "vidB", "claims": [{**KASHMIR, "policy": "SOME_NEW_BLOCK"}], "err": None},
+        {"video_id": "vidC", "claims": [HELLRAISER, {**HELLRAISER, "start": 5, "policy": "NEW"}], "err": None}]))
+    rows = claims.todo(cfg)
+    assert [(r["video_id"], r["blocked"]) for r in rows] == [("vidA", True), ("vidB", True), ("vidC", False)]
+    assert claims.digest_lines(cfg, datetime.now(UTC)) == ["Uploads still claimed: 3 (2 blocked): clippa claims todo"]
+    # One match listed twice keeps the worse block, whichever comes first.
+    for pair in ([nearly, {**nearly, "policy": "BLOCK"}], [{**nearly, "policy": "BLOCK"}, nearly]):
+        claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidA", "claims": pair, "err": None}]))
+        assert claims.todo(cfg)[0]["claims"][0]["policy"] == "MOSTLY_GLOBAL_BLOCK"
+
+
+def test_a_deleted_video_leaves_the_list_and_keeps_its_record(cfg, tmp_path):
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [KASHMIR], "err": None}]))
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [], "err": claims.DELETED}], "b.json"))
+    assert claims.todo(cfg) == [] and claims.digest_lines(cfg, datetime.now(UTC)) == []
+    [c] = jsonstate.load(claims.store_path(cfg))["videos"]["vidB"]["claims"]
+    assert "released_at" not in c
+
+
 def test_json_fields_are_trimmed(cfg, tmp_path):
     claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB ", "claims": [
         {**KASHMIR, "type": " AUDIO ", "policy": "BLOCK\n"}], "err": None}]))
