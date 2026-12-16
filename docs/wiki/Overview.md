@@ -10,15 +10,17 @@
 The tour of what Clippa is, why it is built the way it is, and what it has done so far. It is the
 wiki edition of the [case study page](https://byvfx.github.io/clippa/), which has the same
 content with a timeline and figures that a wiki can't draw. Each section links to the page that
-has the detail. Figures are as of 14 November 2026, from the project's own upload, cost and test
-logs; they go stale, and the case study page is the one that gets re-measured.
+has the detail. The figures in the table are as of 16 December 2026 (the cost is from 14 November),
+from the project's own upload, cost and test logs; the picture above and the case study page still
+show 14 November's.
 
 | | |
 |---|---|
-| **390** | videos uploaded to YouTube since mid-October: 253 segments, 122 Shorts, 11 compilations, 4 clips |
+| **768** | videos published on YouTube since mid-October: 524 segments, 229 Shorts, 11 compilations, 4 clips (17 more are uploaded and scheduled) |
+| **3,306 h** | of audio transcribed: 471 h from 81 streams and pre-shows, 2,835 h from two video archives |
+| **2,732 h** | of that in one archive indexed for full-text search |
 | **~$3.50** | for a full run on an 8-hour stream, transcription included (median of 27 streams) |
-| **2,732 h** | of a video archive transcribed and indexed for full-text search |
-| **975** | offline tests, run with lint in CI on Linux and Windows on every push |
+| **2,636** | offline tests, run with lint in CI on Linux and Windows on every push |
 
 ## The problem
 

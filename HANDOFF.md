@@ -21,7 +21,8 @@ Project memory (`~/.claude/projects/C--clipper/memory/`, MEMORY.md first) holds 
 - Case study (11-11): https://byvfx.github.io/clippa/ (`clippa/index.html` in byvfx/byvfx.github.io), from the private artifact "Clippa
   Overview" (https://claude.ai/artifact/HTF3noAawBG1M1JNYsLAMS): edit that, splice `<div class="figures">` to `<footer` into the
   site page, and carry the text to the wiki's `Overview.md` too. No show names on the page; its documentary case study names no
-  subject, channel or title. The figures (347 videos, 799 tests) are dated 11-13; the 11-11 log has the re-render recipe.
+  subject, channel or title. The page's and README hero's figures (390 videos, 975 tests) are dated 11-14; `Overview.md`'s table is 12-16 (768 published,
+  3,306 h). The 11-11 log has the re-render recipe, the 12-16 log how the hours are counted.
   Docs site (11-23, live at https://byvfx.github.io/clippa-docs/): MkDocs Material from `docs/wiki/`
   (`mkdocs.yml`), published from `byvfx/clippa-docs`. The GitHub wiki mirrors the same pages. Home has a
   note under the banner, and the sidebar and footer link to the site. A `<!-- wiki-only -->` block is
