@@ -18,7 +18,9 @@ and package are `clippa` now (`clipper` still works), while the config files (`c
 `CLIPPER_*` settings and containers keep the old name until the rename's deploy step.
 
 **[How it works, what it costs and why it's built this way](https://byvfx.github.io/clippa/)**:
-the full breakdown (the figures above are as of 14 November 2026).
+the full breakdown (the figures above are as of 14 November 2026). By 16 December 2026 it was 768
+videos published and 3,306 hours of audio transcribed
+([how that splits](https://byvfx.github.io/clippa-docs/overview/)).
 
 ```
 fetch / record -> signals -> transcribe -> score -> segments -> faces -> cut -> meta -> thumbs -> shorts
