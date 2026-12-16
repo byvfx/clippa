@@ -278,9 +278,13 @@ def test_a_block_nearly_everywhere_is_a_block(cfg, tmp_path):
 
 
 def test_a_deleted_video_leaves_the_list_and_keeps_its_record(cfg, tmp_path):
-    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [KASHMIR], "err": None}]))
-    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [], "err": claims.DELETED}], "b.json"))
-    assert claims.todo(cfg) == [] and claims.digest_lines(cfg, datetime.now(UTC)) == []
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidC", "claims": [], "err": None}]))  # baseline
+    claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [KASHMIR], "err": None}], "b.json"))
+    assert len(claims.digest_lines(cfg, datetime.now(UTC))) == 3
+    # Deleted, and still deleted when Studio later doesn't return the video at all.
+    for err in (claims.DELETED, "not found in Studio"):
+        claims.import_file(cfg, studio_file(tmp_path, [{"video_id": "vidB", "claims": [], "err": err}], "c.json"))
+        assert claims.todo(cfg) == [] and claims.digest_lines(cfg, datetime.now(UTC)) == []
     [c] = jsonstate.load(claims.store_path(cfg))["videos"]["vidB"]["claims"]
     assert "released_at" not in c
 

@@ -75,7 +75,8 @@ as a file (#396):
 - `clippa claims todo` lists the uploads still claimed, the ones blocked in some country first
   (policy `BLOCK`, or `MOSTLY_GLOBAL_BLOCK`: nearly everywhere), each claim with its time in the
   video, song or clip, policy, and the video's Studio copyright page. A video deleted on YouTube
-  (`err` `VIDEO_STATUS_DELETED`) is left out; its record stays. `--kind music` or `--kind clip`; `--json`. The chat has it as the `claims` read.
+  (`err` `VIDEO_STATUS_DELETED`) is left out, here and in the digest; its record stays.
+  `--kind music` or `--kind clip`; `--json`. The chat has it as the `claims` read.
 - The daily digest lists claims first seen (or back after a release) in the last day, and how
   many uploads are still claimed. The first import is the baseline: its claims were there
   already, so the digest doesn't list them as new.

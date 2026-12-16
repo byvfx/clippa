@@ -184,7 +184,8 @@ def merge(store: dict, videos: list[dict], index: dict[str, dict], at: str) -> d
             res["unknown"].append(vid)
         res["videos"] += 1
         if v["err"]:  # Studio couldn't read it (a 404: deleted or private): its claims stand
-            rec["err"], rec["err_at"] = str(v["err"]), at
+            if rec.get("err") != DELETED:   # for good: Studio later says "not found" of the same video
+                rec["err"], rec["err_at"] = str(v["err"]), at
             res["errors"].append((vid, str(v["err"])))
             continue
         rec.pop("err", None)
@@ -317,6 +318,8 @@ def new_since(cfg: dict, since: datetime, store: dict | None = None) -> list[tup
     store = _store(cfg) if store is None else store
     out = []
     for vid, rec in (store.get("videos") or {}).items():
+        if rec.get("err") == DELETED:   # todo() leaves it out too
+            continue
         for c in rec.get("claims", []):
             if c.get("released_at"):   # gone again already: not news, and not in "still claimed"
                 continue
