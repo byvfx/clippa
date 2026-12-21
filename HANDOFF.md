@@ -189,6 +189,12 @@ the callback's OSError), so don't chase it again.
   unattended. Clone `~/clipper`; `CLIPPER_CONFIG=/Volumes/docker/clipper/clipper.toml` and
   `CLIPPER_LOCAL_CONFIG=~/clipper/clipper.local.toml` in `~/.zshrc` (mount the share in Finder first); ssh
   alias `nas` (user **`Brandon`**, capital B). `doctor --role control` clean; Homebrew ffmpeg has no libass.
+- **Christmas pause (user, 12-21):** no show recorded the week of 12-21; the recorder container is **stopped**
+  (every `[record] channels` entry is `enabled = false`, and with none enabled it crash-loops on "no channels", so
+  stop it rather than restart it). Backfill loosened to push the backlog: `backfill_min_short = 5`,
+  `backfill_min_segment = 3`, `backfill_max_age_days = 0` (dry run: 130 segments, 60 Shorts through 01-04).
+  To resume: enable the next show (Kino), drop those three keys (defaults 6/4/45), restart serve, then
+  `bash deploy/record/deploy.sh` or `clippa services restart recorder`. Backup `backups/clipper.toml.before_christmas_pause_2026-12-21`.
 - **Weekly rotation (user, 12-01):** one show recorded a week, Monday start, Kino → Chud → Channel 404, repeating
   (Kino 11-30, Chud 12-07, 404 12-14, Kino 12-21). Switched by hand on Sunday evening PT (Chud goes live ~00:00 PT): back
   up `clipper.toml`, set `[record] channels`, then the user runs `bash deploy/record/deploy.sh` (the recorder reads its
