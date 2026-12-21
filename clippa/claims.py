@@ -34,7 +34,8 @@ from .timefmt import clock, now_iso
 
 STUDIO = "https://studio.youtube.com/video/{}/copyright"
 TYPES = {"AUDIO": "music", "AUDIOVISUAL": "clip", "VISUAL": "clip"}  # Studio's match types
-POLICIES = ("BLOCK", "MONETIZE", "TRACK")                             # Studio's, worst first
+POLICIES = ("MOSTLY_GLOBAL_BLOCK", "BLOCK", "MONETIZE", "TRACK")      # Studio's, worst first
+DELETED = "VIDEO_STATUS_DELETED"   # Studio's status for a video that is gone, not just unread (a 404)
 CSV_FIELDS = ("video_id", "type", "title", "artist", "label", "start", "dur", "policy")
 
 
@@ -74,9 +75,16 @@ def _secs(value, what: str) -> float:
     return float(sum(p * 60 ** i for i, p in enumerate(reversed(parts))))
 
 
+def is_block(policy: str) -> bool:
+    """Blocked somewhere. By the word, so a kind of block Studio names later still counts as one."""
+    return "BLOCK" in policy
+
+
 def _policy_rank(policy: str) -> int:
-    """BLOCK first; a policy Studio names that isn't known, after the known ones."""
-    return POLICIES.index(policy) if policy in POLICIES else len(POLICIES)
+    """Blocks first; an unknown block ranks as a BLOCK, any other unknown policy after the known ones."""
+    if policy in POLICIES:
+        return POLICIES.index(policy)
+    return POLICIES.index("BLOCK") if is_block(policy) else len(POLICIES)
 
 
 def _claim(raw: dict, what: str) -> dict:
@@ -176,7 +184,8 @@ def merge(store: dict, videos: list[dict], index: dict[str, dict], at: str) -> d
             res["unknown"].append(vid)
         res["videos"] += 1
         if v["err"]:  # Studio couldn't read it (a 404: deleted or private): its claims stand
-            rec["err"], rec["err_at"] = str(v["err"]), at
+            if rec.get("err") != DELETED:   # for good: Studio later says "not found" of the same video
+                rec["err"], rec["err_at"] = str(v["err"]), at
             res["errors"].append((vid, str(v["err"])))
             continue
         rec.pop("err", None)
@@ -258,19 +267,22 @@ def describe(c: dict) -> str:
 
 
 def todo(cfg: dict, which: str = "", store: dict | None = None) -> list[dict]:
-    """Uploads still claimed: blocked first, then by claims, then by video. which: music | clip;
-    store: claims.json already read (the digest reads it once for both its lists)."""
+    """Uploads still claimed: blocked first, then by claims, then by video. A deleted video isn't
+    listed (nothing left to fix), though its record stays. which: music | clip; store: claims.json
+    already read (the digest reads it once for both its lists)."""
     store = _store(cfg) if store is None else store
     out = []
     for vid, rec in (store.get("videos") or {}).items():
+        if rec.get("err") == DELETED:
+            continue
         live = [c for c in rec.get("claims", []) if not c.get("released_at")
                 and (not which or kind(c) == which)]
         if not live:
             continue
         live.sort(key=lambda c: c["start"])
-        worst = min(_policy_rank(c.get("policy") or "") for c in live)
         out.append({"video_id": vid, "key": rec.get("key"), "kind": rec.get("kind"),
-                    "title": rec.get("title", ""), "blocked": worst == 0, "claims": live,
+                    "title": rec.get("title", ""), "claims": live,
+                    "blocked": any(is_block(c.get("policy") or "") for c in live),
                     "studio": STUDIO.format(vid), "checked_at": rec.get("checked_at")})
     out.sort(key=lambda r: (not r["blocked"], -len(r["claims"]), r["key"] or r["video_id"]))
     return out
@@ -306,6 +318,8 @@ def new_since(cfg: dict, since: datetime, store: dict | None = None) -> list[tup
     store = _store(cfg) if store is None else store
     out = []
     for vid, rec in (store.get("videos") or {}).items():
+        if rec.get("err") == DELETED:   # todo() leaves it out too
+            continue
         for c in rec.get("claims", []):
             if c.get("released_at"):   # gone again already: not news, and not in "still claimed"
                 continue
