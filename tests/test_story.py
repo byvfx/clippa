@@ -98,6 +98,8 @@ def test_a_kick_finding_is_an_item_when_it_can_be_downloaded():
     assert (old["id"], old["m3u8"]) == ("kick-7", "https://stream/y.m3u8")
     assert story.as_item(f) is None  # a web page about it: neither
     assert story.as_item({**f, "m3u8": ""}) is None
+    # one Kick won't let us download is a lead to read about, never an item to pay a slot for
+    assert story.as_item({**f, "channel_id": 77, "subscriber_only": True}) is None
 
 
 def test_triage_keeps_to_the_limits():
@@ -215,6 +217,17 @@ def test_given_urls(cfg):
     assert (it["id"], it["source"], it["key"]) == ("yt-aaaaaaaaaaa", "youtube", "yt:aaaaaaaaaaa")
     with pytest.raises(ClipperError, match="not a YouTube"):
         story.given_item(cfg, "https://rumble.com/v123-jer.html")
+
+
+def test_a_subscriber_only_kick_vod_given_by_hand_is_refused_at_once(cfg, monkeypatch):
+    """`story add` fails on a url it can't ingest when it is given, not at the ingest it would stop."""
+    from clippa import kick
+
+    url = "https://kick.com/don/videos/" + "2" * 36
+    monkeypatch.setattr(kick, "list_videos", lambda ch, cfg: [
+        {"id": "kick-7", "source": "kick", "url": url, "channel_id": 77, "subscriber_only": True}])
+    with pytest.raises(ClipperError, match="subscriber-only"):
+        story.given_item(cfg, url)
 
 
 def test_a_failed_download_stops_before_the_dossier(cfg, monkeypatch):

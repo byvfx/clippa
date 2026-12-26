@@ -130,7 +130,8 @@ def fake_kick(monkeypatch, status="public", address=MASTER):
     answers = {
         "https://kick.com/api/v2/channels/kino/videos": [
             {"id": 5, "channel_id": 77, "start_time": "2026-12-20 01:28:15", "duration": 3600000,
-             "session_title": "t", "source": "", "video": {"uuid": V2_UUID}}],
+             "session_title": "t", "source": "",
+             "video": {"uuid": V2_UUID, "status": "subscriber_only" if status == "sub_only" else "public"}}],
         WEB_VIDEOS: {"data": [newer, vod], "message": "Success"},
         f"{WEB_VIDEOS}/{newer['id']}": {"data": {**newer, "recording_url": "https://stream.kick.com/newer.m3u8"}},
         f"{WEB_VIDEOS}/{WEB_ID}": {"data": {**detail, "recording_url": address} if address else detail},
@@ -1812,3 +1813,22 @@ def test_a_channels_videos_carry_what_their_address_is_looked_up_by(defaults, mo
     [it] = kick.list_videos("kino", defaults)
     assert (it["id"], it["channel_id"], it["started_at"], it["url"]) == ("kick-5", 77, STARTED, VOD)
     assert "m3u8" not in it
+    assert "subscriber_only" not in it
+
+
+def test_a_subscriber_only_vod_is_marked_in_a_channels_videos(defaults, monkeypatch):
+    """It can't be downloaded, and a story has to know that before it picks the VOD."""
+    fake_kick(monkeypatch, "sub_only", None)
+    [it] = kick.list_videos("kino", defaults)
+    assert it["subscriber_only"] is True
+
+
+def test_a_row_with_no_start_time_doesnt_hide_the_vods_after_it(defaults, monkeypatch):
+    """The v2 list has had rows with no start_time; one here must not fail every fetch on the channel."""
+    asked = fake_kick(monkeypatch)
+    get = kick._get
+    monkeypatch.setattr(kick, "_get", lambda url, ua, limiter=None: (
+        {"data": [{"id": "x", "start_time": None, "status": "public"}, *get(url, ua)["data"]]}
+        if url == WEB_VIDEOS else get(url, ua)))
+    assert kick.vod_address("kick-5", 77, STARTED, defaults) == MASTER
+    assert asked[-1] == f"{WEB_VIDEOS}/{WEB_ID}"
