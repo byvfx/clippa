@@ -108,6 +108,43 @@ def temps(tmp_path: Path):
     return sorted(tmp_path.glob(".timeline-*.part"))
 
 
+STARTED = "2026-12-20T01:28:15+00:00"  # as kick.resolve writes it
+V2_UUID = "3c2f8b0e-5d1a-4c7e-9b60-7f1e2a3b4c5d"  # the v2 list's, a v4: not the web API's id
+WEB_ID = "019b3937-6f98-7a10-8c2d-5e4f60718293"
+VOD = f"https://kick.com/kino/videos/{V2_UUID}"
+MASTER = "https://stream.kick.com/abc/media/hls/master.m3u8"
+WEB_VIDEOS = "https://web.kick.com/api/v1/channels/77/videos"
+
+
+def fake_kick(monkeypatch, status="public", address=MASTER):
+    """Kick as `kick._get` meets it: the v2 list, where every `source` is empty, and the web API's
+    list and detail for the same VOD (`address` None: a detail with no recording_url), listed after
+    a newer VOD with an address of its own. Any other url is a KeyError. Returns the urls asked."""
+    def row(vid, start, status):
+        return {"id": vid, "start_time": start, "status": status, "duration": 3600, "title": "t",
+                "recording_url": ""}
+
+    newer = row("019b4e00-0000-7000-8000-000000000000", "2026-12-24T01:28:15Z", "public")
+    vod = row(WEB_ID, "2026-12-20T01:28:15Z", status)
+    detail = {k: v for k, v in vod.items() if k != "recording_url"}
+    answers = {
+        "https://kick.com/api/v2/channels/kino/videos": [
+            {"id": 5, "channel_id": 77, "start_time": "2026-12-20 01:28:15", "duration": 3600000,
+             "session_title": "t", "source": "", "video": {"uuid": V2_UUID}}],
+        WEB_VIDEOS: {"data": [newer, vod], "message": "Success"},
+        f"{WEB_VIDEOS}/{newer['id']}": {"data": {**newer, "recording_url": "https://stream.kick.com/newer.m3u8"}},
+        f"{WEB_VIDEOS}/{WEB_ID}": {"data": {**detail, "recording_url": address} if address else detail},
+    }
+    asked = []
+
+    def get(url, ua, limiter=None):
+        asked.append(url)
+        return answers[url]
+
+    monkeypatch.setattr(kick, "_get", get)
+    return asked
+
+
 BACKWARD = probe_json(33011.0)  # the container, as ffprobe reads a file whose timeline jumps back
 REPAIRED = probe_json(33832.7)  # the genpts remux: longer by the 821.7 s jump
 
@@ -249,7 +286,9 @@ def test_a_second_fetch_keeps_the_gap_count_while_the_video_stays(defaults, tmp_
     d.mkdir()
     (d / "meta.json").write_text(json.dumps({"stream_id": "kick-1", "skipped_fragments": 3}), encoding="utf-8")
     (d / "source.ts").write_bytes(b"ts")
-    monkeypatch.setattr(kick, "resolve", lambda url, cfg: {"stream_id": "kick-1", "title": "t", "duration_s": 3600})
+    fake_kick(monkeypatch)
+    monkeypatch.setattr(kick, "resolve", lambda url, cfg: {"stream_id": "kick-1", "title": "t", "duration_s": 3600,
+                                                           "channel_id": 77, "started_at": STARTED})
     monkeypatch.setattr(kick, "fetch_chat", lambda *a: None)
     monkeypatch.setattr(kick, "fetch_video", lambda *a: None)  # source.ts is there: not fetched again
     args = argparse.Namespace(url="u", no_chat=False, no_video=False, fixup=False)
@@ -1372,7 +1411,7 @@ def test_cmd_fetch_passes_fixup_through_and_keeps_the_old_jump(defaults, tmp_pat
     d = tmp_path / "kick-1"
     d.mkdir()
     (d / "meta.json").write_text(
-        json.dumps({"stream_id": "kick-1", "timeline_overlap_s": 821.7}), encoding="utf-8")
+        json.dumps({"stream_id": "kick-1", "timeline_overlap_s": 821.7, "source": MASTER}), encoding="utf-8")
     (d / "source.ts").write_bytes(b"ts")
     monkeypatch.setattr(kick, "resolve", lambda url, cfg: {"stream_id": "kick-1", "title": "t", "duration_s": 3600})
     monkeypatch.setattr(kick, "fetch_chat", lambda *a: None)
@@ -1381,7 +1420,7 @@ def test_cmd_fetch_passes_fixup_through_and_keeps_the_old_jump(defaults, tmp_pat
     url = "https://kick.com/kino/videos/abc123"
     cli.cmd_fetch(defaults, argparse.Namespace(url=url, no_chat=False, no_video=False, fixup=True))
     # a --fixup is the fourth argument, and is off unless asked for
-    assert seen == [(d, {"stream_id": "kick-1", "title": "t", "duration_s": 3600,
+    assert seen == [(d, {"stream_id": "kick-1", "title": "t", "duration_s": 3600, "source": MASTER,
                          "timeline_overlap_s": 821.7}, defaults, True)]
     cli.cmd_fetch(defaults, argparse.Namespace(url=url, no_chat=False, no_video=False, fixup=False))
     assert seen[-1][3] is False
@@ -1397,8 +1436,10 @@ def test_a_chat_that_cannot_be_fetched_does_not_stop_a_fixup(defaults, tmp_path,
     defaults["paths"]["streams"] = tmp_path
     d = tmp_path / "kick-1"
     d.mkdir()
+    fake_kick(monkeypatch)
     monkeypatch.setattr(kick, "resolve",
-                        lambda url, cfg: {"stream_id": "kick-1", "title": "t", "duration_s": 3600})
+                        lambda url, cfg: {"stream_id": "kick-1", "title": "t", "duration_s": 3600,
+                                          "channel_id": 77, "started_at": STARTED})
 
     def no_chat(*a):
         raise ClipperError("Kick wouldn't answer for the chat (429)")
@@ -1418,8 +1459,10 @@ def test_a_chat_that_cannot_be_fetched_still_fails_a_fetch_without_fixup(default
     is repaired behind it)."""
     defaults["paths"]["streams"] = tmp_path
     (tmp_path / "kick-1").mkdir()
+    fake_kick(monkeypatch)
     monkeypatch.setattr(kick, "resolve",
-                        lambda url, cfg: {"stream_id": "kick-1", "title": "t", "duration_s": 3600})
+                        lambda url, cfg: {"stream_id": "kick-1", "title": "t", "duration_s": 3600,
+                                          "channel_id": 77, "started_at": STARTED})
 
     def no_chat(*a):
         raise ClipperError("Kick wouldn't answer for the chat (429)")
@@ -1678,3 +1721,94 @@ def test_a_resume_note_the_share_will_not_stat_is_one_line(defaults, tmp_path, m
         kick.fixup(d, defaults)
     assert str(err.value) == ("kick-1: couldn't tell whether its source is still downloading "
                               "(Access is denied)")
+
+
+@pytest.mark.parametrize("started_at", ["2026-12-20 01:28:15", "2026-12-20T01:28:15Z", "2026-12-20 01:28:14"])
+def test_a_vods_address_is_found_by_its_start_time(defaults, monkeypatch, started_at):
+    """#559: the v2 list no longer has the address, and its uuid isn't the web API's id for the
+    same VOD, so the start (which the two may round a second apart) is what names it."""
+    fake_kick(monkeypatch)
+    assert kick.vod_address("kick-5", 77, started_at, defaults) == MASTER
+
+
+@pytest.mark.parametrize("status, address, started_at, says", [
+    ("sub_only", None, STARTED, ["subscriber-only", "`clippa fetch <file>`"]),
+    ("public", MASTER, "2026-11-01T00:00:00+00:00", ["no longer lists"]),
+    ("public", None, STARTED, ["no address", "public"]),
+    ("processing", "", STARTED, ["no address", "processing"]),
+], ids=["subscriber-only", "not-listed", "no-recording-url", "empty-recording-url"])
+def test_a_vod_with_no_address_is_refused_in_one_line(defaults, monkeypatch, status, address, started_at, says):
+    fake_kick(monkeypatch, status, address)
+    with pytest.raises(ClipperError) as err:
+        kick.vod_address("kick-5", 77, started_at, defaults)
+    line = str(err.value)
+    assert line.startswith("kick-5: ") and "\n" not in line
+    assert all(part in line for part in says), line
+    assert "retry" not in line  # nothing a second try would change
+
+
+def test_a_subscriber_only_vod_is_refused_before_anything_is_written(defaults, tmp_path, monkeypatch):
+    """#559: it used to pull the whole chat, then fail on yt-dlp's "'' is not a valid URL"."""
+    defaults["paths"]["streams"] = tmp_path / "streams"
+    fake_kick(monkeypatch, "sub_only", None)
+    monkeypatch.setattr(kick, "fetch_chat", lambda *a: pytest.fail("fetched the chat"))
+    monkeypatch.setattr(kick.subprocess, "Popen", lambda *a, **kw: pytest.fail("ran yt-dlp"))
+    with pytest.raises(ClipperError, match="^kick-5: .*subscriber-only"):
+        cli.cmd_fetch(defaults, argparse.Namespace(url=VOD, no_chat=False, no_video=False, fixup=False))
+    assert not (tmp_path / "streams" / "kick-5").exists()
+
+
+def test_a_subscriber_only_vods_chat_can_still_be_fetched(defaults, tmp_path, monkeypatch):
+    """--no-video downloads nothing, so it asks for no address and there is nothing to refuse."""
+    defaults["paths"]["streams"] = tmp_path
+    asked = fake_kick(monkeypatch, "sub_only", None)
+    chats = []
+    monkeypatch.setattr(kick, "fetch_chat", lambda d, meta, cfg: chats.append((d, meta["channel_id"])))
+    cli.cmd_fetch(defaults, argparse.Namespace(url=VOD, no_chat=False, no_video=True, fixup=False))
+    assert chats == [(tmp_path / "kick-5", 77)]
+    assert not [u for u in asked if u.startswith(WEB_VIDEOS)]
+    assert jsonstate.load(tmp_path / "kick-5" / "meta.json")["source"] == ""
+
+
+def test_a_rerun_with_the_video_here_keeps_the_address_it_came_from(defaults, tmp_path, monkeypatch):
+    """A rerun for the chat still works once the VOD went subscriber-only or left Kick's list."""
+    defaults["paths"]["streams"] = tmp_path
+    d = tmp_path / "kick-5"
+    d.mkdir()
+    (d / "source.ts").write_bytes(b"ts")
+    jsonstate.write(d / "meta.json", {"stream_id": "kick-5", "source": "https://stream.kick.com/then.m3u8"})
+    asked = fake_kick(monkeypatch, "sub_only", None)
+    chats = []
+    monkeypatch.setattr(kick, "fetch_chat", lambda *a: chats.append(a[0]))
+    monkeypatch.setattr(kick.subprocess, "Popen", lambda *a, **kw: pytest.fail("ran yt-dlp"))
+    cli.cmd_fetch(defaults, argparse.Namespace(url=VOD, no_chat=False, no_video=False, fixup=False))
+    assert chats == [d]
+    assert not [u for u in asked if u.startswith(WEB_VIDEOS)]
+    assert jsonstate.load(d / "meta.json")["source"] == "https://stream.kick.com/then.m3u8"
+
+
+@pytest.mark.parametrize("partial", [False, True], ids=["fresh", "resumed"])
+def test_a_public_vod_downloads_from_the_web_apis_address(defaults, tmp_path, monkeypatch, partial):
+    """#559: yt-dlp gets the address the web API gives now, on a resume too (a partial source.ts
+    with yt-dlp's note beside it is not a video that is here), and meta.json records it."""
+    defaults["paths"]["streams"] = tmp_path
+    d = tmp_path / "kick-5"
+    if partial:
+        d.mkdir()
+        (d / "source.ts").write_bytes(b"partial")
+        (d / "source.ts.ytdl").write_text("{}", encoding="utf-8")
+        jsonstate.write(d / "meta.json", {"stream_id": "kick-5", "source": "https://stream.kick.com/then.m3u8"})
+    fake_kick(monkeypatch)
+    ytdlp = FakeYtdlp(["[download] 100%\n"])
+    monkeypatch.setattr(kick.subprocess, "Popen", ytdlp)
+    cli.cmd_fetch(defaults, argparse.Namespace(url=VOD, no_chat=True, no_video=False, fixup=False))
+    assert ytdlp.args[-1] == MASTER
+    assert jsonstate.load(d / "meta.json")["source"] == MASTER
+
+
+def test_a_channels_videos_carry_what_their_address_is_looked_up_by(defaults, monkeypatch):
+    """The list has no address to pass on: an item says which VOD it is instead."""
+    fake_kick(monkeypatch)
+    [it] = kick.list_videos("kino", defaults)
+    assert (it["id"], it["channel_id"], it["started_at"], it["url"]) == ("kick-5", 77, STARTED, VOD)
+    assert "m3u8" not in it

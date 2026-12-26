@@ -85,6 +85,21 @@ def test_findings_become_items_and_our_streams_are_linked(cfg, tmp_path):
     assert story.candidates(cfg, found, {"yt-aaaaaaaaaaa": {}})[1][0]["id"] == "kick-7"  # already have it
 
 
+def test_a_kick_finding_is_an_item_when_it_can_be_downloaded():
+    """#559: Kick's list no longer has the address, so a finding says which VOD it is (channel_id
+    and start); one found before that has the address itself."""
+    f = {"key": "kick:" + "2" * 36, "source": "kick", "id": "kick-7", "url": "https://kick.com/x/videos/2",
+         "title": "their VOD", "duration_s": 3600}
+    it = story.as_item({**f, "channel_id": 77, "started_at": "2026-12-20T01:28:15+00:00"})
+    assert (it["id"], it["source"], it["channel_id"], it["started_at"]) == (
+        "kick-7", "kick", 77, "2026-12-20T01:28:15+00:00")
+    assert "m3u8" not in it
+    old = story.as_item({**f, "m3u8": "https://stream/y.m3u8"})
+    assert (old["id"], old["m3u8"]) == ("kick-7", "https://stream/y.m3u8")
+    assert story.as_item(f) is None  # a web page about it: neither
+    assert story.as_item({**f, "m3u8": ""}) is None
+
+
 def test_triage_keeps_to_the_limits():
     its = [{"id": str(k), "duration_s": s} for k, s in enumerate([1800, 0, 3600, 600])]
     keep, left = story.fit(its, max_videos=3, max_hours=2.0)

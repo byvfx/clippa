@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from clippa import archive, config
+from clippa import archive, config, kick
 from clippa.errors import ClipperError
 
 
@@ -374,6 +374,38 @@ def test_a_download_that_transcribes_is_unlinked_as_before(kick_cfg, tmp_path, m
     assert not (idir / ".refused").exists()  # the keep marker goes with the download
     assert (idir / "words.jsonl").exists() and (idir / "transcript.json").exists()
     assert cost["duration_s"] == 33011.2
+
+
+def test_a_kick_item_with_no_stored_address_downloads_from_the_one_kick_gives_now(
+        kick_cfg, tmp_path, monkeypatch):
+    """#559: Kick's list stopped carrying the address, so an item says which VOD it is and the
+    address is looked up when it is about to be downloaded."""
+    idir = tmp_path / "archive" / "s" / "kick-1"
+    videos = "https://web.kick.com/api/v1/channels/77/videos"
+    row = {"id": "019b3937-6f98-7a10-8c2d-5e4f60718293", "start_time": "2026-12-20T01:28:15Z", "status": "public"}
+    answers = {videos: {"data": [row]},
+               f"{videos}/{row['id']}": {"data": {**row, "recording_url": "https://stream.kick.com/now.m3u8"}}}
+    monkeypatch.setattr(kick, "_get", lambda url, ua, limiter=None: answers[url])
+    idir.mkdir(parents=True)
+    runs = []
+    _downloads(monkeypatch, idir, runs, [], wav_s=33011.2)
+    _transcribes(monkeypatch)
+    archive.transcribe_item(kick_cfg, idir, {"id": "kick-1", "source": "kick", "channel_id": 77,
+                                             "started_at": "2026-12-20T01:28:15+00:00", "duration_s": 33011.2}, "L4")
+    assert [a[-1] for a in runs] == ["https://stream.kick.com/now.m3u8"]
+    assert (idir / "words.jsonl").exists()
+
+
+def test_a_kick_item_with_a_stored_address_downloads_from_it(kick_cfg, tmp_path, monkeypatch):
+    """A catalog from before #559 keeps working from the address it has."""
+    idir = tmp_path / "archive" / "s" / "kick-1"
+    idir.mkdir(parents=True)
+    monkeypatch.setattr(kick, "_get", lambda *a: pytest.fail("asked Kick"))
+    runs = []
+    _downloads(monkeypatch, idir, runs, [], wav_s=33011.2)
+    _transcribes(monkeypatch)
+    archive.transcribe_item(kick_cfg, idir, _item(), "L4")
+    assert [a[-1] for a in runs] == ["https://example.invalid/master.m3u8"]
 
 
 def _fails_after_the_guard(monkeypatch, step):
