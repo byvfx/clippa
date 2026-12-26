@@ -270,8 +270,10 @@ def as_item(f: dict) -> dict | None:
             "duration_s": float(f.get("duration_s") or 0), "via": f.get("why") or "", "key": k}
     if k.startswith("yt:"):
         return {**base, "id": f"yt-{k[3:]}", "source": "youtube", "url": f"https://www.youtube.com/watch?v={k[3:]}"}
-    if k.startswith("kick:") and f.get("m3u8") and f.get("id"):
-        return {**base, "id": f["id"], "source": "kick", "url": f["url"], "m3u8": f["m3u8"]}
+    # m3u8: only a finding from before Kick's list stopped giving the address
+    if k.startswith("kick:") and f.get("id") and (f.get("m3u8") or f.get("channel_id")):
+        return {**base, "id": f["id"], "source": "kick", "url": f["url"],
+                **{n: f[n] for n in ("channel_id", "started_at", "m3u8") if f.get(n)}}
     if k.startswith("od:") and f.get("lbry"):
         return {**base, "id": f"od-{k[3:]}", "source": "odysee", "url": f["lbry"], "page": f["url"]}
     return None

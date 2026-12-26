@@ -20,8 +20,8 @@ Sources:
         Modal untouched (YouTube blocks downloads from datacenter IPs).
     Odysee channels (https://odysee.com/@name): listed with the Odysee API; Modal fetches the
         media itself (WhisperX.transcribe_url), so nothing passes through this machine.
-    Kick VODs (a `clippa story` item, #84, with its HLS `m3u8`): the smallest variant
-        ([archive] kick_format) is downloaded here, its audio sent as flac.
+    Kick VODs (a `clippa story` item, #84): the smallest variant ([archive] kick_format) is
+        downloaded here from the address Kick gives for it, its audio sent as flac.
 Items shorter than [archive] min_duration_s are skipped. Catalog order is newest first.
 `transcribe` logs progress and failures to <subject>/transcribe.log as well as the console,
 and a failed item leaves <subject>/<id>/error.txt until a rerun succeeds.
@@ -53,7 +53,7 @@ from pathlib import Path
 
 import requests
 
-from . import daemon, hei, jsonstate, speakers, timeline, transcribe, ytdl
+from . import daemon, hei, jsonstate, kick, speakers, timeline, transcribe, ytdl
 from .errors import ClipperError, exit_code
 from .media import is_link, link_or_raise, remove_link
 from .modalmon import head_record, tracked
@@ -411,7 +411,10 @@ def transcribe_item(cfg: dict, idir: Path, it: dict, gpu: str, retry_on: tuple[s
             _drop_link(idir / "audio.flac", idir.name)
             fmt, referer = ((cfg["archive"]["kick_format"], "https://kick.com/") if it["source"] == "kick"
                             else (cfg["archive"]["hei_audio_format"], hei.SITE + "/"))
-            m3u8 = hei.fresh_m3u8(cfg["paths"]["hei_cookies"], it) if it["source"] == "hei" else it["m3u8"]
+            if it["source"] == "hei":
+                m3u8 = hei.fresh_m3u8(cfg["paths"]["hei_cookies"], it)
+            else:  # an item from before Kick's list stopped giving the address has it stored
+                m3u8 = it.get("m3u8") or kick.vod_address(it["id"], it["channel_id"], it["started_at"], cfg)
             # a missing HEI segment fails the item (retried next run) rather than leaving a gap
             whole = ["--abort-on-unavailable-fragments"] if it["source"] == "hei" else []
             # source.ts is only ever this run's: with --no-part a failed run leaves it partial, and

@@ -12,6 +12,9 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-26: `clippa fetch <Kick url>` downloads again, and `clippa story` finds and transcribes Kick VODs
+  again: Kick moved the video's address (#559). A subscriber-only VOD, or one Kick no longer lists, is
+  refused in one line before its chat is pulled.
 - 12-15: `clippa claims todo` and the daily digest count a video YouTube blocks nearly everywhere
   (`MOSTLY_GLOBAL_BLOCK`) as blocked, and leave out videos deleted on YouTube.
 - 12-13: A full code audit (OpenRouter, GPT-6.3 Astra; report in `reports/astra-audit-2026-12-13/`)
