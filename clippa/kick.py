@@ -177,11 +177,11 @@ def vod_address(name: str, channel_id: int, started_at: str, cfg: dict,
     # Matched by start time: a VOD from before about 2026-12-10 has a v4 uuid in the v2 list and
     # another id (a v7) here, and the detail below 404s on the v4.
     row = next((v for v in _get(videos, ua, limiter)["data"]
-                if abs(_parse_ts(v["start_time"]).timestamp() - start) < 2), None)
+                if v.get("start_time") and abs(_parse_ts(v["start_time"]).timestamp() - start) < 2), None)
     if row is None:
         raise ClipperError(f"{name}: Kick no longer lists a VOD that started at {started_at} (expired or "
                            f"removed), so there is nothing to download")
-    if row["status"] == "sub_only":
+    if row.get("status") == "sub_only":
         raise ClipperError(f"{name}: this VOD is subscriber-only on Kick, so there is no address to download "
                            f"it from; use a copy from the streamer (`clippa fetch <file>`) or their public "
                            f"YouTube copy")
@@ -189,15 +189,15 @@ def vod_address(name: str, channel_id: int, started_at: str, cfg: dict,
     address = _get(f"{videos}/{row['id']}", ua, limiter)["data"].get("recording_url")
     if not address:
         raise ClipperError(f"{name}: Kick gave no address to download this VOD from (its status there is "
-                           f"{row['status']!r})")
+                           f"{row.get('status')!r})")
     return address
 
 
 def list_videos(channel: str, cfg: dict, limiter: RateLimiter | None = None) -> list[dict]:
     """A Kick channel's past broadcasts, newest first, as archive items (#84, #109): id,
     source, url (the VOD page), title, duration_s, channel, date, plus the channel_id and
-    started_at `vod_address` finds the download by. limiter spaces each attempt, retries
-    included."""
+    started_at `vod_address` finds the download by, and `subscriber_only` on one Kick won't
+    let us download. limiter spaces each attempt, retries included."""
     out = []
     for v in _get(f"{API}/channels/{channel}/videos", cfg["kick"]["user_agent"], limiter) or []:
         uuid = (v.get("video") or {}).get("uuid")
@@ -207,7 +207,8 @@ def list_videos(channel: str, cfg: dict, limiter: RateLimiter | None = None) -> 
         out.append({"id": f"kick-{v['id']}", "source": "kick", "url": f"https://kick.com/{channel}/videos/{uuid}",
                     "title": v.get("session_title") or "", "duration_s": (v.get("duration") or 0) / 1000,
                     "channel": channel, "date": start.date().isoformat(), "started_at": start.isoformat(),
-                    "channel_id": v["channel_id"]})
+                    "channel_id": v["channel_id"],
+                    **({"subscriber_only": True} if v["video"].get("status") == "subscriber_only" else {})})
     out.sort(key=lambda it: it["started_at"], reverse=True)
     return out
 

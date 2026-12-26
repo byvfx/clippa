@@ -271,7 +271,8 @@ def as_item(f: dict) -> dict | None:
     if k.startswith("yt:"):
         return {**base, "id": f"yt-{k[3:]}", "source": "youtube", "url": f"https://www.youtube.com/watch?v={k[3:]}"}
     # m3u8: only a finding from before Kick's list stopped giving the address
-    if k.startswith("kick:") and f.get("id") and (f.get("m3u8") or f.get("channel_id")):
+    if (k.startswith("kick:") and f.get("id") and (f.get("m3u8") or f.get("channel_id"))
+            and not f.get("subscriber_only")):
         return {**base, "id": f["id"], "source": "kick", "url": f["url"],
                 **{n: f[n] for n in ("channel_id", "started_at", "m3u8") if f.get(n)}}
     if k.startswith("od:") and f.get("lbry"):
@@ -291,6 +292,8 @@ def given_item(cfg: dict, url: str) -> dict:
         it = next((v for v in kick.list_videos(m.group(1).lower(), cfg) if v["url"].endswith(m.group(2))), None)
         if not it:
             raise ClipperError(f"{url}: not in {m.group(1)}'s Kick videos")
+        if it.get("subscriber_only"):
+            raise ClipperError(f"{url}: this VOD is subscriber-only on Kick, so it can't be downloaded")
         return {**it, "via": f["why"], "key": swarm.finding_key(it)}
     if m := re.match(r"https?://odysee\.com/(@[^/]+/[^/?#]+)", url):
         uri = "lbry://" + m.group(1)
