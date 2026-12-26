@@ -12,7 +12,7 @@ Developing#releases.
 
 ### 2026-12
 
-- 12-26: `clippa fetch <Kick url>` downloads again, and `clippa story` finds and transcribes Kick VODs
+- 12-26: `clippa fetch <Kick url>` downloads again, and `clippa story` finds, transcribes and cuts Kick VODs
   again: Kick moved the video's address (#559). A subscriber-only VOD, or one Kick no longer lists, is
   refused in one line before its chat is pulled.
 - 12-15: `clippa claims todo` and the daily digest count a video YouTube blocks nearly everywhere
