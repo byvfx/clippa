@@ -246,6 +246,8 @@ def test_a_subscriber_only_vod_we_recorded_ourselves_is_still_linked(cfg, monkey
               "duration_s": 3600}]
     linked, cands = story.candidates(cfg, found, {})
     assert [(it["id"], it["url"]) for it in linked] == [("kick-7", url)] and cands == []
+    # a web search saw it first: the finding keeps that source, and its key says it is the Kick VOD
+    assert [it["id"] for it in story.candidates(cfg, [{**found[0], "source": "web"}], {})[0]] == ["kick-7"]
     monkeypatch.setattr(kick, "list_videos", lambda ch, cfg: [listed])
     assert story.given_item(cfg, url)["id"] == "kick-7"
 
