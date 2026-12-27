@@ -1,7 +1,9 @@
 """Kick ingest: resolve a VOD, download its HLS source, and pull chat history.
 
 yt-dlp's Kick VOD extractor 404s on new VOD URLs, so we resolve the VOD through
-the channel's video list and hand the master.m3u8 to yt-dlp's generic HLS path.
+the channel's video list (API) and hand its master.m3u8 to yt-dlp's generic HLS
+path. The list says which VOD it is; the m3u8 comes from Kick's web API (WEB,
+`vod_address`), asked only when a download is about to start.
 
 New VOD URLs carry a UUIDv7 whose first 48 bits are the stream start in epoch
 ms; older URLs carry the video uuid. Both are matched against the list.
@@ -30,6 +32,7 @@ from .errors import ClipperError
 from .media import link_or_raise
 
 API = "https://kick.com/api/v2"
+WEB = "https://web.kick.com/api/v1"
 PAGE_RETRIES = 8
 CHAT_CHUNK_S = 900  # chat_parts/<epoch start>-<end>.jsonl each cover this many seconds
 
@@ -159,15 +162,48 @@ def resolve(url: str, cfg: dict) -> dict:
                 "title": v["session_title"],
                 "started_at": _parse_ts(v["start_time"]).isoformat(),
                 "duration_s": v["duration"] / 1000,
-                "source": v["source"],
             }
     raise ClipperError(f"{vid} not in {channel}'s recent videos ({len(videos)} listed)")
 
 
+def vod_address(name: str, channel_id: int, started_at: str, cfg: dict,
+                limiter: RateLimiter | None = None) -> str:
+    """The VOD's HLS master playlist, from Kick's web API. `name` is the stream or item id the
+    error lines start with. A VOD with none to give (subscriber-only, or gone from Kick) is a
+    ClipperError."""
+    ua = cfg["kick"]["user_agent"]
+    videos = f"{WEB}/channels/{channel_id}/videos"
+    start = _parse_ts(started_at).timestamp()
+    # Matched by start time: a VOD from before about 2026-12-10 has a v4 uuid in the v2 list and
+    # another id (a v7) here, and the detail below 404s on the v4.
+    gone = ClipperError(f"{name}: Kick no longer lists a VOD that started at {started_at} (expired or "
+                        f"removed), so there is nothing to download")
+    off = lambda v: abs(_parse_ts(v["start_time"]).timestamp() - start)
+    row = min((v for v in _get(videos, ua, limiter)["data"] if v.get("start_time")), key=off, default=None)
+    if row is None or off(row) >= 2:
+        raise gone
+    if row.get("status") == "sub_only":
+        raise ClipperError(f"{name}: this VOD is subscriber-only on Kick, so there is no address to download "
+                           f"it from; use a copy from the streamer (`clippa fetch <file>`) or their public "
+                           f"YouTube copy")
+    # The list's own recording_url is always empty; only the detail fills it.
+    try:
+        address = _get(f"{videos}/{row['id']}", ua, limiter)["data"].get("recording_url")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        raise gone from None   # removed since the list was read
+    if not address:
+        raise ClipperError(f"{name}: Kick gave no address to download this VOD from (its status there is "
+                           f"{row.get('status')!r})")
+    return address
+
+
 def list_videos(channel: str, cfg: dict, limiter: RateLimiter | None = None) -> list[dict]:
     """A Kick channel's past broadcasts, newest first, as archive items (#84, #109): id,
-    source, url (the VOD page), title, duration_s, channel, date, plus started_at and the
-    HLS master m3u8 (`m3u8`). limiter spaces each attempt, retries included."""
+    source, url (the VOD page), title, duration_s, channel, date, plus the channel_id and
+    started_at `vod_address` finds the download by, and `subscriber_only` on one Kick won't
+    let us download. limiter spaces each attempt, retries included."""
     out = []
     for v in _get(f"{API}/channels/{channel}/videos", cfg["kick"]["user_agent"], limiter) or []:
         uuid = (v.get("video") or {}).get("uuid")
@@ -177,7 +213,8 @@ def list_videos(channel: str, cfg: dict, limiter: RateLimiter | None = None) -> 
         out.append({"id": f"kick-{v['id']}", "source": "kick", "url": f"https://kick.com/{channel}/videos/{uuid}",
                     "title": v.get("session_title") or "", "duration_s": (v.get("duration") or 0) / 1000,
                     "channel": channel, "date": start.date().isoformat(), "started_at": start.isoformat(),
-                    "m3u8": v.get("source") or ""})
+                    "channel_id": v["channel_id"],
+                    **({"subscriber_only": True} if v["video"].get("status") == "subscriber_only" else {})})
     out.sort(key=lambda it: it["started_at"], reverse=True)
     return out
 
@@ -220,6 +257,11 @@ def _refuse_downloading(stream_dir: Path) -> None:
                            f"let the fetch finish, then --fixup")
 
 
+def needs_download(stream_dir: Path) -> bool:
+    """No source.ts here, or one yt-dlp never finished (its resume note is beside it)."""
+    return not (stream_dir / "source.ts").exists() or (stream_dir / "source.ts.ytdl").exists()
+
+
 def fetch_video(stream_dir: Path, meta: dict, cfg: dict, fixup: bool = False) -> Path:
     """The VOD as source.ts. yt-dlp skips a segment Kick no longer has and carries on; that is
     kept (a VOD can lose segments for good, and a gap beats no video), but counted: printed and
@@ -240,7 +282,7 @@ def fetch_video(stream_dir: Path, meta: dict, cfg: dict, fixup: bool = False) ->
         timeline.sweep(stream_dir)  # a killed remux's temp, before this run makes its own
     out = stream_dir / "source.ts"
     resuming = (stream_dir / "source.ts.ytdl").exists()
-    if out.exists() and not resuming:
+    if not needs_download(stream_dir):
         if fixup:
             _store_jump(stream_dir, _remux_guarded(stream_dir, out, cfg))
         return out

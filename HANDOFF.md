@@ -339,12 +339,36 @@ the callback's OSError), so don't chase it again.
 - `ANTHROPIC_ADMIN_KEY` for Claude's own usage count on Costs, if wanted.
 
 ## Open work
-- **Astra audit fixes (branch `fix/astra-audit-2026-12-13`, 12-13; not merged or deployed):** an OpenRouter audit with
+- **Compilation audio (#560, PR #563, 12-27; not deployed):** segments of a source whose audio isn't AAC-LC
+  stereo (a YouTube VOD's Opus, 5.1, mono) all get AAC stereo at the source's rate now, edited or not
+  (`cut.cut_format`; Kick's AAC stereo is still copied), and `cut_compilations` refuses parts that differ
+  (`check_alike`), naming what to cut again; with the source pruned it prints no command. No stream on the NAS
+  has such a segment today. Open: encoded audio starts ~0.13 s after the video on a source that isn't `.ts`
+  (every bleeped segment of a recorder `.mkv` already; its own issue), and `retake.trim_compilation` keeps its
+  new points when a join is refused. The NAS cut backend runs the code the laptop sends, so a cut from the
+  laptop has the fix at once; the worker's has it after a hub deploy.
+- **PR reviews (12-26):** Copilot isn't reviewing: the ruleset is active but neither #562 nor #563 got a request,
+  a hand request did nothing, and #555 merged with none (out of credits, inferred). The user chose Astra for
+  these two, by hand: `CLIPPER_CODEREVIEW_REVIEWER=openrouter:openai/gpt-6.3-astra clippa codereview --pr N
+  --repo byvfx/clippa --head origin/<branch>` with `GITHUB_TOKEN` from `gh auth token` ($1.67 and $0.55, a few
+  minutes each; the key comes from `secrets/openrouter_secret.txt`). The default reviewer is still Grok and the
+  `review` workflow still off: ask before the next PR which one reviews it.
+- **Kick VOD fetch (#559, PR #562, merged 12-27; not deployed):** Kick's v2 video list
+  gives no `source` any more, so every `clippa fetch <kick url>` failed after the chat. The address now comes from
+  Kick's web API (`kick.vod_address`: `web.kick.com/api/v1/channels/<channel_id>/videos`, the row matched by start
+  time, then its detail's `recording_url`), asked only when a download starts (`clippa fetch`, a story's ingest in
+  `archive.py`, a story's cut in `story_edit.py`). A subscriber-only VOD (`status: sub_only`) is refused in one line
+  before the folder is made or the chat pulled; `--no-video` still gets its chat; a story never picks one
+  unless we recorded it ourselves (then it is linked, as before). Checked
+  against Kick: a 9 s public VOD from 12-02 fetched whole, a subscriber-only one refused. Not fixed: `list_videos`
+  builds page links from the v2 uuid, which 404 for VODs from before ~12-10 (they expire off Kick by ~01-09).
+  The hub needs a deploy before the next missed show can be fetched.
+- **Astra audit fixes (PR #552, merged 12-13; not deployed):** an OpenRouter audit with
   GPT-6.3 Astra ($14.40) found ~450 findings; every one was checked (report and verdicts in
   `reports/astra-audit-2026-12-13/`, VERIFIED.md for the hand-checked top 18). The 177 real ones and the 229 latent
   ones are fixed, minus ~15 skipped as redesigns (each named in its agent's notes in the PR). Two local
-  `code-review` passes ran (findings fixed). Behaviour a user notices is in CHANGELOG's 12-13 entries. After the
-  merge: a hub deploy, and the recorder deploy only when nothing is live (the recorder's code changed).
+  `code-review` passes ran (findings fixed). Behaviour a user notices is in CHANGELOG's 12-13 entries. Next:
+  a hub deploy, and the recorder deploy only when nothing is live (the recorder's code changed).
 - **OpenRouter spending limits (on the hub; the review fixes were PR #420):** a key limit or empty credits stops the model
   call at once (`OpenRouterLimit`); an in-flight budget waits for `Retry-After` (up to two
   minutes a try) and retries; when it can't, only that call fails. A segments run that stops

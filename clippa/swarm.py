@@ -346,7 +346,7 @@ def merge(found: dict[str, dict], task_id: str, result: dict, relevance: str, wh
         return True
     if task_id not in old["found_by"]:
         old["found_by"].append(task_id)
-    for k, v in result.items():  # a field the first sighting lacked (a Kick VOD's id and m3u8, found by web first)
+    for k, v in result.items():  # a field the first sighting lacked (a Kick VOD's id and channel_id, found by web first)
         if v not in (None, "", [], {}) and old.get(k) in (None, "", [], {}):
             old[k] = v
     if RELEVANCE[relevance] < RELEVANCE[old["relevance"]]:
