@@ -114,13 +114,22 @@ def media_format(path: Path) -> Format:
     return Format(video["codec_name"], name, int(audio["sample_rate"]), audio["channels"])
 
 
+def cut_format(source: Format) -> Format:
+    """What every cut of this source that copies the video comes out as (#560), with audio edits
+    or without, so cut_compilations can join them: the source's own audio when that is AAC-LC
+    stereo, else AAC stereo at its rate."""
+    if source.audio == "aac" and source.channels == 2:
+        return source
+    return source._replace(audio="aac", rate=source.rate if source.rate in AAC_RATES else 48000, channels=2)
+
+
 def copy_audio_args(source: Format, edited: bool) -> list[str]:
-    """The audio of a cut that copies the video. #560: every one from a source comes out in one
-    format, with audio edits or without, or cut_compilations couldn't join them. The rate and
-    channels are given because an edit's filter graph can come out in others."""
-    if source.audio == "aac" and source.channels == 2 and not edited:
+    """The audio arguments that give cut_format(source). The rate and channels are spelled out
+    because an edit's filter graph can come out in others."""
+    want = cut_format(source)
+    if want == source and not edited:
         return ["-c:a", "copy"]
-    return [*AAC, "-ar", str(source.rate if source.rate in AAC_RATES else 48000), "-ac", "2"]
+    return [*AAC, "-ar", str(want.rate), "-ac", "2"]
 
 
 def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: int,
@@ -330,6 +339,32 @@ def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], se
     return out
 
 
+def check_alike(stream_dir: Path, comp: dict, parts: list[dict], names: list[str]) -> None:
+    """#560: refuse a join of parts (their files' `names`) that aren't in one format, and say
+    which to cut again: the ones a cut of the source wouldn't give now. Cutting a segment again
+    never deletes its file; a part's own file is only cut again once it is gone. Without the
+    source nothing can be cut, so nothing is offered: a deleted part would be gone for good."""
+    fmts = [media_format(x["path"]) for x in parts]
+    if len(set(fmts)) == 1:
+        return
+    listed = "; ".join(f"{f}: {', '.join(n for n, g in zip(names, fmts) if g == f)}" for f in dict.fromkeys(fmts))
+    said = f"{comp['file']}: its parts differ, and joining them would corrupt the sound ({listed}); "
+    link = wiki.page("Bugs-to-remember", "a-compilation-plays-fine-then-turns-to-noise-2026-12-16")
+    try:
+        src = source_file(stream_dir)
+    except ClipperError:
+        raise ClipperError(f"{said}the stream's source is gone, so none can be cut again: {link}") from None
+    want = cut_format(media_format(src))
+    old = [(x, n) for x, n, f in zip(parts, names, fmts) if f != want]
+    own = ", ".join(n for x, n in old if x["path"].parent.name == PARTS_DIR)
+    segs = ",".join(x["id"] for x, n in old if x["path"].parent.name != PARTS_DIR)
+    steps = [*([f"delete {own}"] if own else []),
+             *([f"clippa cut {stream_dir.name} segments --items {segs}"] if segs else []),
+             f"clippa cut {stream_dir.name} compilations"]
+    raise ClipperError(f"{said}the ones that aren't {want} are from before a cut gave that: "
+                       + ", then ".join(steps) + f": {link}")
+
+
 def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = None) -> None:
     """One video per topic with several segments, e.g. every Quartering segment in order."""
     cfg = for_stream(cfg, stream_dir)
@@ -351,20 +386,7 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
                 for s in segs]
         parts = override_parts(stream_dir, cfg, comp, segs, seg_dir, out_dir)
         part_files = [Path(os.path.relpath(x["path"], stream_dir)).as_posix() for x in parts]
-        formats: dict[Format, list[str]] = {}
-        for x, name in zip(parts, part_files):
-            formats.setdefault(media_format(x["path"]), []).append(name)
-        if len(formats) > 1:
-            listed = "; ".join(f"{f}: {', '.join(names)}" for f, names in formats.items())
-            # Cutting segments again never deletes a file: a stream whose source was pruned can't make
-            # one again. A part's own file is only cut again once it is gone, so that one is named.
-            own = ", ".join(n for x, n in zip(parts, part_files) if x["path"].parent != seg_dir)
-            raise ClipperError(f"{comp['file']}: its parts differ, and joining them would corrupt the sound ({listed}); "
-                               f"cut its segments again (clippa cut {stream_dir.name} segments --items "
-                               f"{','.join(comp['segments'])}), then clippa cut {stream_dir.name} compilations"
-                               + (f"; if a part's own file is the one that differs, first delete it ({own}), "
-                                  "which needs the stream's source" if own else "") + ": "
-                               + wiki.page("Bugs-to-remember", "a-compilation-plays-fine-then-turns-to-noise-2026-12-16"))
+        check_alike(stream_dir, comp, parts, part_files)
         spans, chapters, t = compilation_parts(parts)
         lines = []
         for s, (b, end) in zip(parts, spans):

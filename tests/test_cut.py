@@ -167,8 +167,7 @@ def test_parts_with_different_audio_are_not_joined(tmp_path, monkeypatch, defaul
     said = str(e.value)
     assert "t.mp4" in said and "segments/s01.mp4" in said and "segments/s02.mp4" in said and "\n" not in said
     # the way out names the one a cut of this source wouldn't give now, and never deletes a segment
-    assert f"clippa cut {tmp_path.name} segments --items s02," not in said
-    assert f"clippa cut {tmp_path.name} segments --items s02" in said and "delete" not in said
+    assert f"clippa cut {tmp_path.name} segments --items s02, then" in said and "delete" not in said
     assert joined.read_bytes() == b"the old join"
     assert [f.name for f in joined.parent.iterdir()] == ["t.mp4"]
     audio["s02.mp4"] = audio["s01.mp4"]   # cut again: they match
