@@ -37,11 +37,15 @@ same, and so did a 44.1 kHz one with an erased stretch of music (48 kHz out). Ki
 it does: `ffmpeg -v error -i <file> -map 0:a -f null -` prints `Prediction is not allowed in AAC-LC`
 and the like, and nothing when the sound is good.
 
-**Band-aid.** On code from before the fix, encode the odd file's audio to match the others
+**Band-aid.** On code with the fix, cut the compilation's segments again and join them: `clippa cut
+<id> segments --items s01,s02,...` (the refusal prints the command), then `clippa cut <id>
+compilations`. Every cut gives the same audio now, and a cut replaces a file only once the new one is
+whole, so nothing is lost when the source was pruned: the command stops with `no source video`. A part
+with a file of its own (`compilations/parts/`, from a trimmed compilation) is only cut again when its
+file is gone, so delete that file first, and only while the stream still has its source. Without the
+source, or on code from before the fix, encode the odd file's audio to match the others
 (`-c:v copy -c:a aac -b:a 192k -ar 48000 -ac 2`, to a new file that then replaces it) and run
-`clippa cut <id> compilations`. On code with the fix, delete the files that aren't AAC stereo at the
-source's sample rate and run the same command: it cuts them again. The one that looks odd may be the
-good one, when a retake cut a new part for a stream whose old segments are all Opus.
+`clippa cut <id> compilations`.
 
 **Fix.** [#560](https://github.com/byvfx/clippa/issues/560): `copy_audio_args` in `clippa/cut.py`
 gives every cut of a source the same audio, with edits or without, and `cut_compilations` compares

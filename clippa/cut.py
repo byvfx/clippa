@@ -32,7 +32,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
-from . import audioedit, jsonstate, music
+from . import audioedit, jsonstate, music, wiki
 from .config import for_stream, show_args
 from .errors import ClipperError
 from .media import drop_output_link, source_file
@@ -61,6 +61,8 @@ def keyframes(stream_dir: Path, src: Path) -> list[float]:
 
 
 AAC = ["-c:a", "aac", "-b:a", "192k"]
+# The sample rates ffmpeg's AAC encoder takes; it refuses any other (192 kHz FLAC, 50 kHz PCM).
+AAC_RATES = (96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
 
 
 def encode_args(codec: str, crf: int) -> list[str]:
@@ -110,7 +112,7 @@ def copy_audio_args(source: Format, edited: bool) -> list[str]:
     channels are given because an edit's filter graph can come out in others."""
     if source.audio == "aac" and source.channels == 2 and not edited:
         return ["-c:a", "copy"]
-    return [*AAC, "-ar", str(min(source.rate, 96000)), "-ac", "2"]   # 96 kHz is the encoder's highest
+    return [*AAC, "-ar", str(source.rate if source.rate in AAC_RATES else 48000), "-ac", "2"]
 
 
 def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: int,
@@ -346,9 +348,11 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
             formats.setdefault(media_format(x["path"]), []).append(name)
         if len(formats) > 1:
             listed = "; ".join(f"{f}: {', '.join(names)}" for f, names in formats.items())
+            # Cutting again never deletes a file: a stream whose source was pruned can't make one again.
             raise ClipperError(f"{comp['file']}: its parts differ, and joining them would corrupt the sound ({listed}); "
-                               "delete the files that aren't what a cut gives now (the source's video codec and "
-                               f"sample rate, AAC stereo) and run clippa cut {stream_dir.name} compilations again")
+                               f"cut its segments again (clippa cut {stream_dir.name} segments --items "
+                               f"{','.join(comp['segments'])}), then clippa cut {stream_dir.name} compilations: "
+                               + wiki.page("Bugs-to-remember", "a-compilation-plays-fine-then-turns-to-noise-2026-12-16"))
         spans, chapters, t = compilation_parts(parts)
         lines = []
         for s, (b, end) in zip(parts, spans):
