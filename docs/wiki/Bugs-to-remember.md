@@ -17,6 +17,40 @@ a deploy stops (a running stage or upload). A recorder's deploy must never run w
 live ([NAS recorder](NAS-recorder)); never `--force` it — the page documents `--force` as the
 override this rule forbids.
 
+### A compilation plays fine, then turns to noise (2026-12-16)
+
+**Symptom.** `review` dies on a compilation's small preview, far from the cut that broke it:
+`CalledProcessError: ... compilations/<file>.mp4 ... returned non-zero exit status 234`, and the
+stream's segments never reach Kitsu. The compilation plays fine up to one of its parts and is noise
+from there on. If the preview encoder gets through it, nothing complains and the video can go out.
+It hit `youtube-DO-SXSrROb8`.
+
+**Cause.** The source's audio was Opus, as a YouTube VOD's is. A segment with a bleep or a music fix
+had its audio encoded to AAC, and one with neither kept the Opus. The join copies every file into one
+track described by the first file, so the Opus went into an AAC track. A 5.1 or mono source did the
+same, and so did a 44.1 kHz one with an erased stretch of music (48 kHz out). Kick's audio is AAC
+48 kHz stereo, which both kinds of cut keep, so it never showed there.
+
+**How to tell.** Every file of the compilation (its sidecar's `part_files`) must print the same line:
+`ffprobe -v error -select_streams a -show_entries stream=codec_name,sample_rate,channels -of csv=p=0
+<file>`. Probing the compilation says nothing, since it is labelled AAC for its whole length. Decoding
+it does: `ffmpeg -v error -i <file> -map 0:a -f null -` prints `Prediction is not allowed in AAC-LC`
+and the like, and nothing when the sound is good.
+
+**Band-aid.** On code from before the fix, encode the odd file's audio to match the others
+(`-c:v copy -c:a aac -b:a 192k -ar 48000 -ac 2`, to a new file that then replaces it) and run
+`clippa cut <id> compilations`. On code with the fix, delete the files that aren't AAC stereo at the
+source's sample rate and run the same command: it cuts them again. The one that looks odd may be the
+good one, when a retake cut a new part for a stream whose old segments are all Opus.
+
+**Fix.** [#560](https://github.com/byvfx/clippa/issues/560): `copy_audio_args` in `clippa/cut.py`
+gives every cut of a source the same audio, with edits or without, and `cut_compilations` compares
+its parts' video codec, audio codec, sample rate and channels and refuses to join any that differ.
+**Can come back** if a new kind of cut sets its own audio arguments or a new join copies files without
+comparing them. A source in HE-AAC (some low-bitrate downloads) is not caught (expected, not tried):
+`ffprobe` gives it the same codec, rate and channels as the plain AAC an edited segment gets, and only
+its `profile` differs.
+
 ### Every Hindsight hook says `node: not found` after a deploy (2026-11-25)
 
 **Symptom.** Right after a `deploy/claude/deploy.sh`, every Hindsight hook in the NAS `claude`

@@ -70,6 +70,7 @@ def test_the_join_lists_the_parts_and_the_sidecar_keeps_the_overrides(tmp_path, 
         (tmp_path / "compilations" / "x.mp4.part").write_bytes(b"joined")
     monkeypatch.setattr(cut.subprocess, "run", run)
     monkeypatch.setattr(cut, "drop_output_link", lambda *a: None)
+    monkeypatch.setattr(cut, "media_format", lambda p: cut.Format("h264", "aac", 48000, 2))
     cut.cut_compilations(tmp_path, defaults, ["X"])
     lines = listed[0].splitlines()
     assert lines[0].endswith("compilations/parts/x.s1.mp4'") and lines[1].endswith("segments/s2_b.mp4'")

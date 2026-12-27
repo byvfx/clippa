@@ -5,7 +5,9 @@
                 joined in stream order, with YouTube chapters -> compilations/
   picks         Pass B picks from candidates.json, horizontal cut -> clips/
 
-Segments use stream copy (lossless, instant). A copy can only start on a keyframe
+Segments copy the video (lossless, instant), and the audio too when it is AAC stereo with
+nothing to bleep or fix; any other audio is encoded to AAC stereo (copy_audio_args), so every
+segment of a stream can be joined with the others. A copy can only start on a keyframe
 (Kick VODs: every ~4 s), so the start is moved back to the keyframe at or before it;
 otherwise the video track starts late and players that ignore the offset play the
 audio seconds behind. Picks are short and must start on a word, so they re-encode
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import bisect
 import io
+import json
 import os
 import shlex
 import subprocess
@@ -27,6 +30,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from pathlib import Path
+from typing import NamedTuple
 
 from . import audioedit, jsonstate, music
 from .config import for_stream, show_args
@@ -56,18 +60,55 @@ def keyframes(stream_dir: Path, src: Path) -> list[float]:
     return kf
 
 
+AAC = ["-c:a", "aac", "-b:a", "192k"]
+
+
 def encode_args(codec: str, crf: int) -> list[str]:
-    if codec == "copy":
-        return ["-c", "copy"]
-    audio = ["-c:a", "aac", "-b:a", "192k"]
     if codec == "h264_qsv":
-        return ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", str(crf), *audio]
+        return ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", str(crf), *AAC]
     if codec == "h264_nvenc":
-        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str(crf), *audio]
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str(crf), *AAC]
     if codec == "h264_vaapi":
         return ["-vaapi_device", "/dev/dri/renderD128", "-vf", "format=nv12,hwupload",
-                "-c:v", "h264_vaapi", "-qp", str(crf), *audio]
-    return ["-c:v", codec, "-crf", str(crf), "-preset", "veryfast", *audio]
+                "-c:v", "h264_vaapi", "-qp", str(crf), *AAC]
+    return ["-c:v", codec, "-crf", str(crf), "-preset", "veryfast", *AAC]
+
+
+class Format(NamedTuple):
+    """What files must share for a join that copies them (the concat demuxer plays every file
+    with the first one's codec settings)."""
+    video: str
+    audio: str
+    rate: int
+    channels: int
+
+    def __str__(self) -> str:
+        return f"{self.video}, {self.audio} {self.rate} Hz {self.channels} ch"
+
+
+def media_format(path: Path) -> Format:
+    """The format of the file's first video and first audio stream."""
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries",
+         "stream=codec_type,codec_name,sample_rate,channels", "-of", "json", str(path)],
+        check=True, capture_output=True, text=True).stdout
+    first = {}
+    for s in json.loads(out)["streams"]:
+        first.setdefault(s.get("codec_type"), s)
+    for kind in ("video", "audio"):
+        if kind not in first:
+            raise ClipperError(f"{path.name}: no {kind} track; a cut needs video and sound")
+    video, audio = first["video"], first["audio"]
+    return Format(video["codec_name"], audio["codec_name"], int(audio["sample_rate"]), audio["channels"])
+
+
+def copy_audio_args(source: Format, edited: bool) -> list[str]:
+    """The audio of a cut that copies the video. #560: every one from a source comes out in one
+    format, with audio edits or without, or cut_compilations couldn't join them. The rate and
+    channels are given because an edit's filter graph can come out in others."""
+    if source.audio == "aac" and source.channels == 2 and not edited:
+        return ["-c:a", "copy"]
+    return [*AAC, "-ar", str(min(source.rate, 96000)), "-ac", "2"]   # 96 kHz is the encoder's highest
 
 
 def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: int,
@@ -76,12 +117,12 @@ def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: 
     trim to `start` after decoding. Seeking a .ts straight to `start` can land past a
     keyframe, and the video then starts seconds after the audio.
     bleep: (Bleeper, words) to cover listed words in the audio. fixes: the music check's
-    fixes (music.Fixes) to apply. With either, a codec copy still copies the video and only
-    the audio is re-encoded. Returns the number of bleeped spans."""
+    fixes (music.Fixes) to apply. A codec copy copies the video; what it does with the audio is
+    copy_audio_args. Returns the number of bleeped spans."""
     seek = start if keyframe is None else keyframe + 0.005
     trim = [] if keyframe is None else ["-ss", f"{start - seek:.3f}"]
     tmp = dst.with_name(dst.stem + ".tmp.mp4")
-    maps, codecs, spans, stems = ["-map", "0:v:0", "-map", "0:a:0"], encode_args(codec, crf), [], []
+    maps, spans, stems = ["-map", "0:v:0", "-map", "0:a:0"], [], []
     script = dst.with_name(dst.stem + ".audio.txt")
     edits, tone = [], None
     # Filters see time from the seek point, before the output trim.
@@ -91,14 +132,14 @@ def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: 
         edits, tone = bleeper.edits(spans), bleeper.tone
     if fixes:
         edits += fixes.edits(start, end, seek)
+    codecs = (["-c:v", "copy", *copy_audio_args(media_format(src), bool(edits))] if codec == "copy"
+              else encode_args(codec, crf))
     if edits:
         audioedit.filter_script(edits, end - seek, script, tone)
         stems = [a for f in audioedit.stem_inputs(edits) for a in ("-protocol_whitelist", "file", "-i", f)]
         # inline, not -/filter_complex <file>: the NAS image's ffmpeg 5.1 lacks that (the
         # graph is one line; the stretches are in its .cmd file)
         maps = ["-filter_complex", script.read_text(encoding="utf-8"), "-map", "0:v:0", "-map", "[aout]"]
-        if codec == "copy":
-            codecs = ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
     drop_output_link(tmp, src.parent.name)
     try:
         subprocess.run(
@@ -145,8 +186,8 @@ def stream_durations(path: Path) -> dict[str, float]:
 
 def copy_cut(stream_dir: Path, src: Path, dst: Path, start: float, end: float,
              bleep: tuple | None = None, fixes=None) -> tuple[float, int]:
-    """Lossless cut starting on the keyframe at or before `start` (bleeped, and the music
-    check's fixes applied: ffmpeg_cut). Returns that start and the number of bleeped spans."""
+    """Cut with the video copied, starting on the keyframe at or before `start` (bleeped, and the
+    music check's fixes applied: ffmpeg_cut). Returns that start and the number of bleeped spans."""
     k = keyframe_before(stream_dir, src, start)
     # ffmpeg backs an input seek off by 3/23 s when the video has B-frames (Kick's does).
     # MPEG-TS then lands on the keyframe at or after that point, so a hair past k is right;
@@ -198,7 +239,7 @@ def cut_segments(stream_dir: Path, cfg: dict, ids: list[str] | None = None) -> N
               f"(+{s['start_s'] - s['cut_start_s']:.1f}s lead-in, {s['bleeps']} bleeps"
               f"{music.applied_note(fixed)}, {time.time() - t:.0f}s)", flush=True)
 
-    # Each cut is one ffmpeg (copy + the bleeped audio's AAC encode), so a few run at once.
+    # Each cut is one ffmpeg (copy + an AAC encode of audio that can't be copied), so a few run at once.
     with ThreadPoolExecutor(max(1, cfg["cut"]["parallel"])) as pool:
         list(pool.map(one, segs))
 
@@ -297,6 +338,15 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         segs = [jsonstate.load((seg_dir / s["file"]).with_suffix(".json"))
                 for s in segs]
         parts = override_parts(stream_dir, cfg, comp, segs, seg_dir, out_dir)
+        part_files = [Path(os.path.relpath(x["path"], stream_dir)).as_posix() for x in parts]
+        formats: dict[Format, list[str]] = {}
+        for x, name in zip(parts, part_files):
+            formats.setdefault(media_format(x["path"]), []).append(name)
+        if len(formats) > 1:
+            listed = "; ".join(f"{f}: {', '.join(names)}" for f, names in formats.items())
+            raise ClipperError(f"{comp['file']}: its parts differ, and joining them would corrupt the sound ({listed}); "
+                               "delete the files that aren't what a cut gives now (the source's video codec and "
+                               f"sample rate, AAC stereo) and run clippa cut {stream_dir.name} compilations again")
         spans, chapters, t = compilation_parts(parts)
         lines = []
         for s, (b, end) in zip(parts, spans):
@@ -318,8 +368,7 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         write_sidecar(dst, {**comp, "duration_s": round(t, 1), "chapters": chapters,
                             "parts": part_offsets(spans),
                             # each part's file, for its sidecar (the fixes its cut applied)
-                            "part_files": [Path(os.path.relpath(x["path"], stream_dir)).as_posix()
-                                           for x in parts],
+                            "part_files": part_files,
                             # and those fixes as joined: a segment cut again later rewrites its
                             # sidecar, not this video (the Music list and the check read these)
                             "part_music": [(jsonstate.read_or(x["path"].with_suffix(".json"), {}) or {}).get("music")

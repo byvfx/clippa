@@ -12,6 +12,11 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-26: A compilation from a YouTube or local source no longer turns to noise partway through (#560).
+  Segments of a source whose audio isn't AAC stereo (Opus, 5.1, mono) all get AAC stereo now, bleeped
+  or not; an AAC stereo source (Kick) is still copied untouched. `clippa cut` also refuses to join
+  parts whose formats differ, such as segments cut before this, and names the files (wiki
+  Bugs-to-remember).
 - 12-15: `clippa claims todo` and the daily digest count a video YouTube blocks nearly everywhere
   (`MOSTLY_GLOBAL_BLOCK`) as blocked, and leave out videos deleted on YouTube.
 - 12-13: A full code audit (OpenRouter, GPT-6.3 Astra; report in `reports/astra-audit-2026-12-13/`)

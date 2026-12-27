@@ -61,8 +61,10 @@ A shorter stream keeps the numbers as set. This is the same scaling the
 - **faces**: who is on screen, by face, over every keyframe (CPU, `clippa faces`): groups named
   against known faces kept for every show ([Faces](Faces)). The worker runs it after the fast
   lane, before the slow cut.
-- **cut**: lossless segment cuts on keyframes, re-encoded picks, bleeps; a few segments at once,
-  on the NAS beside the source with `[cut] backend = "nas"` ([NAS recorder](NAS-recorder)).
+- **cut**: segment cuts on keyframes with the video copied (the audio too where it is AAC stereo
+  with nothing to bleep or fix; any other audio is encoded to AAC stereo, so the segments can be
+  joined into compilations), re-encoded picks, bleeps; a few segments at once, on the NAS beside
+  the source with `[cut] backend = "nas"` ([NAS recorder](NAS-recorder)).
 - **meta**: titles, descriptions, tags, chapters and SRT captions.
 - **thumbs**: tabloid-style [covers](Covers) (a 9:16 one for each Short), with photos from the
   [cast library](Cast-library) for people talked about but not on screen.
