@@ -1,3 +1,9 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 from pytest import approx
 
@@ -86,3 +92,114 @@ def test_a_nas_cut_runs_the_package_it_sends(tmp_path, monkeypatch):
         cut.on_nas(streams / "kick-1", cfg, [])
     names = tarfile.open(fileobj=io.BytesIO(seen["tar"]), mode="r:gz").getnames()
     assert "clippa/cut.py" in names and "clipper.toml" in names and not any(n.startswith("clipper/") for n in names)
+
+
+# ---------- #560: every copy cut of a stream has one audio format ----------
+
+def test_a_kick_sources_audio_is_copied_when_nothing_is_edited():
+    assert cut.copy_audio_args(cut.Format("h264", "aac", 48000, 2), edited=False) == ["-c:a", "copy"]
+
+
+@pytest.mark.parametrize("audio, rate, channels, edits", [
+    ("aac", 48000, 2, [True]),   # with no edits it is copied, in the same format as this gives
+    ("aac", 44100, 2, [True]),
+    ("opus", 48000, 2, [False, True]),
+    ("aac", 48000, 6, [False, True]),
+    ("aac", 48000, 1, [False, True]),
+    ("ac3", 44100, 6, [False, True]),
+])
+def test_any_other_copy_cut_gets_aac_stereo_at_the_sources_rate(audio, rate, channels, edits):
+    source = cut.Format("h264", audio, rate, channels)
+    for edited in edits:
+        assert cut.copy_audio_args(source, edited) == [
+            "-c:a", "aac", "-b:a", "192k", "-ar", str(rate), "-ac", "2"]
+
+
+def test_a_rate_above_aacs_highest_comes_down_to_it():
+    args = cut.copy_audio_args(cut.Format("h264", "flac", 192000, 2), edited=False)
+    assert args[args.index("-ar") + 1] == "96000"   # the encoder refuses 192000
+
+
+def two_segments(sdir):
+    """A stream cut into s01 and s02, with a compilation of both that was joined before."""
+    segs = [{"id": i, "file": f"{i}.mp4", "title": i, "start_s": a, "end_s": a + 10.0, "cut_start_s": a, "cut": True}
+            for i, a in (("s01", 0.0), ("s02", 20.0))]
+    (sdir / "segments").mkdir()
+    (sdir / "compilations").mkdir()
+    for s in segs:
+        (sdir / "segments" / s["file"]).write_bytes(b"segment")
+        jsonstate.write((sdir / "segments" / s["file"]).with_suffix(".json"), s)
+    jsonstate.write(sdir / "segments.json", {"segments": segs, "compilations": [
+        {"topic": "t", "segments": ["s01", "s02"], "file": "t.mp4", "title": "t", "description": "d"}]})
+    joined = sdir / "compilations" / "t.mp4"
+    joined.write_bytes(b"the old join")
+    return joined
+
+
+def fake_tools(monkeypatch, audio):
+    """ffprobe answers from audio ({file name: (codec, rate, channels)}); ffmpeg writes its output."""
+    def run(cmd, **_):
+        out = Path(cmd[-1])
+        if cmd[0] == "ffmpeg":
+            out.write_bytes(b"a new join")
+            return SimpleNamespace(returncode=0)
+        codec, rate, channels = audio[out.name]
+        return SimpleNamespace(stdout=json.dumps({"streams": [
+            {"codec_type": "video", "codec_name": "h264"},
+            *([{"codec_type": "audio", "codec_name": codec, "sample_rate": str(rate), "channels": channels}]
+              if codec else [])]}))
+    monkeypatch.setattr(cut.subprocess, "run", run)
+
+
+@pytest.mark.parametrize("other", [("opus", 48000, 2), ("aac", 44100, 2), ("aac", 48000, 6)])
+def test_parts_with_different_audio_are_not_joined(tmp_path, monkeypatch, defaults, other):
+    joined = two_segments(tmp_path)
+    audio = {"s01.mp4": ("aac", 48000, 2), "s02.mp4": other}
+    fake_tools(monkeypatch, audio)
+    with pytest.raises(ClipperError) as e:
+        cut.cut_compilations(tmp_path, defaults)
+    said = str(e.value)
+    assert "t.mp4" in said and "segments/s01.mp4" in said and "segments/s02.mp4" in said and "\n" not in said
+    assert joined.read_bytes() == b"the old join"
+    assert [f.name for f in joined.parent.iterdir()] == ["t.mp4"]
+    audio["s02.mp4"] = audio["s01.mp4"]   # cut again: they match
+    cut.cut_compilations(tmp_path, defaults)
+    assert joined.read_bytes() == b"a new join"
+
+
+def test_a_part_with_no_sound_is_a_one_line_error(tmp_path, monkeypatch, defaults):
+    two_segments(tmp_path)
+    fake_tools(monkeypatch, {"s01.mp4": ("aac", 48000, 2), "s02.mp4": (None, 0, 0)})
+    with pytest.raises(ClipperError, match=r"^s02\.mp4: no audio"):
+        cut.cut_compilations(tmp_path, defaults)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_an_opus_source_with_one_bleeped_segment_joins_cleanly(tmp_path, defaults):
+    """A bleep re-encodes its segment's audio; the segment without one used to keep the Opus, and
+    the compilation of both was noise from there on."""
+    ff = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    subprocess.run([*ff, "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=8", "-f", "lavfi", "-i", "sine=f=440:d=8",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-g", "60", "-c:a", "libopus", "-ac", "2",
+                    str(tmp_path / "source.mkv")], check=True)
+    jsonstate.write(tmp_path / "segments.json", {
+        "segments": [{"id": i, "file": f"{i}.mp4", "title": i, "start_s": a, "end_s": a + 4, "duration_s": 4,
+                      "cut": True} for i, a in (("s01", 0), ("s02", 4))],
+        "compilations": [{"topic": "t", "segments": ["s01", "s02"], "file": "t.mp4", "title": "t",
+                          "description": "d"}]})
+    (tmp_path / "words.jsonl").write_text(json.dumps({"word": "bleepme", "start": 1.0, "end": 1.5, "seg": 0}) + "\n")
+    defaults["bleep"].update(mode="bleep", patterns=["bleepme"])
+    defaults["music"]["detector"] = "off"
+
+    cut.cut_segments(tmp_path, defaults)
+    cut.cut_compilations(tmp_path, defaults)
+
+    assert [jsonstate.load(tmp_path / "segments" / f"{i}.json")["bleeps"] for i in ("s01", "s02")] == [1, 0]
+    joined = tmp_path / "compilations" / "t.mp4"
+    said = subprocess.run([*ff, "-i", str(joined), "-map", "0:a", "-f", "null", "-"], capture_output=True, text=True,
+                          check=False)
+    assert said.stderr == ""
+    codecs = [subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name",
+                              "-of", "csv=p=0", str(tmp_path / "segments" / f"{i}.mp4")],
+                             capture_output=True, text=True, check=True).stdout.strip() for i in ("s01", "s02")]
+    assert codecs == ["aac", "aac"]
