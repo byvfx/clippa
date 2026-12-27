@@ -316,8 +316,8 @@ def candidates(cfg: dict, findings: list[dict], have: dict[str, dict]) -> tuple[
         if f.get("source") == "our streams":
             sid = (f.get("url") or "").split(" ")[0]
             it = our_stream(cfg, sid) if sid and sid not in seen else None
-        elif (f.get("source") == "kick" and f.get("id") and f["id"] not in seen
-              and (o := our_stream(cfg, f["id"]))):
+        elif ((f.get("key") or swarm.finding_key(f)).startswith("kick:") and f.get("id") and f["id"] not in seen
+              and (o := our_stream(cfg, f["id"]))):   # by key: a web search that saw it first keeps its source
             # a VOD we recorded ourselves: linked, with its VOD page rather than the channel's, and
             # whether or not Kick would let us download it
             it = {**o, "url": f["url"]}
