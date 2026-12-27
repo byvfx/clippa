@@ -64,6 +64,8 @@ AAC = ["-c:a", "aac", "-b:a", "192k"]
 
 
 def encode_args(codec: str, crf: int) -> list[str]:
+    if codec == "copy":
+        return ["-c", "copy"]
     if codec == "h264_qsv":
         return ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", str(crf), *AAC]
     if codec == "h264_nvenc":
