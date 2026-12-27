@@ -159,19 +159,32 @@ def fake_tools(monkeypatch, audio):
                                    ("aac", 48000, 2, "HE-AAC")])
 def test_parts_with_different_audio_are_not_joined(tmp_path, monkeypatch, defaults, other):
     joined = two_segments(tmp_path)
-    audio = {"s01.mp4": ("aac", 48000, 2), "s02.mp4": other}
+    (tmp_path / "source.ts").write_bytes(b"source")
+    audio = {"source.ts": ("aac", 48000, 2), "s01.mp4": ("aac", 48000, 2), "s02.mp4": other}
     fake_tools(monkeypatch, audio)
     with pytest.raises(ClipperError) as e:
         cut.cut_compilations(tmp_path, defaults)
     said = str(e.value)
     assert "t.mp4" in said and "segments/s01.mp4" in said and "segments/s02.mp4" in said and "\n" not in said
-    # the way out never deletes a file: a stream whose source was pruned can't cut one again
-    assert f"clippa cut {tmp_path.name} segments --items s01,s02" in said and "delete" not in said
+    # the way out names the one a cut of this source wouldn't give now, and never deletes a segment
+    assert f"clippa cut {tmp_path.name} segments --items s02," not in said
+    assert f"clippa cut {tmp_path.name} segments --items s02" in said and "delete" not in said
     assert joined.read_bytes() == b"the old join"
     assert [f.name for f in joined.parent.iterdir()] == ["t.mp4"]
     audio["s02.mp4"] = audio["s01.mp4"]   # cut again: they match
     cut.cut_compilations(tmp_path, defaults)
     assert joined.read_bytes() == b"a new join"
+
+
+def test_with_the_source_pruned_the_refusal_offers_no_cut_and_no_delete(tmp_path, monkeypatch, defaults):
+    """Nothing can be cut again without the source, and a deleted part would be gone for good."""
+    two_segments(tmp_path)
+    fake_tools(monkeypatch, {"s01.mp4": ("aac", 48000, 2), "s02.mp4": ("opus", 48000, 2)})
+    with pytest.raises(ClipperError) as e:
+        cut.cut_compilations(tmp_path, defaults)
+    said = str(e.value)
+    assert "source is gone" in said and "--items" not in said and "delete" not in said and "\n" not in said
+    assert "Bugs-to-remember" in said
 
 
 def test_he_aac_is_never_copied_as_if_it_were_what_an_encode_gives(tmp_path, monkeypatch):
@@ -188,20 +201,24 @@ def test_a_part_with_a_file_of_its_own_is_named_as_one_to_delete(tmp_path, monke
     cut again once it is gone, so the refusal says which file that is."""
     two_segments(tmp_path)
     with jsonstate.update(tmp_path / "segments.json", {}) as data:
-        data["compilations"][0]["parts_override"] = {"s01": [2.0, 10.0]}
+        data["compilations"][0]["parts_override"] = {"s01": [2.0, 10.0], "s02": [22.0, 30.0]}
     (tmp_path / "source.ts").write_bytes(b"source")
-    jsonstate.write(tmp_path / "keyframes.json", [0.0, 2.0])
+    jsonstate.write(tmp_path / "keyframes.json", [0.0, 2.0, 20.0, 22.0])
     own = tmp_path / "compilations" / "parts" / "t.s01.mp4"
     own.parent.mkdir()
-    own.write_bytes(b"part")
-    jsonstate.write(own.with_suffix(".json"), {"id": "s01", "start_s": 2.0, "end_s": 10.0, "cut_start_s": 2.0,
-                                               "music": []})
-    fake_tools(monkeypatch, {"t.s01.mp4": ("opus", 48000, 2), "s02.mp4": ("aac", 48000, 2)})
+    for f, (a, b) in ((own, (2.0, 10.0)), (own.with_name("t.s02.mp4"), (22.0, 30.0))):
+        f.write_bytes(b"part")
+        jsonstate.write(f.with_suffix(".json"), {"id": f.stem[2:], "start_s": a, "end_s": b, "cut_start_s": a,
+                                                 "music": []})
+    # an Opus source: a cut gives AAC now, so the Opus part is the one from before
+    fake_tools(monkeypatch, {"source.ts": ("opus", 48000, 2), "t.s01.mp4": ("opus", 48000, 2),
+                             "t.s02.mp4": ("aac", 48000, 2)})
     with pytest.raises(ClipperError) as e:
         cut.cut_compilations(tmp_path, defaults)
     said = str(e.value)
-    assert "compilations/parts/t.s01.mp4" in said.split("delete")[1] and "\n" not in said
-    assert own.exists()
+    todo = said.split("delete")[1]
+    assert "compilations/parts/t.s01.mp4" in todo and "t.s02.mp4" not in todo and "--items" not in said
+    assert "\n" not in said and own.exists()
 
 
 def test_a_part_ffprobe_cant_read_is_a_one_line_error(tmp_path, monkeypatch, defaults):
