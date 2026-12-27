@@ -115,9 +115,10 @@ def test_any_other_copy_cut_gets_aac_stereo_at_the_sources_rate(audio, rate, cha
             "-c:a", "aac", "-b:a", "192k", "-ar", str(rate), "-ac", "2"]
 
 
-def test_a_rate_above_aacs_highest_comes_down_to_it():
-    args = cut.copy_audio_args(cut.Format("h264", "flac", 192000, 2), edited=False)
-    assert args[args.index("-ar") + 1] == "96000"   # the encoder refuses 192000
+@pytest.mark.parametrize("rate", [192000, 50000, 22254])
+def test_a_rate_the_aac_encoder_refuses_becomes_48_khz(rate):
+    args = cut.copy_audio_args(cut.Format("h264", "flac", rate, 2), edited=False)
+    assert args[args.index("-ar") + 1] == "48000"
 
 
 def two_segments(sdir):
@@ -160,6 +161,8 @@ def test_parts_with_different_audio_are_not_joined(tmp_path, monkeypatch, defaul
         cut.cut_compilations(tmp_path, defaults)
     said = str(e.value)
     assert "t.mp4" in said and "segments/s01.mp4" in said and "segments/s02.mp4" in said and "\n" not in said
+    # the way out never deletes a file: a stream whose source was pruned can't cut one again
+    assert f"clippa cut {tmp_path.name} segments --items s01,s02" in said and "delete" not in said
     assert joined.read_bytes() == b"the old join"
     assert [f.name for f in joined.parent.iterdir()] == ["t.mp4"]
     audio["s02.mp4"] = audio["s01.mp4"]   # cut again: they match
