@@ -138,21 +138,25 @@ def two_segments(sdir):
 
 
 def fake_tools(monkeypatch, audio):
-    """ffprobe answers from audio ({file name: (codec, rate, channels)}); ffmpeg writes its output."""
+    """ffprobe answers from audio ({file name: (codec, rate, channels), or with a profile after
+    them; None for a file it can't read}); ffmpeg writes its output."""
     def run(cmd, **_):
         out = Path(cmd[-1])
         if cmd[0] == "ffmpeg":
             out.write_bytes(b"a new join")
             return SimpleNamespace(returncode=0)
-        codec, rate, channels = audio[out.name]
-        return SimpleNamespace(stdout=json.dumps({"streams": [
-            {"codec_type": "video", "codec_name": "h264"},
-            *([{"codec_type": "audio", "codec_name": codec, "sample_rate": str(rate), "channels": channels}]
-              if codec else [])]}))
+        if audio[out.name] is None:
+            return SimpleNamespace(returncode=1, stdout="", stderr=f"{out}: moov atom not found\n")
+        codec, rate, channels, *profile = audio[out.name]
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({"streams": [
+            {"codec_type": "video", "codec_name": "h264", "profile": "High"},
+            *([{"codec_type": "audio", "codec_name": codec, "profile": (profile or ["LC"])[0],
+                "sample_rate": str(rate), "channels": channels}] if codec else [])]}))
     monkeypatch.setattr(cut.subprocess, "run", run)
 
 
-@pytest.mark.parametrize("other", [("opus", 48000, 2), ("aac", 44100, 2), ("aac", 48000, 6)])
+@pytest.mark.parametrize("other", [("opus", 48000, 2), ("aac", 44100, 2), ("aac", 48000, 6),
+                                   ("aac", 48000, 2, "HE-AAC")])
 def test_parts_with_different_audio_are_not_joined(tmp_path, monkeypatch, defaults, other):
     joined = two_segments(tmp_path)
     audio = {"s01.mp4": ("aac", 48000, 2), "s02.mp4": other}
@@ -168,6 +172,41 @@ def test_parts_with_different_audio_are_not_joined(tmp_path, monkeypatch, defaul
     audio["s02.mp4"] = audio["s01.mp4"]   # cut again: they match
     cut.cut_compilations(tmp_path, defaults)
     assert joined.read_bytes() == b"a new join"
+
+
+def test_he_aac_is_never_copied_as_if_it_were_what_an_encode_gives(tmp_path, monkeypatch):
+    """An edited cut's audio is AAC-LC. HE-AAC is another bitstream under the same codec name, rate
+    and channels, so a source in it is encoded like any other that isn't AAC-LC stereo."""
+    fake_tools(monkeypatch, {"source.mp4": ("aac", 48000, 2, "HE-AAC"), "kick.ts": ("aac", 48000, 2)})
+    args = cut.copy_audio_args(cut.media_format(tmp_path / "source.mp4"), edited=False)
+    assert args[:2] == ["-c:a", "aac"]
+    assert cut.copy_audio_args(cut.media_format(tmp_path / "kick.ts"), edited=False) == ["-c:a", "copy"]
+
+
+def test_a_part_with_a_file_of_its_own_is_named_as_one_to_delete(tmp_path, monkeypatch, defaults):
+    """Cutting the segments again doesn't touch a trimmed compilation's own part file: it is only
+    cut again once it is gone, so the refusal says which file that is."""
+    two_segments(tmp_path)
+    with jsonstate.update(tmp_path / "segments.json", {}) as data:
+        data["compilations"][0]["parts_override"] = {"s01": [2.0, 10.0]}
+    own = tmp_path / "compilations" / "parts" / "t.s01.mp4"
+    own.parent.mkdir()
+    own.write_bytes(b"part")
+    jsonstate.write(own.with_suffix(".json"), {"id": "s01", "start_s": 2.0, "end_s": 10.0, "cut_start_s": 2.0,
+                                               "music": []})
+    fake_tools(monkeypatch, {"t.s01.mp4": ("opus", 48000, 2), "s02.mp4": ("aac", 48000, 2)})
+    with pytest.raises(ClipperError) as e:
+        cut.cut_compilations(tmp_path, defaults)
+    said = str(e.value)
+    assert "compilations/parts/t.s01.mp4" in said.split("delete")[1] and "\n" not in said
+    assert own.exists()
+
+
+def test_a_part_ffprobe_cant_read_is_a_one_line_error(tmp_path, monkeypatch, defaults):
+    two_segments(tmp_path)
+    fake_tools(monkeypatch, {"s01.mp4": ("aac", 48000, 2), "s02.mp4": None})
+    with pytest.raises(ClipperError, match=r"^s02\.mp4: .*moov atom not found$"):
+        cut.cut_compilations(tmp_path, defaults)
 
 
 def test_a_part_with_no_sound_is_a_one_line_error(tmp_path, monkeypatch, defaults):
