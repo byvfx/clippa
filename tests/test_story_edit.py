@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pytest
 from conftest import ROOT
@@ -7,6 +8,7 @@ from test_story import transcribed
 from clippa import (
     config,
     jsonstate,
+    kick,
     media,
     meta,
     receipts,
@@ -704,3 +706,59 @@ def test_a_part_left_out_names_its_lead_in_only_when_it_has_one(defaults, tmp_pa
     jsonstate.write(sdir / "story.json", data)
     _, words, _ = story_edit.trim_plan(defaults, sdir, 0.0, 118.0, parts=drop)
     assert "P02 (Ch 2) left out" in words and not any("lead-in" in w for w in words if w.startswith("P02"))
+
+
+def test_a_kick_vod_part_carries_what_its_address_is_asked_by(cfg, planned):
+    """#559: Kick's list gives no address any more, so the catalog item has none stored. The part
+    keeps the channel id and start time the cut asks Kick with; one of our own streams, read from
+    disk, carries neither."""
+    d = story.story_dir(cfg, planned)
+    transcribed(d / "kick-7", "and that is when he said the score was 590 on his own stream", start=300)
+    cat = jsonstate.read(d / "catalog.json", {})
+    page = "https://kick.com/dsp/videos/01a29110-4f98-7d00-b09b-b9aaf3f9f5e7"
+    cat["kick-7"] = {"id": "kick-7", "source": "kick", "url": page, "channel_id": 77,
+                     "started_at": "2026-10-30T01:00:00+00:00"}
+    save_catalog(d, cat)
+    ms = jsonstate.read(d / "moments.json", {})["moments"]
+    ms.append({**moment("M04", "kick-7", 300.0, "he said the score was 590", channel="dsp"),
+               "source": "kick", "url": page, "subject": d.name})
+    jsonstate.write(d / "moments.json", {"moments": ms})
+    cfg["story"]["show"] = "kino"
+    theirs, ours = story_edit.plan(cfg, planned, claude=EditLLM(["M04", "M02"]))["parts"]
+    assert (theirs["channel_id"], theirs["started_at"]) == (77, "2026-10-30T01:00:00+00:00")
+    assert "channel_id" not in ours and "started_at" not in ours
+
+
+def kick_part(**more):
+    return {"id": "P01", "source": "kick", "start": 10.0, "end": 40.0, "page": "",
+            "url": "https://kick.com/dsp/videos/01a29110-4f98-7d00-b09b-b9aaf3f9f5e7", **more}
+
+
+def fetched_from(monkeypatch, cfg, tmp_path, part):
+    """`story_edit.fetch` with yt-dlp faked: the url it was handed."""
+    seen = []
+
+    def run_retrying(cfg, *args, retry_on):
+        seen.append(args[-1])
+        (tmp_path / "P01.src.dl.mp4").write_bytes(b"mp4")
+        return subprocess.CompletedProcess(args, 0, "", ""), False
+
+    monkeypatch.setattr(story_edit.ytdl, "run_retrying", run_retrying)
+    story_edit.fetch(cfg, part, tmp_path / "P01.src.mp4")
+    return seen
+
+
+def test_a_kick_section_downloads_from_the_address_kick_gives_now(cfg, tmp_path, monkeypatch):
+    """#559: yt-dlp can't read a Kick VOD page, so the cut asks Kick for the playlist."""
+    asked = []
+    monkeypatch.setattr(kick, "vod_address",
+                        lambda name, cid, started, cfg: asked.append((name, cid, started)) or "https://stream/now.m3u8")
+    part = kick_part(channel_id=77, started_at="2026-10-30T01:00:00+00:00")
+    assert fetched_from(monkeypatch, cfg, tmp_path, part) == ["https://stream/now.m3u8"]
+    assert asked == [("P01", 77, "2026-10-30T01:00:00+00:00")]
+
+
+def test_a_kick_section_with_a_stored_address_downloads_from_it(cfg, tmp_path, monkeypatch):
+    """A part planned before Kick's change has the playlist as its url, and asks for nothing."""
+    monkeypatch.setattr(kick, "vod_address", lambda *a: pytest.fail("asked Kick"))
+    assert fetched_from(monkeypatch, cfg, tmp_path, kick_part(url="https://stream/then.m3u8")) == ["https://stream/then.m3u8"]

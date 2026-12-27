@@ -47,7 +47,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from . import jsonstate, media, ytdl
+from . import jsonstate, kick, media, ytdl
 from .archive import item_dir, load_catalog, subject_dir
 from .errors import ClipperError
 from .story import PLATFORMS
@@ -225,6 +225,8 @@ def plan(cfg: dict, slug: str, force: bool = False, claude=None) -> dict:
         parts.append({"id": f"P{len(parts) + 1:02d}", "use": True, "moments": [m["id"]], "chapter": x["chapter"],
                       "subject": m["subject"], "item": m["item"], "dir": stored_dir(cfg, idir, m["ours"]), "source": m["source"],
                       "url": it.get("m3u8") or m["url"], "page": m["page"] or m["url"], "ours": m["ours"],
+                      # a Kick VOD with no address stored: what `fetch` asks Kick for it by
+                      **({} if it.get("m3u8") else {k: it[k] for k in ("channel_id", "started_at") if it.get(k)}),
                       "channel": label(shc, m), "date": m["date"], "title": m["title"], "role": m["role"],
                       "start": a, "end": z, "found": found, "quote": m["quote"],
                       "lead_in": x.get("lead_in", "").strip(), "why": x["why"], "note": ""})
@@ -376,6 +378,8 @@ def fetch(cfg: dict, p: dict, dst: Path) -> str:
     url = p["url"]
     if p["source"] == "odysee" and url.startswith("lbry://"):
         url = p["page"]
+    if p.get("channel_id"):  # yt-dlp can't read a Kick VOD page
+        url = kick.vod_address(p["id"], p["channel_id"], p["started_at"], cfg)
     retry = ytdl.AGE + ytdl.BOT if cfg["story"]["youtube_bot_retry"] else ytdl.AGE
     res, _ = ytdl.run_retrying(cfg, *args, url, retry_on=retry)
     if res.returncode or not tmp.exists():

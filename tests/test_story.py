@@ -85,6 +85,23 @@ def test_findings_become_items_and_our_streams_are_linked(cfg, tmp_path):
     assert story.candidates(cfg, found, {"yt-aaaaaaaaaaa": {}})[1][0]["id"] == "kick-7"  # already have it
 
 
+def test_a_kick_finding_is_an_item_when_it_can_be_downloaded():
+    """#559: Kick's list no longer has the address, so a finding says which VOD it is (channel_id
+    and start); one found before that has the address itself."""
+    f = {"key": "kick:" + "2" * 36, "source": "kick", "id": "kick-7", "url": "https://kick.com/x/videos/2",
+         "title": "their VOD", "duration_s": 3600}
+    it = story.as_item({**f, "channel_id": 77, "started_at": "2026-12-20T01:28:15+00:00"})
+    assert (it["id"], it["source"], it["channel_id"], it["started_at"]) == (
+        "kick-7", "kick", 77, "2026-12-20T01:28:15+00:00")
+    assert "m3u8" not in it
+    old = story.as_item({**f, "m3u8": "https://stream/y.m3u8"})
+    assert (old["id"], old["m3u8"]) == ("kick-7", "https://stream/y.m3u8")
+    assert story.as_item(f) is None  # a web page about it: neither
+    assert story.as_item({**f, "m3u8": ""}) is None
+    # one Kick won't let us download is a lead to read about, never an item to pay a slot for
+    assert story.as_item({**f, "channel_id": 77, "subscriber_only": True}) is None
+
+
 def test_triage_keeps_to_the_limits():
     its = [{"id": str(k), "duration_s": s} for k, s in enumerate([1800, 0, 3600, 600])]
     keep, left = story.fit(its, max_videos=3, max_hours=2.0)
@@ -200,6 +217,50 @@ def test_given_urls(cfg):
     assert (it["id"], it["source"], it["key"]) == ("yt-aaaaaaaaaaa", "youtube", "yt:aaaaaaaaaaa")
     with pytest.raises(ClipperError, match="not a YouTube"):
         story.given_item(cfg, "https://rumble.com/v123-jer.html")
+
+
+def test_a_subscriber_only_kick_vod_given_by_hand_is_refused_at_once(cfg, monkeypatch):
+    """`story add` fails on a url it can't ingest when it is given, not at the ingest it would stop."""
+    from clippa import kick
+
+    url = "https://kick.com/don/videos/" + "2" * 36
+    monkeypatch.setattr(kick, "list_videos", lambda ch, cfg: [
+        {"id": "kick-7", "source": "kick", "url": url, "channel_id": 77, "subscriber_only": True}])
+    with pytest.raises(ClipperError, match="subscriber-only"):
+        story.given_item(cfg, url)
+
+
+def test_a_subscriber_only_vod_we_recorded_ourselves_is_still_linked(cfg, monkeypatch):
+    """Our own recording needs no download, so what Kick allows doesn't matter: found by the
+    swarm or given by hand, the VOD is linked as any other stream of ours."""
+    from clippa import kick
+
+    ours = cfg["paths"]["streams"] / "kick-7"
+    ours.mkdir(parents=True)
+    (ours / "words.jsonl").write_text("", encoding="utf-8")
+    jsonstate.write(ours / "meta.json", {"channel": "don", "started_at": "2026-12-20T01:28:15+00:00"})
+    url = "https://kick.com/don/videos/" + "2" * 36
+    listed = {"id": "kick-7", "source": "kick", "url": url, "channel_id": 77, "subscriber_only": True}
+    found = [{**listed, "key": "kick:" + "2" * 36, "title": "locked", "duration_s": 3600},
+             {**listed, "id": "kick-8", "key": "kick:" + "3" * 36, "url": url[:-1] + "3", "title": "not ours",
+              "duration_s": 3600}]
+    linked, cands = story.candidates(cfg, found, {})
+    assert [(it["id"], it["url"]) for it in linked] == [("kick-7", url)] and cands == []
+    # a web search saw it first: the finding keeps that source, and its key says it is the Kick VOD
+    assert [it["id"] for it in story.candidates(cfg, [{**found[0], "source": "web"}], {})[0]] == ["kick-7"]
+    monkeypatch.setattr(kick, "list_videos", lambda ch, cfg: [listed])
+    assert story.given_item(cfg, url)["id"] == "kick-7"
+
+
+def test_a_refused_vods_message_names_the_listed_url_not_the_one_typed(cfg, monkeypatch):
+    from clippa import kick
+
+    url = "https://kick.com/don/videos/" + "2" * 36
+    monkeypatch.setattr(kick, "list_videos", lambda ch, cfg: [
+        {"id": "kick-7", "source": "kick", "url": url, "channel_id": 77, "subscriber_only": True}])
+    with pytest.raises(ClipperError) as err:
+        story.given_item(cfg, url + "?t=typed")
+    assert str(err.value).startswith(url + ": ")
 
 
 def test_a_failed_download_stops_before_the_dossier(cfg, monkeypatch):

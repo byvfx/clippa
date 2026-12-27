@@ -102,6 +102,10 @@ in a show's `channels` list in `clipper.toml`, or the stream belongs to no show.
 
 ## Notes
 
+- **Kick subscriber-only VODs** can't be fetched: Kick gives no address to download one from, and
+  clippa has no Kick sign-in. The fetch says so and leaves nothing behind. Ask the streamer for a copy and
+  fetch the file ([A file you already have](#a-file-you-already-have)), or fetch their public
+  YouTube copy if there is one. `--no-video` still pulls the VOD's chat.
 - **Twitch chat** takes about 5 minutes for a 3-hour VOD: Twitch serves a minute or so of
   messages per request. A subscriber-only VOD needs the cookies of a signed-in browser as a
   Netscape `cookies.txt`; save it as `secrets/twitch_cookies.txt` (or set `[paths] twitch_cookies`); no file means
