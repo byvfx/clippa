@@ -51,9 +51,10 @@ source, or on code from before the fix, encode the odd file's audio to match the
 gives every cut of a source the same audio, with edits or without, and `cut_compilations` compares
 its parts' video codec, audio codec, sample rate and channels and refuses to join any that differ.
 **Can come back** if a new kind of cut sets its own audio arguments or a new join copies files without
-comparing them. A source in HE-AAC (some low-bitrate downloads) is not caught (expected, not tried):
-`ffprobe` gives it the same codec, rate and channels as the plain AAC an edited segment gets, and only
-its `profile` differs.
+comparing them. A source in HE-AAC (some low-bitrate downloads) has the same codec name, rate and
+channels as the AAC-LC an edited segment gets, so the probe reads its `profile` too: it is encoded like
+any other audio that isn't AAC-LC stereo, and never joined with plain AAC (from the code, not tried:
+nothing here could encode HE-AAC).
 
 ### Every Hindsight hook says `node: not found` after a deploy (2026-11-25)
 

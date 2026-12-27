@@ -189,6 +189,8 @@ def test_a_part_with_a_file_of_its_own_is_named_as_one_to_delete(tmp_path, monke
     two_segments(tmp_path)
     with jsonstate.update(tmp_path / "segments.json", {}) as data:
         data["compilations"][0]["parts_override"] = {"s01": [2.0, 10.0]}
+    (tmp_path / "source.ts").write_bytes(b"source")
+    jsonstate.write(tmp_path / "keyframes.json", [0.0, 2.0])
     own = tmp_path / "compilations" / "parts" / "t.s01.mp4"
     own.parent.mkdir()
     own.write_bytes(b"part")

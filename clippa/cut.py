@@ -91,19 +91,27 @@ class Format(NamedTuple):
 
 
 def media_format(path: Path) -> Format:
-    """The format of the file's first video and first audio stream."""
+    """The format of the file's first video and first audio stream. Its audio is "aac" only for
+    AAC-LC, which is what an encode gives: HE-AAC has the same codec name, rate and channels and
+    is another bitstream, so it reads "aac (HE-AAC)" and is neither copied nor joined as plain AAC."""
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries",
-         "stream=codec_type,codec_name,sample_rate,channels", "-of", "json", str(path)],
-        check=True, capture_output=True, text=True).stdout
+         "stream=codec_type,codec_name,profile,sample_rate,channels", "-of", "json", str(path)],
+        check=False, capture_output=True, text=True)
+    if out.returncode:
+        why = (out.stderr.strip().splitlines() or ["no reason given"])[-1].rsplit(": ", 1)[-1]   # without the path
+        raise ClipperError(f"{path.name}: ffprobe couldn't read it: {why}")
     first = {}
-    for s in json.loads(out)["streams"]:
+    for s in json.loads(out.stdout)["streams"]:
         first.setdefault(s.get("codec_type"), s)
     for kind in ("video", "audio"):
         if kind not in first:
             raise ClipperError(f"{path.name}: no {kind} track; a cut needs video and sound")
     video, audio = first["video"], first["audio"]
-    return Format(video["codec_name"], audio["codec_name"], int(audio["sample_rate"]), audio["channels"])
+    name = audio["codec_name"]
+    if name == "aac" and audio.get("profile") != "LC":
+        name = f"aac ({audio.get('profile') or 'unknown profile'})"
+    return Format(video["codec_name"], name, int(audio["sample_rate"]), audio["channels"])
 
 
 def copy_audio_args(source: Format, edited: bool) -> list[str]:
@@ -348,10 +356,14 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
             formats.setdefault(media_format(x["path"]), []).append(name)
         if len(formats) > 1:
             listed = "; ".join(f"{f}: {', '.join(names)}" for f, names in formats.items())
-            # Cutting again never deletes a file: a stream whose source was pruned can't make one again.
+            # Cutting segments again never deletes a file: a stream whose source was pruned can't make
+            # one again. A part's own file is only cut again once it is gone, so that one is named.
+            own = ", ".join(n for x, n in zip(parts, part_files) if x["path"].parent != seg_dir)
             raise ClipperError(f"{comp['file']}: its parts differ, and joining them would corrupt the sound ({listed}); "
                                f"cut its segments again (clippa cut {stream_dir.name} segments --items "
-                               f"{','.join(comp['segments'])}), then clippa cut {stream_dir.name} compilations: "
+                               f"{','.join(comp['segments'])}), then clippa cut {stream_dir.name} compilations"
+                               + (f"; if a part's own file is the one that differs, first delete it ({own}), "
+                                  "which needs the stream's source" if own else "") + ": "
                                + wiki.page("Bugs-to-remember", "a-compilation-plays-fine-then-turns-to-noise-2026-12-16"))
         spans, chapters, t = compilation_parts(parts)
         lines = []
