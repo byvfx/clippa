@@ -230,6 +230,37 @@ def test_a_subscriber_only_kick_vod_given_by_hand_is_refused_at_once(cfg, monkey
         story.given_item(cfg, url)
 
 
+def test_a_subscriber_only_vod_we_recorded_ourselves_is_still_linked(cfg, monkeypatch):
+    """Our own recording needs no download, so what Kick allows doesn't matter: found by the
+    swarm or given by hand, the VOD is linked as any other stream of ours."""
+    from clippa import kick
+
+    ours = cfg["paths"]["streams"] / "kick-7"
+    ours.mkdir(parents=True)
+    (ours / "words.jsonl").write_text("", encoding="utf-8")
+    jsonstate.write(ours / "meta.json", {"channel": "don", "started_at": "2026-12-20T01:28:15+00:00"})
+    url = "https://kick.com/don/videos/" + "2" * 36
+    listed = {"id": "kick-7", "source": "kick", "url": url, "channel_id": 77, "subscriber_only": True}
+    found = [{**listed, "key": "kick:" + "2" * 36, "title": "locked", "duration_s": 3600},
+             {**listed, "id": "kick-8", "key": "kick:" + "3" * 36, "url": url[:-1] + "3", "title": "not ours",
+              "duration_s": 3600}]
+    linked, cands = story.candidates(cfg, found, {})
+    assert [(it["id"], it["url"]) for it in linked] == [("kick-7", url)] and cands == []
+    monkeypatch.setattr(kick, "list_videos", lambda ch, cfg: [listed])
+    assert story.given_item(cfg, url)["id"] == "kick-7"
+
+
+def test_a_refused_vods_message_names_the_listed_url_not_the_one_typed(cfg, monkeypatch):
+    from clippa import kick
+
+    url = "https://kick.com/don/videos/" + "2" * 36
+    monkeypatch.setattr(kick, "list_videos", lambda ch, cfg: [
+        {"id": "kick-7", "source": "kick", "url": url, "channel_id": 77, "subscriber_only": True}])
+    with pytest.raises(ClipperError) as err:
+        story.given_item(cfg, url + "?t=typed")
+    assert str(err.value).startswith(url + ": ")
+
+
 def test_a_failed_download_stops_before_the_dossier(cfg, monkeypatch):
     from clippa import archive
 

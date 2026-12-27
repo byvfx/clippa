@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import time
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -1730,6 +1731,28 @@ def test_a_vods_address_is_found_by_its_start_time(defaults, monkeypatch, starte
     same VOD, so the start (which the two may round a second apart) is what names it."""
     fake_kick(monkeypatch)
     assert kick.vod_address("kick-5", 77, started_at, defaults) == MASTER
+
+
+def test_the_vod_that_started_closest_is_the_one(defaults, monkeypatch):
+    """A restart a second later is listed first; the VOD asked for is the one whose start matches."""
+    fake_kick(monkeypatch)
+    listing = kick._get(WEB_VIDEOS, "ua")["data"]
+    listing.insert(0, {**listing[0], "start_time": "2026-12-20T01:28:16Z"})   # the newer VOD's id and address
+    assert kick.vod_address("kick-5", 77, STARTED, defaults) == MASTER
+
+
+def test_a_vod_removed_between_the_list_and_its_detail_is_a_one_line_refusal(defaults, monkeypatch):
+    fake_kick(monkeypatch)
+    answer = kick._get
+
+    def get(url, ua, limiter=None):
+        if url.endswith(WEB_ID):
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        return answer(url, ua, limiter)
+
+    monkeypatch.setattr(kick, "_get", get)
+    with pytest.raises(ClipperError, match="^kick-5: .*no longer lists"):
+        kick.vod_address("kick-5", 77, STARTED, defaults)
 
 
 @pytest.mark.parametrize("status, address, started_at, says", [
