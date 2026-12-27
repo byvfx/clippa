@@ -292,8 +292,8 @@ def given_item(cfg: dict, url: str) -> dict:
         it = next((v for v in kick.list_videos(m.group(1).lower(), cfg) if v["url"].endswith(m.group(2))), None)
         if not it:
             raise ClipperError(f"{url}: not in {m.group(1)}'s Kick videos")
-        if it.get("subscriber_only"):
-            raise ClipperError(f"{url}: this VOD is subscriber-only on Kick, so it can't be downloaded")
+        if it.get("subscriber_only") and not our_stream(cfg, it["id"]):   # our own recording needs no download
+            raise ClipperError(f"{it['url']}: this VOD is subscriber-only on Kick, so it can't be downloaded")
         return {**it, "via": f["why"], "key": swarm.finding_key(it)}
     if m := re.match(r"https?://odysee\.com/(@[^/]+/[^/?#]+)", url):
         uri = "lbry://" + m.group(1)
@@ -316,11 +316,13 @@ def candidates(cfg: dict, findings: list[dict], have: dict[str, dict]) -> tuple[
         if f.get("source") == "our streams":
             sid = (f.get("url") or "").split(" ")[0]
             it = our_stream(cfg, sid) if sid and sid not in seen else None
+        elif (f.get("source") == "kick" and f.get("id") and f["id"] not in seen
+              and (o := our_stream(cfg, f["id"]))):
+            # a VOD we recorded ourselves: linked, with its VOD page rather than the channel's, and
+            # whether or not Kick would let us download it
+            it = {**o, "url": f["url"]}
         else:
             it = as_item(f)
-            # a VOD we recorded ourselves: linked, with its VOD page rather than the channel's
-            if it and it["source"] == "kick" and it["id"] not in seen and (o := our_stream(cfg, it["id"])):
-                it = {**o, "url": it["url"]}
         if not it or it["id"] in seen or 0 < it["duration_s"] < min_s:
             continue
         seen.add(it["id"])

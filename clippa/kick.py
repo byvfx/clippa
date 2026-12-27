@@ -176,17 +176,23 @@ def vod_address(name: str, channel_id: int, started_at: str, cfg: dict,
     start = _parse_ts(started_at).timestamp()
     # Matched by start time: a VOD from before about 2026-12-10 has a v4 uuid in the v2 list and
     # another id (a v7) here, and the detail below 404s on the v4.
-    row = next((v for v in _get(videos, ua, limiter)["data"]
-                if v.get("start_time") and abs(_parse_ts(v["start_time"]).timestamp() - start) < 2), None)
-    if row is None:
-        raise ClipperError(f"{name}: Kick no longer lists a VOD that started at {started_at} (expired or "
-                           f"removed), so there is nothing to download")
+    gone = ClipperError(f"{name}: Kick no longer lists a VOD that started at {started_at} (expired or "
+                        f"removed), so there is nothing to download")
+    off = lambda v: abs(_parse_ts(v["start_time"]).timestamp() - start)
+    row = min((v for v in _get(videos, ua, limiter)["data"] if v.get("start_time")), key=off, default=None)
+    if row is None or off(row) >= 2:
+        raise gone
     if row.get("status") == "sub_only":
         raise ClipperError(f"{name}: this VOD is subscriber-only on Kick, so there is no address to download "
                            f"it from; use a copy from the streamer (`clippa fetch <file>`) or their public "
                            f"YouTube copy")
     # The list's own recording_url is always empty; only the detail fills it.
-    address = _get(f"{videos}/{row['id']}", ua, limiter)["data"].get("recording_url")
+    try:
+        address = _get(f"{videos}/{row['id']}", ua, limiter)["data"].get("recording_url")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        raise gone from None   # removed since the list was read
     if not address:
         raise ClipperError(f"{name}: Kick gave no address to download this VOD from (its status there is "
                            f"{row.get('status')!r})")

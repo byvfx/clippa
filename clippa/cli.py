@@ -310,12 +310,11 @@ def cmd_fetch(cfg: dict, args: argparse.Namespace) -> None:
         return
     d = cfg["paths"]["streams"] / meta["stream_id"]
     refuse_link_stream(cfg, d)  # before mkdir takes a link for a folder and every write goes through it
-    old = jsonstate.read(d / "meta.json", {})
-    if not args.no_video and kick.needs_download(d):
-        # before mkdir and the chat: a VOD Kick has no address for is refused with nothing left behind
-        meta["source"] = kick.vod_address(meta["stream_id"], meta["channel_id"], meta["started_at"], cfg)
-    else:
-        meta["source"] = old.get("source") or ""
+    # before mkdir and the chat: a VOD Kick has no address for is refused with nothing left behind
+    address = (kick.vod_address(meta["stream_id"], meta["channel_id"], meta["started_at"], cfg)
+               if not args.no_video and kick.needs_download(d) else None)
+    old = jsonstate.read(d / "meta.json", {})   # after the lookup: a download ending meanwhile has written its tally
+    meta["source"] = address or old.get("source") or ""
     d.mkdir(parents=True, exist_ok=True)
     # a rerun (for the chat, say) keeps what the first download found, as long as that video stays
     if (d / "source.ts").exists():
