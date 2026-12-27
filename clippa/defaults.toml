@@ -438,7 +438,8 @@ score_prompt_version = "v1"    # clippa/prompts/segment_score_<version>.md
 score_transcript = false       # also send each segment's transcript (~100k tokens for an 8 h stream)
 
 [cut]
-# Segments and compilations are always stream-copied (lossless; start on a keyframe).
+# Segments and compilations always copy the video (lossless; start on a keyframe), and the audio
+# where it is AAC stereo with nothing to bleep or fix; any other audio is encoded to AAC stereo.
 clip_codec = "libx264"          # picks: libx264 | h264_qsv | h264_nvenc (driver 610+) | h264_vaapi
 crf = 20                       # quality for re-encodes
 parallel = 3                   # segments cut at once
