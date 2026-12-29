@@ -12,6 +12,9 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-28: The sound no longer drops out for a moment (or repeats) where a compilation goes from one segment to the
+  next, and a segment with a bleep or a music fix keeps the first 0.15 s of its sound (#564). A segment cut
+  before this keeps its short gap at the start until it is cut again; nothing is re-cut by itself.
 - 12-26: A compilation from a YouTube or local source no longer turns to noise partway through (#560).
   Segments of a source whose audio isn't AAC stereo (Opus, 5.1, mono) all get AAC stereo now, bleeped
   or not; an AAC stereo source (Kick) is still copied untouched. `clippa cut` also refuses to join

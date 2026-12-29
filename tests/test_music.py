@@ -399,7 +399,7 @@ def test_fixes_map_onto_a_cut_window(tmp_path):
 def test_edits_start_at_the_seek_point_and_overlapping_erases_dont_double(tmp_path):
     sdir = tmp_path / "music"
     st = stems_at(sdir, "m000010", 9.5, 40.5)
-    # The seek lands 0.15 s past the window's start (copy_cut on an .mkv): nothing before 0.
+    # A seek that lands past the window's start: nothing before 0.
     [e] = music.Fixes([{**span(10, 20), "fix": "mute"}], sdir).edits(10.0, 30.0, 10.15)
     assert (e.start, e.end) == (0.0, pytest.approx(9.85))
     hand = [{**span(10, 30), "fix": "erase", "stems": st}, {**span(20, 40), "fix": "erase", "stems": st},

@@ -10,7 +10,7 @@ nothing to bleep or fix; any other audio is encoded to AAC stereo (copy_audio_ar
 segment of a stream can be joined with the others. A copy can only start on a keyframe
 (Kick VODs: every ~4 s), so the start is moved back to the keyframe at or before it;
 otherwise the video track starts late and players that ignore the offset play the
-audio seconds behind. Picks are short and must start on a word, so they re-encode
+audio seconds behind. The audio starts at that same keyframe (#564). Picks are short and must start on a word, so they re-encode
 (clip_codec) with frame-accurate seeking.
 
 Segments run [cut] parallel at once. With [cut] backend = "nas" the whole command runs on
@@ -133,10 +133,14 @@ def copy_audio_args(source: Format, edited: bool) -> list[str]:
 
 
 def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: int,
-               keyframe: float | None = None, bleep: tuple | None = None, fixes=None) -> int:
+               keyframe: float | None = None, bleep: tuple | None = None, fixes=None,
+               video_seek: float | None = None) -> int:
     """keyframe: for re-encodes, seek the input to this keyframe (at or before start) and
     trim to `start` after decoding. Seeking a .ts straight to `start` can land past a
     keyframe, and the video then starts seconds after the audio.
+    video_seek: for a codec copy, the seek that lands the video on its keyframe at `start`. The
+    video is then an input of its own, and the audio is seeked to `start` exactly (#564): with one
+    seek for both, encoded audio starts at the seek point, 0.15 s into the video on an .mkv.
     bleep: (Bleeper, words) to cover listed words in the audio. fixes: the music check's
     fixes (music.Fixes) to apply. A codec copy copies the video; what it does with the audio is
     copy_audio_args. Returns the number of bleeped spans."""
@@ -161,11 +165,18 @@ def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: 
         # inline, not -/filter_complex <file>: the NAS image's ffmpeg 5.1 lacks that (the
         # graph is one line; the stretches are in its .cmd file)
         maps = ["-filter_complex", script.read_text(encoding="utf-8"), "-map", "0:v:0", "-map", "[aout]"]
+    video = []
+    if video_seek is not None:   # last, so the graph's inputs (0:a, then the stems) keep their numbers
+        video = ["-itsoffset", f"{video_seek - seek:.3f}", "-ss", f"{video_seek:.3f}",
+                 "-protocol_whitelist", "file", "-i", str(src)]
+        maps[maps.index("0:v:0")] = f"{1 + stems.count('-i')}:v:0"
+        if "-filter_complex" not in maps:
+            codecs += ["-copypriorss:a", "0"]   # copied audio: nothing from before `start` either
     drop_output_link(tmp, src.parent.name)
     try:
         subprocess.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{seek:.3f}",
-             "-protocol_whitelist", "file", "-i", str(src), *stems, *trim, "-t", f"{end - start:.3f}", *maps,
+             "-protocol_whitelist", "file", "-i", str(src), *stems, *video, *trim, "-t", f"{end - start:.3f}", *maps,
              *codecs, "-avoid_negative_ts", "make_zero",
              "-movflags", "+faststart", str(tmp)],
             check=True,
@@ -214,8 +225,8 @@ def copy_cut(stream_dir: Path, src: Path, dst: Path, start: float, end: float,
     # MPEG-TS then lands on the keyframe at or after that point, so a hair past k is right;
     # indexed containers (the recorder's .mkv) land on the one at or before it, so the seek
     # has to clear the back-off or it copies a whole extra GOP ahead of the audio.
-    n = ffmpeg_cut(src, dst, k + (0.005 if src.suffix == ".ts" else 0.15), end, "copy", 0,
-                   bleep=bleep, fixes=fixes)
+    n = ffmpeg_cut(src, dst, k, end, "copy", 0, bleep=bleep, fixes=fixes,
+                   video_seek=k + (0.005 if src.suffix == ".ts" else 0.15))
     # the new file is in place: the old sidecar goes before the checks, so a cut that fails
     # them doesn't leave it vouching for this file
     dst.with_suffix(".json").unlink(missing_ok=True)
@@ -290,6 +301,49 @@ def part_offsets(spans: list[tuple[float, float]]) -> list[list[float]]:
         out.append([round(b, 3), round(end, 3), round(t, 3)])
         t += end - b
     return out
+
+
+class Clock(NamedTuple):
+    """Where a cut file's streams start, on the file's own clock."""
+    video: float      # the first frame's time
+    decode: float     # when that frame is decoded: earlier than its time with B-frames
+    first: float      # the earliest stream's start
+
+
+def file_clock(path: Path) -> Clock:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0", "-read_intervals", "%+#1",
+         "-show_entries", "packet=pts_time,dts_time", "-of", "json", str(path)],
+        check=True, capture_output=True, text=True).stdout
+    first = json.loads(out)["packets"][0]
+    return Clock(float(first["pts_time"]), float(first["dts_time"]), min(stream_offsets(path).values()))
+
+
+def join_lists(files: list[Path], lengths: list[float | None]) -> tuple[str, str]:
+    """The concat lists for a join of `files`: one its video is read through, one its sound (#564).
+    lengths: the seconds of each file to play from its first video frame; None: to its end.
+
+    An outpoint stops a file at the first packet *decoded* at or after it. With B-frames a frame is
+    decoded up to 0.067 s before it is shown, and sound isn't, so one outpoint for both either
+    drops that much sound at each join or lets in the frame the next file starts with. Both lists
+    give the same `duration`, so what follows sits at the same time in each. A file is laid down
+    from its earliest stream, so the sound it has before its first frame (an encoder's first packet;
+    up to 0.18 s in a cut from before #564) comes off the part before, or it would play twice."""
+    video, sound = [], []
+    for i, (f, length) in enumerate(zip(files, lengths)):
+        quoted = f.resolve().as_posix().replace("'", "'\\''")   # concat's own quoting
+        for lines in (video, sound):
+            lines.append(f"file '{quoted}'\n")
+        if length is None:
+            continue
+        here = file_clock(f)
+        then = file_clock(files[i + 1]) if i + 1 < len(files) else Clock(0, 0, 0)
+        stop = here.video + length - (then.video - then.first)
+        # 5 ms short: the next file's keyframe is decoded at that very moment, and rounding mustn't let it in
+        video.append(f"outpoint {here.decode + length - 0.005:.3f}\nduration {stop - here.first:.3f}\n")
+        # half an AAC packet short: the last one in then ends within 11 ms of the next file's first
+        sound.append(f"outpoint {stop - 0.011:.3f}\nduration {stop - here.first:.3f}\n")
+    return "".join(video), "".join(sound)
 
 
 PARTS_DIR = "parts"   # compilations/parts/<topic>.<segment id>.mp4: a part with its own in/out points
@@ -388,22 +442,21 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         part_files = [Path(os.path.relpath(x["path"], stream_dir)).as_posix() for x in parts]
         check_alike(stream_dir, comp, parts, part_files)
         spans, chapters, t = compilation_parts(parts)
-        lines = []
-        for s, (b, end) in zip(parts, spans):
-            quoted = s["path"].resolve().as_posix().replace("'", "'\\''")   # concat's own quoting
-            lines.append(f"file '{quoted}'\n")
-            if end < s["file_end_s"]:
-                lines.append(f"outpoint {end - b:.3f}\n")
-        listing = out_dir / f"{Path(comp['file']).stem}.txt"
-        listing.write_text("".join(lines), encoding="utf-8")
+        lists = join_lists([x["path"] for x in parts],
+                           [end - b if end < x["file_end_s"] else None for x, (b, end) in zip(parts, spans)])
+        listings = [out_dir / f"{Path(comp['file']).stem}{end}" for end in (".txt", ".sound.txt")]
+        for listing, text in zip(listings, lists):
+            listing.write_text(text, encoding="utf-8")
         dst = out_dir / comp["file"]   # <slug>.mp4, or <slug>-2.mp4 (segments.py)
         part = dst.with_name(dst.name + ".part")  # B15: a crashed join leaves no half .mp4 behind
         drop_output_link(part, stream_dir.name)
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat",
-                        "-safe", "0", "-protocol_whitelist", "file", "-i", str(listing), "-c", "copy",
-                        "-movflags", "+faststart", "-f", "mp4", str(part)], check=True)
+        inputs = [a for listing in listings for a in ("-f", "concat", "-safe", "0", "-protocol_whitelist", "file",
+                                                      "-i", str(listing))]
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+                        "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-f", "mp4", str(part)], check=True)
         part.replace(dst)
-        listing.unlink()
+        for listing in listings:
+            listing.unlink()
         chapter_text = "\n".join(f"{hms(c['start_s'])} {c['title']}" for c in chapters)
         write_sidecar(dst, {**comp, "duration_s": round(t, 1), "chapters": chapters,
                             "parts": part_offsets(spans),
