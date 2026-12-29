@@ -47,9 +47,11 @@ if ! clippa checkup -h >/dev/null 2>&1; then
 fi
 # Marked as told only once the DM went out (as deploy/claude/checkup.sh does): a finding that is
 # reported once (#568) would otherwise be used up by a failed run. Never in a dry run.
-mark() { [ -n "$DRY" ] || clippa checkup --mark >/dev/null 2>&1 || [ $? -eq 1 ]; }   # 1 = findings
+# Only what is in this run's report: a finding that turned up while the DM was written is still new.
+mark() { [ -n "$DRY" ] || clippa checkup --mark-told /tmp/checkup.json >/dev/null; }
 report=$(clippa checkup --json 2>/tmp/checkup.err)
 code=$?
+printf '%s\n' "$report" > /tmp/checkup.json
 if [ "$code" -eq 0 ]; then
     { echo "Checkup $day: all good."; clippa checkup 2>/dev/null | tail -n +2; } | dm --tone good || exit $?
     mark
@@ -59,7 +61,6 @@ if [ "$code" -ne 1 ] || ! printf '%s' "$report" | grep -q '"findings"'; then
     echo "Checkup $day: \`clippa checkup\` exited $code: $(tail -n 3 /tmp/checkup.err)" | dm
     exit 0
 fi
-printf '%s\n' "$report" > /tmp/checkup.json
 
 prompt=$(cat /usr/local/share/clippa/checkup.md)
 [ -n "$DRY" ] && prompt="$prompt

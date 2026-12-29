@@ -23,11 +23,12 @@ misses its upload, a title that breaks the house rules. This looks for those:
 --fix (#287, clippa/repairs.py) repairs what it can from a short allowlist and logs it; a run
 without it still says, per finding, what a repair would do. --alert DMs a sign-in that is gone,
 once, without waiting for the morning (serve's hourly run passes both). No model, no network;
-nothing written unless --mark, --fix or --alert.
+nothing written unless --mark, --mark-told, --fix or --alert.
 
-Each finding has a stable key; --mark
-keeps the keys in <streams>/.checkup/state.json, so the next run can say which are new (the
-claude container's nightly run uses it, deploy/claude/checkup.sh). Exit 1 when it finds anything.
+Each finding has a stable key; --mark keeps the keys in <streams>/.checkup/state.json, so the
+next run can say which are new. --mark-told REPORT keeps only those a saved --json report has, once
+it was sent (the nightly run, deploy/claude/checkup.sh and deploy/agent/checkup.sh), and exits 0.
+Otherwise exit 1 when it finds anything.
 """
 from __future__ import annotations
 
@@ -491,11 +492,12 @@ def _state_path(cfg: dict) -> Path:
 
 
 def run(cfg: dict, only: list[str] | None = None, mark: bool = False,
-        now: datetime | None = None, fix: bool = False) -> dict:
+        now: datetime | None = None, fix: bool = False, told: set[str] | None = None) -> dict:
     """{at, checks, findings, repairs}; each finding also says when it was first seen, whether it
     is new since the last --mark, and what a repair did or would do (repairs.apply; fix: act).
     repairs: the ledger's last 24 h. A check that crashes is a finding too, so the rest still run.
-    A finding of ONCE_CHECKS already marked is left out of the report, but stays marked."""
+    A finding of ONCE_CHECKS already marked is left out of the report, but stays marked.
+    told: with mark, the keys of the report the user got: one found since stays new."""
     now = now or datetime.now(UTC)
     names = only or list(CHECKS)
     found = []
@@ -509,7 +511,7 @@ def run(cfg: dict, only: list[str] | None = None, mark: bool = False,
     for f in found:
         f["new"] = f["key"] not in seen
         f["first_seen"] = seen.get(f["key"], {}).get("first_seen", at)
-    marked = found
+    marked = [f for f in found if told is None or not f["new"] or f["key"] in told]
     crashed = {f["check"] for f in found if f["key"] == f"check:{f['check']}"}
     found = [f for f in found if f["new"] or f["check"] not in ONCE_CHECKS or f["check"] in crashed]
     repairs.apply(cfg, found, now, fix=fix)

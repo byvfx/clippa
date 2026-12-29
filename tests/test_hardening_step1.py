@@ -76,18 +76,28 @@ def test_publish_leaves_it_out_unless_asked_for(stream, monkeypatch, capsys, onl
     with pytest.raises(Stop):
         review.publish(sdir, cfg, only=only)
     assert seen == sent
-    assert ("comp-dsp" in jsonstate.read(sdir / review.LEFT_OUT, {})) == ("comp-dsp" not in sent)
+    assert ("comp-dsp" in jsonstate.read_or(sdir / review.LEFT_OUT, {})) == ("comp-dsp" not in sent)
     assert ("compilation budget is 0: comp-dsp" in capsys.readouterr().out) == ("comp-dsp" not in sent)
 
 
-def test_a_publish_that_doesnt_look_at_compilations_keeps_the_note(stream):
-    _, sdir = stream
-    review.note_left_out(sdir, [SEG, COMP], [])
+def test_a_compilation_stays_noted_until_it_is_in_review(stream, monkeypatch):
+    cfg, sdir = stream
+    review.note_left_out(sdir, [], ["comp-dsp"])
     assert not (sdir / review.LEFT_OUT).exists()          # nothing left out: no file
-    review.note_left_out(sdir, [SEG, COMP], ["comp-dsp"])
-    review.note_left_out(sdir, [SEG], [])                 # --only segments
+    review.note_left_out(sdir, ["comp-dsp"])
+    budget(cfg, compilation=1)                            # raised, and the publish that sends it fails
+    cfg["review"]["checks"] = False
+    monkeypatch.setattr(review, "items", lambda *a: [SEG, COMP])
+    monkeypatch.setattr(review, "already_published", lambda *a: False)
+
+    def render(sdir, cfg, todo):
+        raise Stop
+
+    monkeypatch.setattr(review, "render_previews", render)
+    with pytest.raises(Stop):
+        review.publish(sdir, cfg)
     assert "comp-dsp" in jsonstate.load(sdir / review.LEFT_OUT)
-    review.note_left_out(sdir, [SEG, COMP], [])           # sent, or the budget is up
+    review.note_left_out(sdir, [], ["s01_dsp", "comp-dsp"])   # too big for Kitsu: with its segments again
     assert jsonstate.load(sdir / review.LEFT_OUT) == {}
 
 
@@ -97,6 +107,18 @@ def test_review_check_skips_it_unless_named(stream, monkeypatch):
     monkeypatch.setattr(review, "items", lambda *a: [SEG, COMP])
     assert review_check.select(sdir, cfg, None, None) == [SEG]
     assert review_check.select(sdir, cfg, None, ["comp-dsp"]) == [COMP]
+
+
+def test_a_named_compilations_music_finding_clears(stream, monkeypatch):
+    cfg, sdir = stream
+    budget(cfg, compilation=0)
+    monkeypatch.setattr(review, "items", lambda *a: [SEG, COMP])
+    old = {"sig": "x", "findings": [{"check": "music", "text": "a song"}, {"check": "title", "text": "t"}]}
+    jsonstate.write(review_check.path(sdir), {"comp-dsp": old})
+    monkeypatch.setattr(review_check, "_with_music", lambda sdir, cfg, todo, done, fresh: fresh.update(
+        {it["key"]: {"sig": "x", "findings": []} for it in todo}))
+    review_check.refresh_music(sdir, cfg, ["comp-dsp"])
+    assert [f["check"] for f in review_check.load(sdir)["comp-dsp"]["findings"]] == ["title"]
 
 
 def test_a_compilation_left_out_of_review_is_never_scheduled_unseen(stream):
@@ -118,7 +140,7 @@ def test_a_compilation_left_out_of_review_is_never_scheduled_unseen(stream):
 
     cfg["review"]["include"] = ["segments", "compilations"]
     assert "kick-1/comp-dsp" in plan()[0]     # missing for another reason (too big for Kitsu): goes as before
-    review.note_left_out(sdir, [SEG, COMP], ["comp-dsp"])
+    review.note_left_out(sdir, ["comp-dsp"])
     kept, left = plan()
     assert kept == {"kick-1/s01_dsp"} and "not sent to review" in left["kick-1/comp-dsp"]
     config.base(cfg)["_resolved"].clear()     # the stream's config is kept between calls
@@ -175,6 +197,22 @@ def test_an_undone_approval_is_news_once(stream, monkeypatch):
     assert keys(mark=True) == ["check:auto", stuck["key"]] == keys(mark=True)   # a crash isn't news: every night
     monkeypatch.setitem(checkup.CHECKS, "auto", lambda *a: [dict(news)])
     assert keys(mark=True) == [stuck["key"]]              # and it didn't forget
+
+
+def test_only_what_the_report_had_is_marked(stream, monkeypatch, tmp_path):
+    """A finding from while the DM was being written wasn't in it, so the next run reports it."""
+    cfg, _ = stream
+    first, late = (checkup.finding(f"auto:kick-1/{v}", "auto", checkup.WARN, "approved itself") for v in ("v01", "v02"))
+    now = [first]
+    monkeypatch.setattr(checkup, "CHECKS", {"auto": lambda *a: [dict(f) for f in now]})
+    told = tmp_path / "report.json"
+    jsonstate.write(told, checkup.run(cfg))
+    now.append(late)
+    cli.cmd_checkup(cfg, cli.build_parser().parse_args(["checkup", "--mark-told", str(told)]))   # no exit 1
+    assert [f["key"] for f in checkup.run(cfg)["findings"]] == [late["key"]]
+    jsonstate.write(told, {"checks": ["auto"], "findings": []})   # an "all good" report
+    cli.cmd_checkup(cfg, cli.build_parser().parse_args(["checkup", "--mark-told", str(told)]))
+    assert [f["key"] for f in checkup.run(cfg)["findings"]] == [late["key"]]   # and v01 is still told
 
 
 def test_a_checkup_with_nothing_wrong_isnt_headed_as_an_error(stream):

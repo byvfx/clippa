@@ -1539,6 +1539,10 @@ def cmd_checkup(cfg: dict, args: argparse.Namespace) -> None:
 
     from . import checkup
 
+    if args.mark_told:   # 0 once it is written: findings aren't this run's news
+        report = jsonstate.load(Path(args.mark_told))
+        checkup.run(cfg, only=report["checks"], mark=True, told={f["key"] for f in report["findings"]})
+        return
     report = checkup.run(cfg, only=args.only, mark=args.mark, fix=args.fix)
     if args.json:
         print(json.dumps(report, indent=1, ensure_ascii=False))
@@ -2056,6 +2060,9 @@ def add_services(sub) -> None:
     p.add_argument("--json", action="store_true", help="the report as JSON (the nightly Claude run reads it)")
     p.add_argument("--mark", action="store_true",
                    help="remember these findings, so the next run says which are new (the scheduled run)")
+    p.add_argument("--mark-told", metavar="REPORT",
+                   help="remember only the findings in this saved --json report, once it was sent; prints nothing "
+                        "(the nightly run)")
     p.add_argument("--fix", action="store_true",
                    help="run the repairs [checkup] fix lists, log the others as would-fix (serve's checkup "
                         "job); exit 1 only when a repair failed")

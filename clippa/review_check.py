@@ -918,7 +918,7 @@ def refresh_music(sdir: Path, cfg: dict, keys: list[str]) -> None:
     if not any(k in have for k in keys):
         return
     cfg = for_stream(cfg, sdir)
-    todo = [it for it in select(sdir, cfg, None, None) if it["key"] in keys and it["key"] in have]
+    todo = [it for it in select(sdir, cfg, None, keys) if it["key"] in keys and it["key"] in have]
     if not todo:
         return
     done = {it["key"]: have[it["key"]] for it in todo}

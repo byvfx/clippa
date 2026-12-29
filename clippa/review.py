@@ -52,7 +52,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -351,20 +351,20 @@ def to_review(stream_dir: Path, cfg: dict, todo: list[dict]) -> tuple[list[dict]
 LEFT_OUT = "review_left_out.json"   # {compilation key: when}: not sent to review, so approved by nobody
 
 
-def note_left_out(stream_dir: Path, todo: list[dict], left: list[str]) -> None:
-    """Keep which of todo's compilations this publish left out (to_review), for the scheduler: one
-    is never released with its segments, even once the budget is raised (schedule.drop_unreviewed)."""
+def note_left_out(stream_dir: Path, left: list[str], over: Iterable[str] = ()) -> None:
+    """Keep which compilations a publish left out (to_review), for the scheduler: one is never
+    released with its segments, even once the budget is raised, until it is in review
+    (schedule.drop_unreviewed). So it stays noted while it is on its way there, and if that fails.
+    over: tried since, and too big for Kitsu: those go with their segments again."""
     path = stream_dir / LEFT_OUT
-    if not left and not path.exists():
+    if not left and not (over and path.exists()):
         return
-    seen = {it["key"] for it in todo if it["kind"] == "compilation"}
     at = datetime.now(UTC).isoformat(timespec="seconds")
     with jsonstate.update(path, {}) as st:
-        for key in seen:
-            if key in left:
-                st.setdefault(key, at)
-            else:
-                st.pop(key, None)
+        for key in left:
+            st.setdefault(key, at)
+        for key in over:
+            st.pop(key, None)
 
 
 def source_hold(short: dict, cfg: dict | None) -> dict:
@@ -956,7 +956,7 @@ def publish(stream_dir: Path, cfg: dict, force: bool = False,
     if keys is not None:
         todo = [it for it in todo if it["key"] in set(keys)]
     keep, left = (todo, []) if "compilations" in (only or []) else to_review(stream_dir, cfg, todo)
-    note_left_out(stream_dir, todo, left)
+    note_left_out(stream_dir, left)
     todo = keep
     if left:
         print(f"not sent to review, the stream's compilation budget is 0: {', '.join(left)} "
@@ -981,6 +981,7 @@ def publish(stream_dir: Path, cfg: dict, force: bool = False,
     state_path = stream_dir / "review_state.json"
     state, published, skipped = push_previews(gazu, stream_dir, rc, proj, ep, types, wfa,
                                               [it for it in todo if it["key"] not in same], force)
+    note_left_out(stream_dir, [], skipped)
     # a skipped item's columns and cover would land on the old revision, the previous cut's
     shown = [it for it in todo if it["key"] not in skipped]
     state = fill_columns(gazu, proj, shown, state, state_path)

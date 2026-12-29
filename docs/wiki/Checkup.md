@@ -39,8 +39,9 @@ its own, so the other checks still run.
 
 Each finding has a stable key (`stuck:kick-1:cut`, `late:kick-1/s04_x`). `--mark` saves the
 keys in `streams/.checkup/state.json`, so the next run can mark which findings are new and
-which it saw before ("since 11-08 08:30"). Only the scheduled run uses `--mark`. A run by hand
-doesn't, so it never hides anything from the next scheduled run.
+which it saw before ("since 11-08 08:30"). The nightly run marks once its DM is out,
+and only what its report had (`--mark-told REPORT`). A run by hand
+doesn't mark, so it never hides anything from the next scheduled run.
 
 ## A sign-in that is gone
 
@@ -137,7 +138,7 @@ It runs `main`'s code from its own worktree (`~/checkup-src` in the container, u
 run), not the clone, which a phone session may have on any branch; `CHECKUP_REF` in
 `env.local` picks another branch. Run it by hand with
 `ssh nas 'cd clippa-claude && docker compose exec claude clippa-checkup --dry-run'`
-(`--dry-run` prints the DM instead of sending it and doesn't `--mark`); the timer's output is in
+(`--dry-run` prints the DM instead of sending it and marks nothing); the timer's output is in
 `/tmp/checkup.log` in the container. The bot sends `checkup` DMs only once the hub runs code
 that has the kind (deployed after 2026-11-09).
 

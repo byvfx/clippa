@@ -57,9 +57,11 @@ if ! clippa checkup -h >/dev/null 2>&1; then
 fi
 # Seen-state (what the next run reports as new) is marked only once the DM went out, so a failed
 # DM leaves its findings new; never in a dry run, which mustn't use up what the next real one reports.
-mark() { [ -n "$DRY" ] || clippa checkup --mark >/dev/null 2>&1 || [ $? -eq 1 ]; }   # 1 = findings
+# Only what is in this run's report: a finding that turned up while the DM was written is still new.
+mark() { [ -n "$DRY" ] || clippa checkup --mark-told /tmp/checkup.json >/dev/null; }
 report=$(clippa checkup --json 2>/tmp/checkup.err)
 code=$?
+printf '%s\n' "$report" > /tmp/checkup.json
 if [ "$code" -eq 0 ]; then
     # and what serve's `checkup --fix` repaired (or would have) in the last 24 h, when anything (#287)
     good="--tone good"
@@ -75,7 +77,6 @@ if [ "$code" -ne 1 ] || ! printf '%s' "$report" | grep -q '"findings"'; then
     echo "Checkup $day: \`clippa checkup\` exited $code: $(tail -n 3 /tmp/checkup.err)" | dm
     exit $?
 fi
-printf '%s\n' "$report" > /tmp/checkup.json
 
 prompt=$(cat /usr/local/share/clippa/checkup.md)
 [ -n "$DRY" ] && prompt="$prompt
