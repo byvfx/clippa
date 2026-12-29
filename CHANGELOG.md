@@ -12,6 +12,9 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-28: The sound no longer drops out for a moment (or repeats) where a compilation goes from one segment to the
+  next, and a segment with a bleep or a music fix keeps the first 0.15 s of its sound (#564). A segment cut
+  before this keeps its short gap at the start until it is cut again; nothing is re-cut by itself.
 - 12-28: With `[schedule] stream_budget` at `compilation = 0`, new compilations are no longer previewed or sent to
   review, since approving one did nothing (#566). `clippa review publish <stream> --only compilations`
   sends them. One left out this way is never scheduled with its segments, even if the budget is raised later.

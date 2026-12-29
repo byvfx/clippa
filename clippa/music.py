@@ -457,9 +457,8 @@ class Fixes:
 
     def edits(self, start: float, end: float, seek: float) -> list:
         """The audio edits for a cut of [start, end), on a clock where stream time `seek` is 0.
-        The seek can land a hair past `start` (cut.copy_cut's back-off), so nothing starts
-        before it. Erases set by hand may overlap: each stem plays only where no earlier one
-        does, or the voice would double."""
+        Nothing starts before the seek, should it land past `start`. Erases set by hand may overlap:
+        each stem plays only where no earlier one does, or the voice would double."""
         from .audioedit import Edit
 
         out, erased = [], seek
