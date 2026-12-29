@@ -441,18 +441,18 @@ def check_alike(stream_dir: Path, comp: dict, parts: list[dict], names: list[str
 def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = None) -> None:
     """One video per topic with several segments, e.g. every Quartering segment in order."""
     cfg = for_stream(cfg, stream_dir)
-    data = jsonstate.load(stream_dir / "segments.json")
-    by_id = {s["id"]: s for s in data["segments"]}
     (stream_dir / "compilations").mkdir(exist_ok=True)
-    for comp in data.get("compilations", []):
-        topic = comp["topic"]
-        if topics is not None and topic not in topics:
-            continue
+    rows = jsonstate.load(stream_dir / "segments.json").get("compilations", [])
+    for name in [c["file"] for c in rows if topics is None or c["topic"] in topics]:
         for _ in range(3):
-            if join_compilation(stream_dir, cfg, comp, by_id):
+            # read for each try: a segment's trim writes the compilation's own points for it
+            # (parts_override) here before it cuts the segment again
+            data = jsonstate.load(stream_dir / "segments.json")
+            comp = next((c for c in data.get("compilations", []) if c["file"] == name), None)
+            if comp is None or join_compilation(stream_dir, cfg, comp, {s["id"]: s for s in data["segments"]}):
                 break
         else:
-            raise ClipperError(f"{comp['file']}: its segments kept being cut again while it was joined; when they "
+            raise ClipperError(f"{name}: its segments kept being cut again while it was joined; when they "
                                f"are done: clippa cut {stream_dir.name} compilations")
 
 

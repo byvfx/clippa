@@ -134,11 +134,15 @@ def test_a_part_cut_again_during_the_join_is_joined_again(tmp_path, monkeypatch,
         (tmp_path / "compilations" / "x.mp4.part").write_bytes(b"join %d" % len(runs))
         if len(runs) <= recuts:
             (tmp_path / "segments" / "s1_a.mp4").write_bytes(b"cut again" * len(runs))
+            with jsonstate.update(tmp_path / "segments.json", {}) as data:   # as retake.trim_segment
+                data["compilations"][0]["parts_override"] = {"s1": [90.0, 200.0]}
     monkeypatch.setattr(cut.subprocess, "run", run)
     monkeypatch.setattr(cut, "drop_output_link", lambda *a: None)
     monkeypatch.setattr(cut, "media_format", lambda p: cut.Format("h264", "aac", 48000, 2))
     cut.cut_compilations(tmp_path, defaults, ["X"])
     assert len(runs) == 2 and (tmp_path / "compilations" / "x.mp4").read_bytes() == b"join 2"
+    side = jsonstate.load(tmp_path / "compilations" / "x.json")
+    assert side["part_files"] == ["compilations/parts/x.s1.mp4", "segments/s2_b.mp4"]   # its own part, not the trim
     runs, recuts = [], 9
     with pytest.raises(ClipperError, match="kept being cut again"):
         cut.cut_compilations(tmp_path, defaults, ["X"])
