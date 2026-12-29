@@ -512,6 +512,7 @@ def join_compilation(stream_dir: Path, cfg: dict, comp: dict, by_id: dict[str, d
     print(f"{comp['topic']}: {len(segs)} segments, {t / 60:.0f} min -> {dst.name}")
     return True
 
+
 def unchanged_pick(dst: Path, p: dict, c: dict, fixed: list[dict] | None = None,
                    policy: dict | None = None) -> bool:
     """The clip is there and its sidecar has the same in/out, music fixes (`fixed`, as
