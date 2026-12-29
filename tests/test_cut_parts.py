@@ -1,6 +1,9 @@
 """#306: a compilation part with its own in and out points (parts_override) is cut from the
 stream for the compilation; the segment's own file is joined only where the part is the same."""
+import pytest
+
 from clippa import cut, jsonstate
+from clippa.errors import ClipperError
 
 
 def setup(tmp_path, monkeypatch, over):
@@ -71,7 +74,7 @@ def test_the_join_lists_the_parts_and_the_sidecar_keeps_the_overrides(tmp_path, 
     monkeypatch.setattr(cut.subprocess, "run", run)
     monkeypatch.setattr(cut, "drop_output_link", lambda *a: None)
     monkeypatch.setattr(cut, "media_format", lambda p: cut.Format("h264", "aac", 48000, 2))
-    monkeypatch.setattr(cut, "file_clock", lambda p: cut.Clock(0.0, 0.0, 0.0))
+    monkeypatch.setattr(cut, "file_clock", lambda p: cut.Clock(0.0, 0.0, 0.0, 0.0))
     cut.cut_compilations(tmp_path, defaults, ["X"])
     lines = listed[0].splitlines()
     assert lines[0].endswith("compilations/parts/x.s1.mp4'") and lines[1].endswith("segments/s2_b.mp4'")
@@ -116,3 +119,28 @@ def test_own_file():
     seg = {"start_s": 100.0, "end_s": 200.0}
     assert not cut.own_file(seg, 100.0, 200.0) and not cut.own_file(seg, 100.0, 150.0)
     assert cut.own_file(seg, 110.0, 200.0) and cut.own_file(seg, 100.0, 220.0)
+
+
+def test_a_part_cut_again_during_the_join_is_joined_again(tmp_path, monkeypatch, defaults):
+    _, _, segs = setup(tmp_path, monkeypatch, None)
+    for s in segs:
+        jsonstate.write((tmp_path / "segments" / s["file"]).with_suffix(".json"), s)
+    jsonstate.write(tmp_path / "segments.json", {"segments": segs, "compilations": [
+        {"topic": "X", "segments": ["s1", "s2"], "file": "x.mp4", "title": "X", "description": "d"}]})
+    runs, recuts = [], 1
+
+    def run(cmd, check):
+        runs.append(cmd)
+        (tmp_path / "compilations" / "x.mp4.part").write_bytes(b"join %d" % len(runs))
+        if len(runs) <= recuts:
+            (tmp_path / "segments" / "s1_a.mp4").write_bytes(b"cut again" * len(runs))
+    monkeypatch.setattr(cut.subprocess, "run", run)
+    monkeypatch.setattr(cut, "drop_output_link", lambda *a: None)
+    monkeypatch.setattr(cut, "media_format", lambda p: cut.Format("h264", "aac", 48000, 2))
+    cut.cut_compilations(tmp_path, defaults, ["X"])
+    assert len(runs) == 2 and (tmp_path / "compilations" / "x.mp4").read_bytes() == b"join 2"
+    runs, recuts = [], 9
+    with pytest.raises(ClipperError, match="kept being cut again"):
+        cut.cut_compilations(tmp_path, defaults, ["X"])
+    assert (tmp_path / "compilations" / "x.mp4").read_bytes() == b"join 2"
+    assert not list((tmp_path / "compilations").glob("*.part"))

@@ -27,6 +27,7 @@ import shlex
 import subprocess
 import tarfile
 import time
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from pathlib import Path
@@ -217,6 +218,12 @@ def stream_durations(path: Path) -> dict[str, float]:
     return stream_entry(path, "duration")
 
 
+def sound_start(k: float) -> float:
+    """Where in the stream the sound of a copy cut from keyframe k starts: at k, but near the start
+    of the stream at 0 (copy_cut says why). A fix in between is in the file too."""
+    return k if k > SEEK_BACK_S else 0.0
+
+
 def copy_cut(stream_dir: Path, src: Path, dst: Path, start: float, end: float,
              bleep: tuple | None = None, fixes=None) -> tuple[float, int]:
     """Cut with the video copied, starting on the keyframe at or before `start` (bleeped, and the
@@ -228,7 +235,7 @@ def copy_cut(stream_dir: Path, src: Path, dst: Path, start: float, end: float,
     # has to clear the back-off or it copies a whole extra GOP ahead of the audio.
     # That back-off can't go below 0: near the start the sound is read from the first byte instead
     # (an .flv's lands 1.3 s in), up to 0.13 s ahead of the picture, which the join allows for.
-    n = ffmpeg_cut(src, dst, k if k > SEEK_BACK_S else 0.0, end, "copy", 0, bleep=bleep, fixes=fixes,
+    n = ffmpeg_cut(src, dst, sound_start(k), end, "copy", 0, bleep=bleep, fixes=fixes,
                    video_seek=k + (0.005 if src.suffix == ".ts" else 0.15))
     # the new file is in place: the old sidecar goes before the checks, so a cut that fails
     # them doesn't leave it vouching for this file
@@ -268,7 +275,7 @@ def cut_segments(stream_dir: Path, cfg: dict, ids: list[str] | None = None) -> N
         s["cut_start_s"], s["bleeps"] = copy_cut(stream_dir, src, dst, s["start_s"], s["end_s"],
                                                  bleep, fx)
         # The fixes in the file's own time: it starts on the keyframe before the segment (cut_start_s).
-        fixed = fx.within(s["cut_start_s"], s["end_s"]) if fx else []
+        fixed = fx.within(sound_start(s["cut_start_s"]), s["end_s"]) if fx else []
         write_sidecar(dst, {**s, "music": fixed} if fixed else s)
         print(f"{s['id']} {s['duration_s'] / 60:5.1f} min -> {dst.name} "
               f"(+{s['start_s'] - s['cut_start_s']:.1f}s lead-in, {s['bleeps']} bleeps"
@@ -309,6 +316,7 @@ def part_offsets(spans: list[tuple[float, float]]) -> list[list[float]]:
 class Clock(NamedTuple):
     """Where a cut file's streams start, on the file's own clock."""
     video: float      # the first frame's time
+    audio: float      # the first sound's time
     decode: float     # when that frame is decoded: earlier than its time with B-frames
     first: float      # the earliest stream's start
 
@@ -318,20 +326,28 @@ def file_clock(path: Path) -> Clock:
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0", "-read_intervals", "%+#1",
          "-show_entries", "packet=pts_time,dts_time", "-of", "json", str(path)],
         check=True, capture_output=True, text=True).stdout
-    first = json.loads(out)["packets"][0]
-    return Clock(float(first["pts_time"]), float(first["dts_time"]), min(stream_offsets(path).values()))
+    try:
+        first = json.loads(out)["packets"][0]
+        video, decode = float(first["pts_time"]), float(first["dts_time"])
+    except (LookupError, ValueError):
+        raise ClipperError(f"{path.name}: no picture can be read from it; cut it again") from None
+    at = stream_offsets(path)
+    return Clock(video, at["audio"], decode, min(at.values()))
 
 
-def join_lists(files: list[Path], lengths: list[float | None]) -> tuple[str, str]:
+def join_lists(files: list[Path], lengths: list[float | None], runs_on: list[bool]) -> tuple[str, str]:
     """The concat lists for a join of `files`: one its video is read through, one its sound (#564).
     lengths: the seconds of each file to play from its first video frame; None: to its end.
+    runs_on: for each file but the last, the next one starts at the moment in the stream it stops at.
 
     An outpoint stops a file at the first packet *decoded* at or after it. With B-frames a frame is
     decoded up to 0.067 s before it is shown, and sound isn't, so one outpoint for both either
     drops that much sound at each join or lets in the frame the next file starts with. Both lists
     give the same `duration`, so what follows sits at the same time in each. A file is laid down
     from its earliest stream, so the sound it has before its first frame (an encoder's first packet;
-    up to 0.18 s in a cut from before #564) comes off the part before, or it would play twice."""
+    up to 0.18 s in a cut from before #564) comes off the part before, or it would play twice. Copied
+    sound can start up to a packet *after* that frame instead: the part before plays on until then.
+    Neither holds where the next file is from elsewhere in the stream: this one just plays its length."""
     video, sound = [], []
     for i, (f, length) in enumerate(zip(files, lengths)):
         quoted = f.resolve().as_posix().replace("'", "'\\''")   # concat's own quoting
@@ -340,12 +356,12 @@ def join_lists(files: list[Path], lengths: list[float | None]) -> tuple[str, str
         if length is None:
             continue
         here = file_clock(f)
-        then = file_clock(files[i + 1]) if i + 1 < len(files) else Clock(0, 0, 0)
+        then = file_clock(files[i + 1]) if i + 1 < len(files) and runs_on[i] else Clock(0, 0, 0, 0)
         stop = here.video + length - (then.video - then.first)
         # 5 ms short: the next file's keyframe is decoded at that very moment, and rounding mustn't let it in
         video.append(f"outpoint {here.decode + length - 0.005:.3f}\nduration {stop - here.first:.3f}\n")
         # half an AAC packet short: the last one in then ends within 11 ms of the next file's first
-        sound.append(f"outpoint {stop - 0.011:.3f}\nduration {stop - here.first:.3f}\n")
+        sound.append(f"outpoint {stop + then.audio - then.first - 0.011:.3f}\nduration {stop - here.first:.3f}\n")
     return "".join(video), "".join(sound)
 
 
@@ -380,7 +396,7 @@ def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], se
             src, bleep, fx = source_file(stream_dir), make_bleep(stream_dir, cfg), music.fixes(stream_dir, cfg)
         # The fixes in the file's own time: it starts on the keyframe before a (as a segment's).
         k = keyframe_before(stream_dir, src, a)
-        fixed = fx.within(k, b) if fx else []
+        fixed = fx.within(sound_start(k), b) if fx else []
         if not (dst.exists() and side.get("start_s") == a and side.get("end_s") == b
                 and (side.get("music") or []) == fixed):   # cut again only when it moved
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -427,53 +443,74 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
     cfg = for_stream(cfg, stream_dir)
     data = jsonstate.load(stream_dir / "segments.json")
     by_id = {s["id"]: s for s in data["segments"]}
-    seg_dir, out_dir = stream_dir / "segments", stream_dir / "compilations"
-    out_dir.mkdir(exist_ok=True)
+    (stream_dir / "compilations").mkdir(exist_ok=True)
     for comp in data.get("compilations", []):
         topic = comp["topic"]
         if topics is not None and topic not in topics:
             continue
-        segs = [by_id[i] for i in comp["segments"]]
-        missing = [s["id"] for s in segs if not (seg_dir / s["file"]).with_suffix(".json").exists()
-                   or not (seg_dir / s["file"]).exists()]
-        if missing:
-            cut_segments(stream_dir, cfg, missing)
-        # The real cut starts (keyframes) live in each segment's sidecar.
-        segs = [jsonstate.load((seg_dir / s["file"]).with_suffix(".json"))
-                for s in segs]
-        parts = override_parts(stream_dir, cfg, comp, segs, seg_dir, out_dir)
-        part_files = [Path(os.path.relpath(x["path"], stream_dir)).as_posix() for x in parts]
-        check_alike(stream_dir, comp, parts, part_files)
-        spans, chapters, t = compilation_parts(parts)
-        lists = join_lists([x["path"] for x in parts],
-                           [end - b if end < x["file_end_s"] else None for x, (b, end) in zip(parts, spans)])
-        listings = [out_dir / f"{Path(comp['file']).stem}{end}" for end in (".txt", ".sound.txt")]
-        for listing, text in zip(listings, lists):
-            listing.write_text(text, encoding="utf-8")
-        dst = out_dir / comp["file"]   # <slug>.mp4, or <slug>-2.mp4 (segments.py)
-        part = dst.with_name(dst.name + ".part")  # B15: a crashed join leaves no half .mp4 behind
-        drop_output_link(part, stream_dir.name)
-        inputs = [a for listing in listings for a in ("-f", "concat", "-safe", "0", "-protocol_whitelist", "file",
-                                                      "-i", str(listing))]
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
-                        "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
-                        "-movflags", "+faststart", "-f", "mp4", str(part)], check=True)
-        part.replace(dst)
-        for listing in listings:
-            listing.unlink()
-        chapter_text = "\n".join(f"{hms(c['start_s'])} {c['title']}" for c in chapters)
-        write_sidecar(dst, {**comp, "duration_s": round(t, 1), "chapters": chapters,
-                            "parts": part_offsets(spans),
-                            # each part's file, for its sidecar (the fixes its cut applied)
-                            "part_files": part_files,
-                            # and those fixes as joined: a segment cut again later rewrites its
-                            # sidecar, not this video (the Music list and the check read these)
-                            "part_music": [(jsonstate.read_or(x["path"].with_suffix(".json"), {}) or {}).get("music")
-                                           or [] for x in parts],
-                            "chapter_text": chapter_text,
-                            "youtube_description": f"{comp['description']}\n\n{chapter_text}"})
-        print(f"{topic}: {len(segs)} segments, {t / 60:.0f} min -> {dst.name}")
+        for _ in range(3):
+            if join_compilation(stream_dir, cfg, comp, by_id):
+                break
+        else:
+            raise ClipperError(f"{comp['file']}: its segments kept being cut again while it was joined; when they "
+                               f"are done: clippa cut {stream_dir.name} compilations")
 
+
+def file_marks(paths: Iterable[Path]) -> dict[Path, tuple[int, int]]:
+    return {p: (st.st_mtime_ns, st.st_size) for p in paths for st in [p.stat()]}
+
+
+def join_compilation(stream_dir: Path, cfg: dict, comp: dict, by_id: dict[str, dict]) -> bool:
+    """Join one compilation. False, with nothing written, when a part was cut again meanwhile (a
+    retake): picture and sound are read separately, so they could be of two different cuts."""
+    seg_dir, out_dir = stream_dir / "segments", stream_dir / "compilations"
+    segs = [by_id[i] for i in comp["segments"]]
+    missing = [s["id"] for s in segs if not (seg_dir / s["file"]).with_suffix(".json").exists()
+               or not (seg_dir / s["file"]).exists()]
+    if missing:
+        cut_segments(stream_dir, cfg, missing)
+    before = file_marks([seg_dir / s["file"] for s in segs])   # as they are when their sidecars are read
+    # The real cut starts (keyframes) live in each segment's sidecar.
+    segs = [jsonstate.load((seg_dir / s["file"]).with_suffix(".json"))
+            for s in segs]
+    parts = override_parts(stream_dir, cfg, comp, segs, seg_dir, out_dir)
+    before = {**file_marks([x["path"] for x in parts]), **before}
+    part_files = [Path(os.path.relpath(x["path"], stream_dir)).as_posix() for x in parts]
+    check_alike(stream_dir, comp, parts, part_files)
+    spans, chapters, t = compilation_parts(parts)
+    lists = join_lists([x["path"] for x in parts],
+                       [end - b if end < x["file_end_s"] else None for x, (b, end) in zip(parts, spans)],
+                       [abs(end - b) < 0.001 for (_, end), (b, _) in pairwise(spans)])
+    listings = [out_dir / f"{Path(comp['file']).stem}{end}" for end in (".txt", ".sound.txt")]
+    for listing, text in zip(listings, lists):
+        listing.write_text(text, encoding="utf-8")
+    dst = out_dir / comp["file"]   # <slug>.mp4, or <slug>-2.mp4 (segments.py)
+    part = dst.with_name(dst.name + ".part")  # B15: a crashed join leaves no half .mp4 behind
+    drop_output_link(part, stream_dir.name)
+    inputs = [a for listing in listings for a in ("-f", "concat", "-safe", "0", "-protocol_whitelist", "file",
+                                                  "-i", str(listing))]
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+                    "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+                    "-movflags", "+faststart", "-f", "mp4", str(part)], check=True)
+    for listing in listings:
+        listing.unlink()
+    if file_marks(before) != before:
+        part.unlink()
+        return False
+    part.replace(dst)
+    chapter_text = "\n".join(f"{hms(c['start_s'])} {c['title']}" for c in chapters)
+    write_sidecar(dst, {**comp, "duration_s": round(t, 1), "chapters": chapters,
+                        "parts": part_offsets(spans),
+                        # each part's file, for its sidecar (the fixes its cut applied)
+                        "part_files": part_files,
+                        # and those fixes as joined: a segment cut again later rewrites its
+                        # sidecar, not this video (the Music list and the check read these)
+                        "part_music": [(jsonstate.read_or(x["path"].with_suffix(".json"), {}) or {}).get("music")
+                                       or [] for x in parts],
+                        "chapter_text": chapter_text,
+                        "youtube_description": f"{comp['description']}\n\n{chapter_text}"})
+    print(f"{comp['topic']}: {len(segs)} segments, {t / 60:.0f} min -> {dst.name}")
+    return True
 
 def unchanged_pick(dst: Path, p: dict, c: dict, fixed: list[dict] | None = None,
                    policy: dict | None = None) -> bool:
