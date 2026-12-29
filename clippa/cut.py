@@ -10,8 +10,8 @@ nothing to bleep or fix; any other audio is encoded to AAC stereo (copy_audio_ar
 segment of a stream can be joined with the others. A copy can only start on a keyframe
 (Kick VODs: every ~4 s), so the start is moved back to the keyframe at or before it;
 otherwise the video track starts late and players that ignore the offset play the
-audio seconds behind. The audio starts at that same keyframe (#564). Picks are short and must start on a word, so they re-encode
-(clip_codec) with frame-accurate seeking.
+audio seconds behind. The audio starts at that same keyframe (#564). Picks are short and must
+start on a word, so they re-encode (clip_codec) with frame-accurate seeking.
 
 Segments run [cut] parallel at once. With [cut] backend = "nas" the whole command runs on
 the NAS instead (on_nas), in a one-off container of the recorder image, next to the source.
@@ -60,6 +60,7 @@ def keyframes(stream_dir: Path, src: Path) -> list[float]:
     return kf
 
 
+SEEK_BACK_S = 3 / 23   # how far ffmpeg backs an input seek off when the video has B-frames
 AAC = ["-c:a", "aac", "-b:a", "192k"]
 # The sample rates ffmpeg's AAC encoder takes; it refuses any other (192 kHz FLAC, 50 kHz PCM).
 AAC_RATES = (96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
@@ -175,7 +176,7 @@ def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: 
     drop_output_link(tmp, src.parent.name)
     try:
         subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{seek:.3f}",
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *(["-ss", f"{seek:.3f}"] if seek else []),
              "-protocol_whitelist", "file", "-i", str(src), *stems, *video, *trim, "-t", f"{end - start:.3f}", *maps,
              *codecs, "-avoid_negative_ts", "make_zero",
              "-movflags", "+faststart", str(tmp)],
@@ -225,7 +226,9 @@ def copy_cut(stream_dir: Path, src: Path, dst: Path, start: float, end: float,
     # MPEG-TS then lands on the keyframe at or after that point, so a hair past k is right;
     # indexed containers (the recorder's .mkv) land on the one at or before it, so the seek
     # has to clear the back-off or it copies a whole extra GOP ahead of the audio.
-    n = ffmpeg_cut(src, dst, k, end, "copy", 0, bleep=bleep, fixes=fixes,
+    # That back-off can't go below 0: near the start the sound is read from the first byte instead
+    # (an .flv's lands 1.3 s in), up to 0.13 s ahead of the picture, which the join allows for.
+    n = ffmpeg_cut(src, dst, k if k > SEEK_BACK_S else 0.0, end, "copy", 0, bleep=bleep, fixes=fixes,
                    video_seek=k + (0.005 if src.suffix == ".ts" else 0.15))
     # the new file is in place: the old sidecar goes before the checks, so a cut that fails
     # them doesn't leave it vouching for this file
@@ -453,7 +456,8 @@ def cut_compilations(stream_dir: Path, cfg: dict, topics: list[str] | None = Non
         inputs = [a for listing in listings for a in ("-f", "concat", "-safe", "0", "-protocol_whitelist", "file",
                                                       "-i", str(listing))]
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
-                        "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-f", "mp4", str(part)], check=True)
+                        "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+                        "-movflags", "+faststart", "-f", "mp4", str(part)], check=True)
         part.replace(dst)
         for listing in listings:
             listing.unlink()

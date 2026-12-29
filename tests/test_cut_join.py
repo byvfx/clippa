@@ -23,7 +23,8 @@ def sources(tmp_path_factory):
                     "aevalsrc='0.8*sin(2*PI*1000*t)*lt(mod(t,0.1),0.01)':s=48000:d=14", "-c:v", "libx264", "-bf", "2",
                     "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-c:a", "aac", "-ac", "2", str(mkv)],
                    check=True)
-    subprocess.run([*FF, "-i", str(mkv), "-c", "copy", str(d / "aac.ts")], check=True)
+    for ext in ("ts", "flv"):
+        subprocess.run([*FF, "-i", str(mkv), "-c", "copy", str(d / f"aac.{ext}")], check=True)
     subprocess.run([*FF, "-i", str(mkv), "-c:v", "copy", "-c:a", "pcm_s16le", str(d / "pcm.mkv")], check=True)
     return d
 
@@ -80,6 +81,18 @@ def test_back_to_back_cuts_join_without_a_hole_or_a_repeat(sources, tmp_path, mo
     got, want = frames(joined), frames(sources / "aac.mkv")[60:]
     assert got[:-1] == want[:len(got) - 1] and len(got) > 290     # every frame, none twice
     assert not list((tmp_path / "compilations").glob("*.txt"))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["aac.mkv", "aac.ts", "aac.flv", "pcm.mkv"])
+def test_a_cut_from_the_very_start_keeps_its_sound(sources, tmp_path, name):
+    """A seek near 0 is backed off below it, and an .flv then starts 1.3 s in."""
+    dst = tmp_path / "s01.mp4"
+    k, _ = cut.copy_cut(tmp_path, sources / name, dst, 0.0, 5.0)
+    at = cut.stream_offsets(dst)
+    assert k < 0.03 and abs(at["video"] - at["audio"]) < 0.05
+    first = [t - at["video"] for t in beeps(dst)][:5]
+    assert first[0] < 0.12 and all(abs(t - round(t, 1)) < 0.012 for t in first)
 
 
 # ---------- the lists, without ffmpeg ----------
