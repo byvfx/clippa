@@ -25,8 +25,8 @@ REF=${CHECKUP_REF:-main}
 WT=${CHECKUP_WORKTREE:-$HOME/checkup-src}
 day=$(date +%m-%d)
 
-dm() {  # the DM: stdin
-    if [ -n "$DRY" ]; then echo "--- DM (dry run, not sent):"; cat; else clippa alert send --kind checkup -; fi
+dm() {  # the DM: stdin; its arguments go to `clippa alert send` (--tone good)
+    if [ -n "$DRY" ]; then echo "--- DM (dry run, not sent):"; cat; else clippa alert send --kind checkup "$@" -; fi
 }
 
 if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
@@ -62,7 +62,10 @@ report=$(clippa checkup --json 2>/tmp/checkup.err)
 code=$?
 if [ "$code" -eq 0 ]; then
     # and what serve's `checkup --fix` repaired (or would have) in the last 24 h, when anything (#287)
-    { echo "Checkup $day: all good$hs_note."; clippa checkup 2>/dev/null | tail -n +2; } | dm || exit $?
+    good="--tone good"
+    [ -n "$hs_note" ] && good=""
+    # shellcheck disable=SC2086  # two words, or none
+    { echo "Checkup $day: all good$hs_note."; clippa checkup 2>/dev/null | tail -n +2; } | dm $good || exit $?
     mark
     exit $?
 fi

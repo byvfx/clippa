@@ -23,8 +23,8 @@ REF=${CHECKUP_REF:-main}
 WT=${CHECKUP_WORKTREE:-$HOME/checkup-src}
 day=$(date +%m-%d)
 
-dm() {  # the DM: stdin
-    if [ -n "$DRY" ]; then echo "--- DM (dry run, not sent):"; cat; else clippa alert send --kind checkup -; fi
+dm() {  # the DM: stdin; its arguments go to `clippa alert send` (--tone good)
+    if [ -n "$DRY" ]; then echo "--- DM (dry run, not sent):"; cat; else clippa alert send --kind checkup "$@" -; fi
 }
 
 if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
@@ -50,7 +50,7 @@ mark=--mark
 report=$(clippa checkup --json $mark 2>/tmp/checkup.err)
 code=$?
 if [ "$code" -eq 0 ]; then
-    { echo "Checkup $day: all good."; clippa checkup 2>/dev/null | tail -n +2; } | dm
+    { echo "Checkup $day: all good."; clippa checkup 2>/dev/null | tail -n +2; } | dm --tone good
     exit 0
 fi
 if [ "$code" -ne 1 ] || ! printf '%s' "$report" | grep -q '"findings"'; then

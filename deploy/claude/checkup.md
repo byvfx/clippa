@@ -42,7 +42,9 @@ How to read it:
   broke. The report's "repairs" are what was fixed (did: true) or would have been in the last 24 h.
 - A signins finding with level "bad" may already have been DMed once by serve's hourly run
   (`checkup --alert`), as one bare line: still report it in full, with its cause and next step.
-- Findings with "new": false were in last night's report too; say "still" and keep them short.
+- Findings with "new": false were in last night's report too: the user knows. One that is still
+  doing harm (level "bad": a service that should be up, a sign-in that is gone) keeps a line of
+  its own, starting "still"; the rest are only counted in the closing line (below).
 - A stream whose run.json heartbeat is fresh is the worker's: read it, never touch it.
 - For a stuck or failed stage, the end of streams/<id>/run_<stage>.log usually names
   the cause. For a quiet service, look for its last lines in logs/ (serve.log, bot.log).
@@ -52,13 +54,18 @@ How to read it:
 - Don't guess past the evidence: "not clear from the logs" is a fine answer.
 
 The DM: plain text, at most 1800 characters, no Markdown tables. First line
-"Checkup <MM-DD>: <n> problem(s)", then the counts that aren't 0 from "fixed N, will fix N,
+"Checkup <MM-DD>: <n> new problem(s)" (only findings with "new": true count; "nothing new" when
+there are none), then the counts that aren't 0 from "fixed N, will fix N,
 would fix N, need you N" (repairs in the last 24 h count as fixed). Then per finding, worst first: what is wrong (stream id or
 item), the likely cause in one sentence, and the next step (a command for the user to run, or
-"nothing to do, it will clear when ..."). Never use the word "hosts". Send it with:
+"nothing to do, it will clear when ..."). Last, when findings were left out: "Still open: <n>,
+`clippa checkup` lists them". Never use the word "hosts". Send it with:
 
     clippa alert send --kind checkup - <<'EOF'
     ...the message...
     EOF
+
+When nothing is new and nothing still does harm, add `--tone quiet` (`clippa alert send --kind
+checkup --tone quiet - <<'EOF'`): the DM then isn't headed as an error.
 
 Then stop. One DM per run, even when some findings are unclear.

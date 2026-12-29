@@ -238,7 +238,9 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         def seg_keys(comp: dict, sdir: Path = sdir, review: dict = review) -> list[str]:
             return [f"{sdir.name}/{k}" for k, r in review.items()
                     if r["kind"] == "segment" and r["id"] in comp["segments"]]
-        for comp in seg_data.get("compilations", []):
+        own_items = "compilations" in for_stream(cfg, sdir)["review"]["include"]
+        comps = seg_data.get("compilations", [])
+        for comp in drop_unreviewed(comps, sdir.name, review.keys() | up, skipped) if own_items else comps:
             key = f"{sdir.name}/comp-{comp['file'].removesuffix('.mp4')}"
             comp_rank = [rank[s] for s in comp["segments"] if s in rank]
             # its best segment's score; with heat alone, as before, their mean
@@ -271,6 +273,21 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                           "budget": budget.get("compilation"), "expires": expires})
         drop_unsplit(items, skipped, sdir.name)
     return items, skipped
+
+
+def drop_unreviewed(comps: list[dict], stream: str, known: set[str], skipped: list[dict]) -> list[dict]:
+    """The compilations somebody could decide on, where they are review items of their own: one left
+    out of review (#566, a budget of 0) was approved by nobody, so its segments' approval doesn't
+    release it. known: the keys in review, and those already on YouTube."""
+    out = []
+    for comp in comps:
+        key = f"comp-{comp['file'].removesuffix('.mp4')}"
+        if key in known or f"{stream}/{key}" in known:
+            out.append(comp)
+        else:
+            skipped.append({"key": f"{stream}/{key}", "reason": f"not in review (clippa review publish {stream} "
+                                                               "--only compilations)"})
+    return out
 
 
 def drop_unsplit(items: list[dict], skipped: list[dict], stream: str) -> None:

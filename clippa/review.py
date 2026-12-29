@@ -337,6 +337,17 @@ def items(stream_dir: Path, include: list[str], cfg: dict | None = None) -> list
     return out
 
 
+def to_review(stream_dir: Path, cfg: dict, todo: list[dict]) -> tuple[list[dict], list[str]]:
+    """(what goes to review, the keys of the compilations that don't). #566: with a [schedule]
+    stream_budget of compilation = 0 none is released unless pinned, so a new one isn't previewed
+    or sent. One already in Kitsu stays (it may be pinned there). cfg: the stream's."""
+    if (cfg["schedule"]["stream_budget"] or {}).get("compilation") != 0:
+        return todo, []
+    known = jsonstate.read(stream_dir / "review_state.json", {})
+    out = [it["key"] for it in todo if it["kind"] == "compilation" and it["key"] not in known]
+    return [it for it in todo if it["key"] not in out], out
+
+
 def source_hold(short: dict, cfg: dict | None) -> dict:
     """A Short's Other voices column and proposed Hold: held while its other voices
     (shorts.json source_audio_s) run over [scoring] max_source_audio_s. A proposal only:
@@ -916,7 +927,8 @@ def publish(stream_dir: Path, cfg: dict, force: bool = False,
     videos), so nothing else in the stream is checked, previewed or sent again: an old stream
     whose previews were pruned would otherwise re-encode every one and put each back in
     Kitsu as a new revision waiting for approval. Covers that changed are still attached for
-    the whole stream. Returns the keys that got a new revision
+    the whole stream. A compilation the stream's budget never releases is left out (to_review)
+    unless `only` names compilations. Returns the keys that got a new revision
     in Kitsu; their Discord cards are the caller's business (notify.publish_and_post), so
     this module never imports Discord."""
     cfg = for_stream(cfg, stream_dir)
@@ -924,6 +936,11 @@ def publish(stream_dir: Path, cfg: dict, force: bool = False,
     todo = items(stream_dir, [k for k in rc["include"] if not only or k in only], cfg)
     if keys is not None:
         todo = [it for it in todo if it["key"] in set(keys)]
+    if "compilations" not in (only or []):
+        todo, left = to_review(stream_dir, cfg, todo)
+        if left:
+            print(f"not sent to review, the stream's compilation budget is 0: {', '.join(left)} "
+                  f"(to send: clippa review publish {stream_dir.name} --only compilations)", flush=True)
     if rc["checks"]:
         add_checks(stream_dir, cfg, todo)
     # #514: an item whose video is the one already in Kitsu isn't rendered or sent again, even

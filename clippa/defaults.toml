@@ -888,8 +888,8 @@ min_gap_minutes = 90
 kick_first_hours = 24          # nothing goes out until this long after the stream ended
 # Most releases per stream by kind; the best go (Shorts by score, segments and compilations
 # by chat heat), the rest stay approved but unscheduled. {} = everything approved goes;
-# a kind at 0 goes only when pinned (compilation = 0: a big-story stream turns it back on,
-# docs/big-story.toml).
+# a kind at 0 goes only when pinned (compilation = 0: new ones aren't sent to review either; a
+# big-story stream turns it back on, docs/big-story.toml).
 stream_budget = {}             # e.g. { segment = 10, short = 8, compilation = 1 }
 budget_hours = 8.0             # a stream this long gets the whole budget; others scale with length
 stale_days = 0                 # an item not out this many days after its first allowed slot never goes; 0 = off

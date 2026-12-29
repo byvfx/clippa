@@ -49,7 +49,10 @@ MARK = {"held": ("⏸", "Held"), "finding": ("⚠", "Finding"), "auto": ("⏱", 
         "resplit": ("✂", "Re-split"), "rejected": ("✕", "Rejected"),
         "changes_requested": ("✎", "Changes"), "pending": ("⏳", "Pending"),
         "watch": ("📡", "On watch"), "review": ("📋", "In review"),
-        "cost": ("💸", "Cost"), "error": ("❌", "Error")}
+        "cost": ("💸", "Cost"), "error": ("❌", "Error"),
+        "good": ("✓", "All good"), "quiet": ("📋", "Nothing new")}
+# A checkup DM that isn't about a problem (`clippa alert send --tone`, #568): its color.
+TONES = {"good": "approved", "quiet": "accent"}
 COLOR_OF = {"held": "held", "finding": "finding", "auto": "pending", "approved": "approved",
             "auto_approved": "approved", "resplit": "resplit", "rejected": "rejected",
             "changes_requested": "changes_requested", "pending": "pending"}
@@ -397,9 +400,9 @@ def in_review_embed(show: str, n: int, n_seg: int, n_clip: int, episode_url: str
     return embed
 
 
-def dm_embed(kind: str, text: str, title: str = "", short: str = "") -> dict | None:
+def dm_embed(kind: str, text: str, title: str = "", short: str = "", tone: str = "") -> dict | None:
     """A Night Watch embed for a ready, spend or error DM. None for a kind that stays text
-    (a digest, a test). No buttons: a DM of this shape is also what a webhook cannot add."""
+    (a digest, a test). tone (TONES): the look of a checkup that found nothing new. No buttons: a DM of this shape is also what a webhook cannot add."""
     if kind == "ready":
         emoji, word = MARK["review"]
         subject, color = title or "Stream", COLORS["accent"]
@@ -411,6 +414,9 @@ def dm_embed(kind: str, text: str, title: str = "", short: str = "") -> dict | N
         subject = title or {"failure": "Worker", "upload": "Upload", "recorder": "Recorder",
                             "disk": "Disk", "checkup": "Checkup"}[kind]
         color = COLORS["finding"]
+        if kind == "checkup" and tone in TONES:
+            emoji, word = MARK[tone]
+            color = COLORS[TONES[tone]]
     else:
         return None
     return {"title": f"{emoji} {word} · {subject}"[:256], "description": (text or "")[:4096],

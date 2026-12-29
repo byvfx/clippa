@@ -12,6 +12,14 @@ Developing#releases.
 
 ### 2026-12
 
+- 12-28: With `[schedule] stream_budget` at `compilation = 0`, new compilations are no longer previewed or sent to
+  review, since approving one did nothing (#566). `clippa review publish <stream> --only compilations`
+  sends them. A compilation nobody has reviewed is never scheduled while `[review] include` has compilations.
+- 12-28: Items on hold no longer count as "approved, no slot yet" in the daily digest, on the Schedule
+  tab or in Ready to slot; they have a count of their own (#567).
+- 12-28: The nightly checkup counts new problems, not ones you know about, and reports an undone self-approval once.
+  A recorder with every channel off is "paused", not down. "All good" and "nothing new" aren't headed as
+  errors (`clippa alert send --tone`) (#568).
 - 12-26: A compilation from a YouTube or local source no longer turns to noise partway through (#560).
   Segments of a source whose audio isn't AAC stereo (Opus, 5.1, mono) all get AAC stereo now, bleeped
   or not; an AAC stereo source (Kick) is still copied untouched. `clippa cut` also refuses to join

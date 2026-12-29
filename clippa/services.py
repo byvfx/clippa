@@ -40,11 +40,20 @@ ACTION_FLAG = {"status": "-Status", "stop": "-Stop", "restart": "-Restart"}
 HEARTBEAT_S = 60   # the recorder writes every 2 s; a minute without one means it's down
 
 
+def channels_off(cfg: dict) -> bool:
+    """[record] channels lists some and every one is `enabled = false`."""
+    from .record.watch import channel_list
+
+    rc = cfg.get("record") or {}
+    return bool(rc.get("channels")) and not channel_list(rc)
+
+
 def recorder(cfg: dict, now: datetime | None = None) -> dict:
     """The recorder's heartbeat: {up, age_s, at, channels: {slug: state}, live: [slug ...], path,
     error}. A channel's state is "<stream id> recording|paused|finalizing" or "offline". `error` is
     why the file couldn't be read ("" when it could): nothing is known then, `live` included, so
-    record_status and the stop/restart guard refuse instead of calling it quiet."""
+    record_status and the stop/restart guard refuse instead of calling it quiet. `paused`: down with
+    channels listed and every one `enabled = false`, so stopped on purpose (#568)."""
     path = cfg["paths"]["streams"] / ".record" / "status.json"
     try:
         hb, error = daemon.read_heartbeat(path), ""
@@ -61,12 +70,14 @@ def recorder(cfg: dict, now: datetime | None = None) -> dict:
     channels = hb.get("channels") or {}
     live = [slug for slug, state in channels.items() if up and state != "offline"]
     return {"up": up, "age_s": age, "at": at, "channels": channels, "live": live, "path": str(path),
-            "error": error, "version": hb.get("version") or ""}
+            "error": error, "paused": not up and not error and channels_off(cfg), "version": hb.get("version") or ""}
 
 
 def recorder_lines(rec: dict) -> list[str]:
     if rec.get("error"):
         return [f"recorder: heartbeat unreadable at {rec['path']} ({rec['error']}): can't tell what is live"]
+    if rec.get("paused"):
+        return ["recorder: paused, every [record] channels entry has enabled = false"]
     if rec["age_s"] is None:
         return [f"recorder: no heartbeat at {rec['path']} (not deployed, or the share isn't reachable)"]
     if not rec["up"]:

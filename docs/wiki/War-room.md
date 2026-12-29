@@ -417,9 +417,10 @@ dotted green line marks when the cap next has room, if it is full. **Open slots*
 dashed marks along the bottom; drop an item on one to pin it, as on the Week.
 
 **Ready to slot**, beside it, lists the approved items with no slot that can still go out, newest
-stream first: the same number as on the Schedule tab. The ones the scheduler let go (over
+stream first: the same number as on the Schedule tab. Held items aren't in it: "N on hold", under
+it, opens them in the queue. The ones the scheduler let go (over
 their stream's budget or stale, see [Staying current](Scheduling-and-uploads#staying-current))
-are one link under it, "N not going out", which opens them in the queue; a pin there (Pin or
+are the other link, "N not going out", which opens them in the queue; a pin there (Pin or
 Next open slot in the item) sends one anyway. Drag an item or a block onto an open slot (or a
 day's head) to pin it, or onto "unpin"; the page warns before a drop breaks the spacing rules.
 Or tap an item in Ready to slot, then an open slot or a day's head: a bar at the bottom says

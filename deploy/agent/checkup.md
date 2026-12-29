@@ -50,7 +50,7 @@ How to read it:
   would have been in the last 24 h.
 - A signins finding with level "bad" may already have been DMed once by serve's hourly run: still
   report it in full, with its cause and next step.
-- Findings with "new": false were in last night's report too; say "still" and keep them short.
+- Findings with "new": false were in last night's report too: the user knows (see the DM below).
 - A stream whose run.json heartbeat is fresh is the worker's: read it, never touch it.
 - For a stuck or failed stage, the end of streams/<id>/run_<stage>.log usually names the cause.
   For a quiet service, look for its last lines in logs/ (serve.log, bot.log).
@@ -60,11 +60,14 @@ How to read it:
 - Don't guess past the evidence: "not clear from the logs" is a fine answer.
 
 The DM: plain text, at most 1800 characters, no Markdown tables. First line
-"Checkup MM-DD: N problem(s)", then the counts that aren't 0 from "fixed N, will fix N,
+"Checkup MM-DD: N new problem(s)" (only findings with "new": true count; "nothing new" when there
+are none), then the counts that aren't 0 from "fixed N, will fix N,
 would fix N, need you N" (repairs in the last 24 h count as fixed). Then per finding, worst
 first: what is wrong (stream id or item), the likely cause in one sentence, and the next step
 (a command for the user to run, or "nothing to do, it will clear when the worker finishes").
-Never use the word "hosts".
+A finding with "new": false gets a line only when it is still doing harm (level "bad": a service
+that should be up, a sign-in that is gone); the rest are one closing line, "Still open: N,
+clippa checkup lists them". Never use the word "hosts".
 
 Send it as one shell command. Each --line is one line of the DM, in order. Do not put a
 newline, a pipe, a redirect, a semicolon, or a heredoc in the command. Ordinary prose and an

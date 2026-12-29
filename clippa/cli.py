@@ -1397,7 +1397,7 @@ def cmd_alert(cfg: dict, args: argparse.Namespace) -> None:
         if len(text) > 1900:
             print(f"note: {len(text)} characters; Discord takes 1900, the rest is cut", file=sys.stderr)
             text = text[:1899].rstrip() + "…"
-        if not alerts.send(cfg, args.kind, text, key=f"{args.kind}-send:{time.time_ns()}"):
+        if not alerts.send(cfg, args.kind, text, key=f"{args.kind}-send:{time.time_ns()}", tone=args.tone):
             raise ClipperError(f"alert send: couldn't write to {alerts.outbox(cfg)} (the log says why)")
         on = args.kind in cfg["notify"]["kinds"] or args.kind == "test"
         print("queued; the bot DMs it within a minute (not during quiet hours)" if on
@@ -2096,6 +2096,8 @@ def add_services(sub) -> None:
                    help="test: DM yourself a test alert; digest: print today's; send: DM this text")
     p.add_argument("text", nargs="?", help="send: the message ('-' or none reads stdin)")
     p.add_argument("--kind", default="checkup", help="send: its kind in [notify] kinds (default checkup)")
+    p.add_argument("--tone", default="", choices=("good", "quiet"),
+                   help="send: a checkup that found nothing (good) or nothing new (quiet), not marked as an error")
     p.add_argument("--send", action="store_true", help="digest: DM it now too")
     p.set_defaults(fn=cmd_alert)
 

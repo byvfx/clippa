@@ -39,8 +39,10 @@ def text(cfg: dict, now: datetime | None = None) -> str:
              f"Tomorrow: {len(tomorrow)} scheduled" + (
                  f", first {datetime.fromisoformat(tomorrow[0]['publish_at']).astimezone(tz):%H:%M}: "
                  f"{tomorrow[0]['title'][:80]}" if tomorrow else ""),
-             (f"Waiting for review: {c['pending']} · changes asked: {c.get('changes', 0)} · "
-              f"approved, no slot yet: {c['approved_unscheduled']}")]
+             f"Waiting for review: {c['pending']}" + "".join(
+                 f" · {what}: {n}" for what, n in (("changes asked", c.get("changes")),
+                                                   ("approved, no slot yet", c.get("approved_unscheduled")),
+                                                   ("approved, on hold", c.get("approved_held"))) if n)]
     failed = [s["id"] for s in ov["streams"] if s["run_status"] == "failed"]
     if failed:
         lines.append(f"Streams stuck on a failed stage: {', '.join(failed)}")
