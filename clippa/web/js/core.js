@@ -346,7 +346,8 @@ function renderHealth() {
 
 // #24: one search box over every stream's titles, descriptions, topics, hashtags and, from
 // the server, the items' captions; filters combine, and live in the URL (#q=...&st=...).
-const STATUS = { unslotted: i => i.decision === "approved" && !i.scheduled && !i.uploaded && !i.dropped,
+const noSlot = i => i.decision === "approved" && !i.scheduled && !i.uploaded && !i.dropped;
+const STATUS = { unslotted: i => noSlot(i) && !i.hold,   // #567: a held one waits for you, not for a slot
   scheduled: i => !!i.scheduled && !i.uploaded, uploaded: i => i.uploaded, held: i => i.hold,
   pinned: i => !!i.publish_at, dropped: i => !!i.dropped, issues: i => (i.issues || []).length > 0,
   music: i => (i.music || []).length > 0 };

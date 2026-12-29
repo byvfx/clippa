@@ -37,7 +37,7 @@ function renderSchedule() {
   $("#tl").hidden = view !== "timeline";
   $("#schedule").hidden = view !== "list";
   renderNextUp(); renderTray();
-  const segs = STATE.items.some(i => STATUS.unslotted(i) && i.kind === "segment" && !i.hold);
+  const segs = STATE.items.some(i => STATUS.unslotted(i) && i.kind === "segment");
   $("#schedTools").innerHTML = `<label title="Show the open slots to drop items on"><input type="checkbox" id="showFree" ${SHOWFREE ? "checked" : ""}> Open slots</label>
     <span class="unpin" data-unpin>${ic("down")}drop here to unpin</span>
     ${segs ? `<button class="btn" data-nextkind="segment" title="Pin each approved segment without a slot to the next open segment slot, before it goes stale (a preview first)">${ic("next")}Segments to open slots…</button>` : ""}
@@ -57,17 +57,19 @@ function renderNextUp() {
     : `<div class="empty">Nothing is planned ahead. Replan fills the open slots.</div>`);
 }
 
-// The tray: what can still go out and has no slot, the number the Schedule tab shows. Stale and
-// over-budget items won't go out unless pinned: one link to them in the queue, not in the tray.
+// The tray: what can still go out and has no slot, the number the Schedule tab shows. Held items
+// wait for you, and stale and over-budget ones go out only when pinned: a link to each in the queue.
 function renderTray() {
   const uns = STATE.items.filter(STATUS.unslotted).sort(newest);
   const gone = STATE.items.filter(i => i.decision === "approved" && !i.scheduled && !i.uploaded && i.dropped).length;
+  const held = STATE.items.filter(i => noSlot(i) && i.hold).length;
   $("#traySub").textContent = uns.length || "";
   $("#unslotted").innerHTML = (uns.length ? `<div class="ss">Drag one onto an open slot, or tap it and then the slot; ${ic("next")} for the next one</div>`
     + uns.slice(0, 60).map(i => { const k = i.kind === "pick" ? "clip" : i.kind;
       return `<div class="chip${ARMED?.ref === i.ref ? " armed" : ""}" draggable="true" data-dref="${esc(i.ref)}" data-dkind="${esc(k)}" title="${esc(i.title)}"><span class="bar ${esc(k)}"></span><span class="t"><span class="tt">${esc(bare(i.title, i.show_name))}</span><span class="sub">${showTag(i.show, i.show_name)}<span>${esc(SKIND[k] || k)}</span>${i.hold ? `<span class="why">held</span>` : ""}</span></span>${!i.hold && i.kind !== "compilation" ? `<button class="nx" data-nextslot="${esc(i.ref)}" title="Pin to the next open slot (a preview first)" aria-label="Next open slot">${ic("next")}</button>` : "<span></span>"}</div>`; }).join("")
     + (uns.length > 60 ? `<div class="ss">and ${uns.length - 60} more</div>` : "")
     : `<div class="ss">Nothing approved is waiting for a slot.</div>`)
+    + (held ? `<button class="lnk" data-onhold title="Approved and held: release the hold and the next replan gives it a slot">${held} on hold</button>` : "")
     + (gone ? `<button class="lnk" data-notout title="Stale or over their stream's budget: the scheduler leaves them out, a pin still sends one">${gone} not going out (stale or over budget)</button>` : "");
 }
 
@@ -204,10 +206,11 @@ document.addEventListener("click", e => {
   if (v) { SVIEW = v.dataset.sview; try { localStorage.setItem("warroom.sview", SVIEW); } catch { /* private window */ } if (STATE) renderSchedule(); return; }
   const w = e.target.closest?.("#wkPrev,#wkNext");
   if (w) { WEEK += w.id === "wkNext" ? 1 : -1; if (STATE) renderSchedule(); return; }
-  if (e.target.closest?.("[data-notout]")) {
+  const link = e.target.closest?.("[data-notout],[data-onhold]");
+  if (link) {
     goPage("queue");
     if (document.body.dataset.view !== "queue") return;  // an item window that wouldn't close
-    TAB = "approved"; ST = "dropped"; SEL = null; renderQueue();
+    TAB = "approved"; ST = "onhold" in link.dataset ? "held" : "dropped"; SEL = null; renderQueue();
   }
 });
 PHONE.addEventListener("change", () => { if (STATE) renderSchedule(); });

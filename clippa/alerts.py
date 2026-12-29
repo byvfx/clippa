@@ -53,17 +53,19 @@ def outbox(cfg: dict) -> Path:
     return Path(cfg["paths"]["streams"]) / ".notify" / "outbox"
 
 
-def send(cfg: dict, kind: str, text: str, key: str = "", title: str = "", short: str = "") -> bool:
+def send(cfg: dict, kind: str, text: str, key: str = "", title: str = "", short: str = "",
+         tone: str = "") -> bool:
     """Queue a notification for the bot. Never raises: a lost alert mustn't stop the caller;
     False when it couldn't be queued.
     key: what counts as "the same problem" for cooldown_hours (default: the text, digits
-    ignored, so "no video for 61 s" and "... 75 s" are one)."""
+    ignored, so "no video for 61 s" and "... 75 s" are one). tone: notify.TONES."""
     try:
         d = outbox(cfg)
         d.mkdir(parents=True, exist_ok=True)
         ev = {"kind": kind, "text": text, "key": key or f"{kind}:{re.sub(r'[0-9]+', '#', text)[:80]}",
               "at": datetime.now().astimezone().isoformat(timespec="seconds"),
-              "host": socket.gethostname(), "title": title, "short": short}
+              "host": socket.gethostname(), "title": title, "short": short,
+              **({"tone": tone} if tone else {})}
         # Sorts by time (then order within this process); unique across machines.
         name = f"{time.time_ns()}-{os.getpid()}-{next(_SEQ):06d}-{os.urandom(2).hex()}.json"
         tmp = d / f"{name}.tmp"  # whole files only: other machines read this folder
@@ -257,7 +259,8 @@ def _payloads(files: list[Path], nc: dict, st: dict, now: datetime,
         except (KeyError, TypeError, ValueError):  # another machine's file: send it without a time
             at = now
         when = f"[{at:%a %H:%M}] " if now - at > timedelta(minutes=10) else ""  # held or late
-        embed = (dm_embed(ev["kind"], when + ev["text"], ev.get("title") or "", ev.get("short") or "")
+        embed = (dm_embed(ev["kind"], when + ev["text"], ev.get("title") or "", ev.get("short") or "",
+                          ev.get("tone") or "")
                  if ev["kind"] in EMBED_KINDS else None)
         if embed:
             flush()

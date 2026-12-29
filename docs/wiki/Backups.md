@@ -23,7 +23,7 @@ What goes in, relative to the config file's folder (`/data` on the NAS hub):
 | Shorts layouts | `layouts/` |
 | Cast photos | `[thumbnail] photos`, with each person's `cast.json` |
 | Your own prompts | `[paths] prompts`, if set |
-| Each stream | `config.toml`, `meta.json`, `review.json`, `review_state.json`, `thumbnails.json`, `retakes.json` |
+| Each stream | `config.toml`, `meta.json`, `review.json`, `review_state.json`, `review_left_out.json`, `thumbnails.json`, `retakes.json` |
 | Blind items | `blinds/blinds.sqlite` (your answers, the reveals and the blinds), a snapshot checked with `integrity_check` (one that fails goes in as `blinds.damaged.sqlite`) |
 | Secrets | `secrets/`, only with `--with-secrets` or `[backup] with_secrets` |
 
