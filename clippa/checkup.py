@@ -23,11 +23,12 @@ misses its upload, a title that breaks the house rules. This looks for those:
 --fix (#287, clippa/repairs.py) repairs what it can from a short allowlist and logs it; a run
 without it still says, per finding, what a repair would do. --alert DMs a sign-in that is gone,
 once, without waiting for the morning (serve's hourly run passes both). No model, no network;
-nothing written unless --mark, --fix or --alert.
+nothing written unless --mark, --mark-told, --fix or --alert.
 
-Each finding has a stable key; --mark
-keeps the keys in <streams>/.checkup/state.json, so the next run can say which are new (the
-claude container's nightly run uses it, deploy/claude/checkup.sh). Exit 1 when it finds anything.
+Each finding has a stable key; --mark keeps the keys in <streams>/.checkup/state.json, so the
+next run can say which are new. --mark-told REPORT keeps only those a saved --json report has, once
+it was sent (the nightly run, deploy/claude/checkup.sh and deploy/agent/checkup.sh), and exits 0.
+Otherwise exit 1 when it finds anything.
 """
 from __future__ import annotations
 
@@ -78,7 +79,7 @@ def check_services(cfg: dict, now: datetime) -> list[dict]:
             out.append(finding(f"service:{name}", "services", BAD, f"{name}: {text}{why}",
                                look="clippa services status (laptop); the container's logs"))
     rec = services.recorder(cfg, now)
-    if rec.get("error") or rec["age_s"] is None or not rec["up"]:
+    if not rec["up"] and not rec["paused"]:   # an unreadable heartbeat isn't up either
         out.append(finding("service:recorder", "services", BAD, services.recorder_lines(rec)[0],
                            look="clippa record status; deploy/record (only when nothing is live)"))
     return out
@@ -231,6 +232,7 @@ def check_lint(cfg: dict, now: datetime) -> list[dict]:
 
 
 AUTO_LOOKBACK_DAYS = 14
+ONCE_CHECKS = ("auto",)   # #568: news, not a state to fix: a marked run reports each once
 
 
 def check_auto(cfg: dict, now: datetime) -> list[dict]:
@@ -490,10 +492,12 @@ def _state_path(cfg: dict) -> Path:
 
 
 def run(cfg: dict, only: list[str] | None = None, mark: bool = False,
-        now: datetime | None = None, fix: bool = False) -> dict:
+        now: datetime | None = None, fix: bool = False, told: set[str] | None = None) -> dict:
     """{at, checks, findings, repairs}; each finding also says when it was first seen, whether it
     is new since the last --mark, and what a repair did or would do (repairs.apply; fix: act).
-    repairs: the ledger's last 24 h. A check that crashes is a finding too, so the rest still run."""
+    repairs: the ledger's last 24 h. A check that crashes is a finding too, so the rest still run.
+    A finding of ONCE_CHECKS already marked is left out of the report, but stays marked.
+    told: with mark, the keys of the report the user got: one found since stays new."""
     now = now or datetime.now(UTC)
     names = only or list(CHECKS)
     found = []
@@ -507,6 +511,9 @@ def run(cfg: dict, only: list[str] | None = None, mark: bool = False,
     for f in found:
         f["new"] = f["key"] not in seen
         f["first_seen"] = seen.get(f["key"], {}).get("first_seen", at)
+    marked = [f for f in found if told is None or not f["new"] or f["key"] in told]
+    crashed = {f["check"] for f in found if f["key"] == f"check:{f['check']}"}
+    found = [f for f in found if f["new"] or f["check"] not in ONCE_CHECKS or f["check"] in crashed]
     repairs.apply(cfg, found, now, fix=fix)
     if mark:
         # Only what is still wrong is kept, so a problem that clears and comes back is new
@@ -516,10 +523,12 @@ def run(cfg: dict, only: list[str] | None = None, mark: bool = False,
         path.parent.mkdir(parents=True, exist_ok=True)
         with jsonstate.update(path, {}, indent=1) as st:
             now_seen = st.get("seen") or {}
-            kept = {k: v for k, v in now_seen.items() if v.get("check") not in names}
+            # a crashed ONCE check found nothing this time: what it told you before isn't news again
+            kept = {k: v for k, v in now_seen.items() if v.get("check") not in names
+                    or (v.get("check") in ONCE_CHECKS and v.get("check") in crashed)}
             st.clear()
             st.update({"at": at, "seen": {
-                **kept, **{f["key"]: {"first_seen": f["first_seen"], "check": f["check"]} for f in found}}})
+                **kept, **{f["key"]: {"first_seen": f["first_seen"], "check": f["check"]} for f in marked}}})
 
     return {"at": at, "checks": names, "findings": found, "repairs": repairs.recent(cfg, now)}
 

@@ -238,7 +238,9 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         def seg_keys(comp: dict, sdir: Path = sdir, review: dict = review) -> list[str]:
             return [f"{sdir.name}/{k}" for k, r in review.items()
                     if r["kind"] == "segment" and r["id"] in comp["segments"]]
-        for comp in seg_data.get("compilations", []):
+        own_items = "compilations" in for_stream(cfg, sdir)["review"]["include"]
+        comps = seg_data.get("compilations", [])
+        for comp in drop_unreviewed(comps, sdir, review.keys() | up, skipped) if own_items else comps:
             key = f"{sdir.name}/comp-{comp['file'].removesuffix('.mp4')}"
             comp_rank = [rank[s] for s in comp["segments"] if s in rank]
             # its best segment's score; with heat alone, as before, their mean
@@ -271,6 +273,25 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                           "budget": budget.get("compilation"), "expires": expires})
         drop_unsplit(items, skipped, sdir.name)
     return items, skipped
+
+
+def drop_unreviewed(comps: list[dict], sdir: Path, known: set[str], skipped: list[dict]) -> list[dict]:
+    """The compilations without those `clippa review publish` left out (#566, a budget of 0): nobody
+    decided on one, so its segments' approval doesn't release it. One missing from review for another
+    reason (its preview was too big for Kitsu) still goes with its segments.
+    known: the keys in review, and those already on YouTube."""
+    from .review import LEFT_OUT
+
+    left = jsonstate.read(sdir / LEFT_OUT, {})
+    out = []
+    for comp in comps:
+        key = f"comp-{comp['file'].removesuffix('.mp4')}"
+        if key not in left or key in known or f"{sdir.name}/{key}" in known:
+            out.append(comp)
+        else:
+            skipped.append({"key": f"{sdir.name}/{key}", "reason": "not sent to review: "
+                            f"clippa review publish {sdir.name} --only compilations"})
+    return out
 
 
 def drop_unsplit(items: list[dict], skipped: list[dict], stream: str) -> None:

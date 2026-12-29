@@ -7,7 +7,7 @@ What goes in, each relative to the config file's folder (the NAS share's /data):
     clipper.toml and clipper.local.toml, backups/ (the hand-edit copies; not this folder),
     schedule.json, people.json, logs/costs.jsonl, faces/ (not the downloaded models),
     voices/, layouts/, [thumbnail] photos, [paths] prompts if set, and each stream's
-    config.toml, meta.json, review.json, review_state.json, thumbnails.json, retakes.json
+    config.toml, meta.json, review.json, review_state.json, review_left_out.json, thumbnails.json, retakes.json
 secrets/ only with --with-secrets ([backup] with_secrets for serve's run), and the blinds
 store as blinds/blinds.sqlite: a snapshot of the blind items, your answers and the reveals
 (#111), checked with integrity_check before it goes in.
@@ -30,7 +30,7 @@ from . import blinds, jsonstate, wiki
 from .config import base, for_show, for_stream
 from .errors import ClipperError
 
-STREAM_FILES = ("config.toml", "meta.json", "review.json", "review_state.json", "thumbnails.json",
+STREAM_FILES = ("config.toml", "meta.json", "review.json", "review_state.json", "review_left_out.json", "thumbnails.json",
                 "retakes.json")
 PREFIX = "taste-"
 SKIP_DIRS = {"models", "__pycache__"}   # faces/models: downloaded again by `clippa faces`

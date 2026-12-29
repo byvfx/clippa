@@ -1397,7 +1397,7 @@ def cmd_alert(cfg: dict, args: argparse.Namespace) -> None:
         if len(text) > 1900:
             print(f"note: {len(text)} characters; Discord takes 1900, the rest is cut", file=sys.stderr)
             text = text[:1899].rstrip() + "…"
-        if not alerts.send(cfg, args.kind, text, key=f"{args.kind}-send:{time.time_ns()}"):
+        if not alerts.send(cfg, args.kind, text, key=f"{args.kind}-send:{time.time_ns()}", tone=args.tone):
             raise ClipperError(f"alert send: couldn't write to {alerts.outbox(cfg)} (the log says why)")
         on = args.kind in cfg["notify"]["kinds"] or args.kind == "test"
         print("queued; the bot DMs it within a minute (not during quiet hours)" if on
@@ -1539,6 +1539,10 @@ def cmd_checkup(cfg: dict, args: argparse.Namespace) -> None:
 
     from . import checkup
 
+    if args.mark_told:   # 0 once it is written: findings aren't this run's news
+        report = jsonstate.load(Path(args.mark_told))
+        checkup.run(cfg, only=report["checks"], mark=True, told={f["key"] for f in report["findings"]})
+        return
     report = checkup.run(cfg, only=args.only, mark=args.mark, fix=args.fix)
     if args.json:
         print(json.dumps(report, indent=1, ensure_ascii=False))
@@ -2056,6 +2060,9 @@ def add_services(sub) -> None:
     p.add_argument("--json", action="store_true", help="the report as JSON (the nightly Claude run reads it)")
     p.add_argument("--mark", action="store_true",
                    help="remember these findings, so the next run says which are new (the scheduled run)")
+    p.add_argument("--mark-told", metavar="REPORT",
+                   help="remember only the findings in this saved --json report, once it was sent; prints nothing "
+                        "(the nightly run)")
     p.add_argument("--fix", action="store_true",
                    help="run the repairs [checkup] fix lists, log the others as would-fix (serve's checkup "
                         "job); exit 1 only when a repair failed")
@@ -2096,6 +2103,8 @@ def add_services(sub) -> None:
                    help="test: DM yourself a test alert; digest: print today's; send: DM this text")
     p.add_argument("text", nargs="?", help="send: the message ('-' or none reads stdin)")
     p.add_argument("--kind", default="checkup", help="send: its kind in [notify] kinds (default checkup)")
+    p.add_argument("--tone", default="", choices=("good", "quiet"),
+                   help="send: a checkup that found nothing (good) or nothing new (quiet), not marked as an error")
     p.add_argument("--send", action="store_true", help="digest: DM it now too")
     p.set_defaults(fn=cmd_alert)
 

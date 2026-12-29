@@ -339,15 +339,15 @@ the callback's OSError), so don't chase it again.
 - `ANTHROPIC_ADMIN_KEY` for Claude's own usage count on Costs, if wanted.
 
 ## Open work
-- **Hardening finds, 12-28 (neither PR merged or deployed yet):** PR #569 fixes #566 (no compilation previews at
+- **Hardening finds, 12-28 (PR #569 merged 12-28, #570 after it; neither deployed):** PR #569 fixes #566 (no compilation previews at
   `stream_budget` compilation = 0; ones left out are in the stream's `review_left_out.json` and never scheduled), #567
   (held items have a count of their own) and #568 (the checkup counts new findings only; a paused recorder isn't
   down). PR #570 fixes #564: a copy cut reads its sound as a second input from the picture's
   keyframe, and a join reads picture and sound through two concat lists (`cut.join_lists`: an outpoint compares decode
   times, so one list drops 0.067 s of sound per join with B-frames). Nothing is re-cut: a segment cut before keeps its
   ~0.13 s gap. They reach the hub with `deploy/hub/deploy.sh`; #568's prompts and scripts also need the
-  `deploy/claude` and `deploy/agent` deploys. Both PRs add to the top of the changelog: the second to merge
-  has a small conflict there. Astra reviewed both on 12-28 (9 findings, all fixed). The checkup scripts now call
+  `deploy/claude` and `deploy/agent` deploys.
+  Astra reviewed both on 12-28 (9 findings, all fixed). The checkup scripts now call
   `clippa checkup --mark-told`, so deploy them after #569 is on main.
 - **Compilation audio (#560, PR #563, 12-27; not deployed):** segments of a source whose audio isn't AAC-LC
   stereo (a YouTube VOD's Opus, 5.1, mono) all get AAC stereo at the source's rate now, edited or not

@@ -394,13 +394,14 @@ def overview(cfg: dict) -> dict:
     infos = stream_infos(cfg, streams)
     rows = all_rows(cfg, streams)
     counts = {"pending": 0, "changes": 0, "approved": 0, "approved_unscheduled": 0,
-              "rejected": 0, "held": 0}
+              "approved_held": 0, "rejected": 0, "held": 0}
     name = {"changes_requested": "changes"}
     for r in rows:
         d = name.get(r["decision"], r["decision"])
         counts[d] = counts.get(d, 0) + 1
         if d == "approved" and not r["scheduled"] and not r["uploaded"] and not r.get("dropped"):
-            counts["approved_unscheduled"] += 1
+            # #567: a held one waits for you, not for a slot
+            counts["approved_held" if r["hold"] else "approved_unscheduled"] += 1
         counts["held"] += bool(r["hold"])
     sched = jsonstate.read_or(cfg["paths"]["schedule"], {}) or {}
     by_ref = {r["ref"]: r for r in rows}

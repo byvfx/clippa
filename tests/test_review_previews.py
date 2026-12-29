@@ -210,7 +210,7 @@ def test_publish_with_keys_touches_only_those_items(tmp_path, monkeypatch):
     publish(keys=...) checks, renders and sends only those items; covers are attached as
     before (only the changed ones go up), so a clip's re-picked cover reaches its Shorts too."""
     cfg = {"review": {"include": ["segments", "shorts"], "checks": False, "host": "h"},
-           "schedule": {"timezone": "UTC"}, "thumbnail": {"kitsu": True}}
+           "schedule": {"timezone": "UTC", "stream_budget": {}}, "thumbnail": {"kitsu": True}}
     seen = _stub_publish(monkeypatch, ["s04_a", "s06_b", "v06_w11", "comp-x"])
     assert review.publish(tmp_path, cfg, keys=["v06_w11", "comp-x"]) == ["v06_w11", "comp-x"]
     assert seen == {"rendered": ["v06_w11", "comp-x"], "pushed": ["v06_w11", "comp-x"], "covers": None}
@@ -266,7 +266,7 @@ def test_publish_after_a_prune_renders_and_sends_only_the_changed_videos(tmp_pat
     from clippa import jsonstate
 
     cfg = {"review": {"include": ["shorts"], "checks": False, "host": "h"},
-           "schedule": {"timezone": "UTC"}, "thumbnail": {"kitsu": False}}
+           "schedule": {"timezone": "UTC", "stream_budget": {}}, "thumbnail": {"kitsu": False}}
     its = [_published_item(tmp_path, k) for k in ("v01_a", "v02_b", "v03_c")]
     jsonstate.write(tmp_path / "review_state.json",
                     {it["key"]: {"preview_id": "p", "preview_mtime": 1.0,

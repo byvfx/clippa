@@ -39,7 +39,10 @@ releases per kind (scaled by its length; the best Shorts by score, segments by t
 [segment score](Pipeline#segment-scores) with chat heat breaking ties, or by heat where a
 stream has no score, and compilations by their best segment) and `stale_days` lets go of whatever isn't out that many days after it could
 first go. Items let go stay approved in Kitsu (war room filter "Not going out"); pin one with
-"Publish at" to send it anyway. A `stream_budget` kind at 0 goes only when pinned. A big night
+"Publish at" to send it anyway. A `stream_budget` kind at 0 goes only when pinned. With
+`compilation = 0`, new compilations aren't sent to review either: `clippa review publish <stream>
+--only compilations` sends them (to pin one), and so does a budget over 0 in the stream's own
+`config.toml` and a plain `clippa review publish`. One already in review stays there. A big night
 can jump the queue with `[schedule] priority = true` in its stream config
 ([Configuration](Configuration)).
 

@@ -918,7 +918,7 @@ def refresh_music(sdir: Path, cfg: dict, keys: list[str]) -> None:
     if not any(k in have for k in keys):
         return
     cfg = for_stream(cfg, sdir)
-    todo = [it for it in select(sdir, cfg, None, None) if it["key"] in keys and it["key"] in have]
+    todo = [it for it in select(sdir, cfg, None, keys) if it["key"] in keys and it["key"] in have]
     if not todo:
         return
     done = {it["key"]: have[it["key"]] for it in todo}
@@ -950,6 +950,8 @@ def select(sdir: Path, cfg: dict, todo: list[dict] | None, keys: list[str] | Non
 
     if todo is None:
         todo = review.items(sdir, cfg["review"]["include"], cfg)
+        if not keys:
+            todo, _ = review.to_review(sdir, cfg, todo)   # #566: not one that never goes to review
     if keys:
         todo = [it for it in todo if any(it["key"] == k or it["key"].split("_")[0] == k for k in keys)]
     return as_edited(sdir, todo)
