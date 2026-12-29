@@ -348,6 +348,25 @@ def to_review(stream_dir: Path, cfg: dict, todo: list[dict]) -> tuple[list[dict]
     return [it for it in todo if it["key"] not in out], out
 
 
+LEFT_OUT = "review_left_out.json"   # {compilation key: when}: not sent to review, so approved by nobody
+
+
+def note_left_out(stream_dir: Path, todo: list[dict], left: list[str]) -> None:
+    """Keep which of todo's compilations this publish left out (to_review), for the scheduler: one
+    is never released with its segments, even once the budget is raised (schedule.drop_unreviewed)."""
+    path = stream_dir / LEFT_OUT
+    if not left and not path.exists():
+        return
+    seen = {it["key"] for it in todo if it["kind"] == "compilation"}
+    at = datetime.now(UTC).isoformat(timespec="seconds")
+    with jsonstate.update(path, {}) as st:
+        for key in seen:
+            if key in left:
+                st.setdefault(key, at)
+            else:
+                st.pop(key, None)
+
+
 def source_hold(short: dict, cfg: dict | None) -> dict:
     """A Short's Other voices column and proposed Hold: held while its other voices
     (shorts.json source_audio_s) run over [scoring] max_source_audio_s. A proposal only:
@@ -936,11 +955,12 @@ def publish(stream_dir: Path, cfg: dict, force: bool = False,
     todo = items(stream_dir, [k for k in rc["include"] if not only or k in only], cfg)
     if keys is not None:
         todo = [it for it in todo if it["key"] in set(keys)]
-    if "compilations" not in (only or []):
-        todo, left = to_review(stream_dir, cfg, todo)
-        if left:
-            print(f"not sent to review, the stream's compilation budget is 0: {', '.join(left)} "
-                  f"(to send: clippa review publish {stream_dir.name} --only compilations)", flush=True)
+    keep, left = (todo, []) if "compilations" in (only or []) else to_review(stream_dir, cfg, todo)
+    note_left_out(stream_dir, todo, left)
+    todo = keep
+    if left:
+        print(f"not sent to review, the stream's compilation budget is 0: {', '.join(left)} "
+              f"(to send: clippa review publish {stream_dir.name} --only compilations)", flush=True)
     if rc["checks"]:
         add_checks(stream_dir, cfg, todo)
     # #514: an item whose video is the one already in Kitsu isn't rendered or sent again, even

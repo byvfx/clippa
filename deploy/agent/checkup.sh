@@ -45,13 +45,15 @@ if ! clippa checkup -h >/dev/null 2>&1; then
     echo "Checkup $day: origin/$REF has no \`clippa checkup\` yet, so nothing was checked." | dm
     exit 0
 fi
-mark=--mark
-[ -n "$DRY" ] && mark=""
-report=$(clippa checkup --json $mark 2>/tmp/checkup.err)
+# Marked as told only once the DM went out (as deploy/claude/checkup.sh does): a finding that is
+# reported once (#568) would otherwise be used up by a failed run. Never in a dry run.
+mark() { [ -n "$DRY" ] || clippa checkup --mark >/dev/null 2>&1 || [ $? -eq 1 ]; }   # 1 = findings
+report=$(clippa checkup --json 2>/tmp/checkup.err)
 code=$?
 if [ "$code" -eq 0 ]; then
-    { echo "Checkup $day: all good."; clippa checkup 2>/dev/null | tail -n +2; } | dm --tone good
-    exit 0
+    { echo "Checkup $day: all good."; clippa checkup 2>/dev/null | tail -n +2; } | dm --tone good || exit $?
+    mark
+    exit $?
 fi
 if [ "$code" -ne 1 ] || ! printf '%s' "$report" | grep -q '"findings"'; then
     echo "Checkup $day: \`clippa checkup\` exited $code: $(tail -n 3 /tmp/checkup.err)" | dm
@@ -64,5 +66,6 @@ prompt=$(cat /usr/local/share/clippa/checkup.md)
 
 DRY RUN: do not call \`checkup-clippa alert send\`. Print the message as your final answer."
 if ! printf '%s\n' "$prompt" | agent-run --role checkup --fix-dir "$FIX" ${DRY:+--dry-run}; then
-    clippa checkup 2>&1 | dm
+    clippa checkup 2>&1 | dm || exit $?
 fi
+mark

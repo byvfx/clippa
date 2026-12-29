@@ -14,7 +14,7 @@ Developing#releases.
 
 - 12-28: With `[schedule] stream_budget` at `compilation = 0`, new compilations are no longer previewed or sent to
   review, since approving one did nothing (#566). `clippa review publish <stream> --only compilations`
-  sends them. A compilation nobody has reviewed is never scheduled while `[review] include` has compilations.
+  sends them. One left out this way is never scheduled with its segments, even if the budget is raised later.
 - 12-28: Items on hold no longer count as "approved, no slot yet" in the daily digest, on the Schedule
   tab or in Ready to slot; they have a count of their own (#567).
 - 12-28: The nightly checkup counts new problems, not ones you know about, and reports an undone self-approval once.

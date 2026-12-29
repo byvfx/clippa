@@ -76,7 +76,19 @@ def test_publish_leaves_it_out_unless_asked_for(stream, monkeypatch, capsys, onl
     with pytest.raises(Stop):
         review.publish(sdir, cfg, only=only)
     assert seen == sent
+    assert ("comp-dsp" in jsonstate.read(sdir / review.LEFT_OUT, {})) == ("comp-dsp" not in sent)
     assert ("compilation budget is 0: comp-dsp" in capsys.readouterr().out) == ("comp-dsp" not in sent)
+
+
+def test_a_publish_that_doesnt_look_at_compilations_keeps_the_note(stream):
+    _, sdir = stream
+    review.note_left_out(sdir, [SEG, COMP], [])
+    assert not (sdir / review.LEFT_OUT).exists()          # nothing left out: no file
+    review.note_left_out(sdir, [SEG, COMP], ["comp-dsp"])
+    review.note_left_out(sdir, [SEG], [])                 # --only segments
+    assert "comp-dsp" in jsonstate.load(sdir / review.LEFT_OUT)
+    review.note_left_out(sdir, [SEG, COMP], [])           # sent, or the budget is up
+    assert jsonstate.load(sdir / review.LEFT_OUT) == {}
 
 
 def test_review_check_skips_it_unless_named(stream, monkeypatch):
@@ -105,8 +117,10 @@ def test_a_compilation_left_out_of_review_is_never_scheduled_unseen(stream):
         return {i["key"] for i in items}, {s["key"]: s["reason"] for s in skipped}
 
     cfg["review"]["include"] = ["segments", "compilations"]
+    assert "kick-1/comp-dsp" in plan()[0]     # missing for another reason (too big for Kitsu): goes as before
+    review.note_left_out(sdir, [SEG, COMP], ["comp-dsp"])
     kept, left = plan()
-    assert kept == {"kick-1/s01_dsp"} and "not in review" in left["kick-1/comp-dsp"]
+    assert kept == {"kick-1/s01_dsp"} and "not sent to review" in left["kick-1/comp-dsp"]
     config.base(cfg)["_resolved"].clear()     # the stream's config is kept between calls
     cfg["review"]["include"] = ["segments"]   # not reviewed on their own: approved with their segments
     kept, left = plan()
