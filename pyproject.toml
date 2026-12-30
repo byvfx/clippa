@@ -2,6 +2,8 @@
 name = "clippa"
 version = "0.5.0"
 description = "Stream clipping pipeline: ingest, transcribe, score, render, review, publish"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "yt-dlp[default,deno]>=2026.11.16.232655.dev0",  # deno: YouTube needs a JS runtime (clipper preshow)

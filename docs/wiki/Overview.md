@@ -428,4 +428,4 @@ worked through in tiers:
 - Added CI on Windows alongside Linux.
 - Added tests where the risk was.
 
-The source is this repository, MIT licensed; the command is `clippa`.
+The source is this repository, licensed under the AGPL-3.0-or-later; the command is `clippa`.
