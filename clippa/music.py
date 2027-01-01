@@ -260,6 +260,8 @@ def match_runs(stream_dir: Path, found: list[list[float]], cfg: dict, src_id: di
         for a, b in todo:
             try:
                 known[run_key(a, b)] = lib.identify(decode(src, a, b - a), mc["match_min"])
+            except media.ToolMissing:   # no ffmpeg at all: known songs would go out as unmatched
+                raise
             except ClipperError:   # unread: unmatched, and tried again next run
                 failed += 1
         if failed:

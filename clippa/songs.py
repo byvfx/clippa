@@ -67,7 +67,7 @@ def _clip(src: Path, start: float, dur: float, dest: Path) -> None:
         media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, start):.3f}",
                    "-protocol_whitelist", "file", "-i", str(src), "-vn", "-t", f"{dur:.3f}",
                    "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(CLIP_SR),
-                   "-c:a", "flac", str(tmp)], f"read {src.name} at {start:.0f} s", capture_output=True)
+                   "-c:a", "flac", str(tmp)], f"read {src.name} at {clock(start)}", capture_output=True)
 
 
 def prints_of(cfg: dict, ref: dict) -> np.ndarray | None:
@@ -101,10 +101,7 @@ def add(cfg: dict, src: Path, start: float, dur: float, *, title: str = "", arti
     tmp = d / f"new-{uuid.uuid4().hex[:12]}"
     clip, npy = tmp.with_suffix(".flac"), tmp.with_suffix(".npy")
     try:
-        try:
-            _clip(src, start, dur, clip)
-        except ClipperError:
-            raise ClipperError(f"ffmpeg couldn't read {src.name} at {clock(start)}") from None
+        _clip(src, start, dur, clip)
         pr = fp.prints(fp.decode(clip))
         if len(pr) < 20:
             raise ClipperError(f"{src.name} {clock(start)}: too little to fingerprint (silence?)")

@@ -794,8 +794,8 @@ class Renderer:
                     (self.here / "youtube").mkdir(exist_ok=True)
                 dst = self.here / ("youtube" if square else "") / f"{name}.jpg"
                 tmp = atomic.beside(dst)
+                done.append((tmp, dst))   # before the save: one that fails half way is cleaned up too
                 img.save(tmp, "JPEG", quality=92)
-                done.append((tmp, dst))
         except BaseException:
             for tmp, _ in done:
                 tmp.unlink(missing_ok=True)

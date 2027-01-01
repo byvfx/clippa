@@ -68,7 +68,7 @@ once its mistake can't be made. The checks are tests, so `pytest -q` and CI run 
 | A file is put in place with `atomic.replacing(dst)`, never a temp name of your own | `tests/test_atomic.py` (its `BEFORE` list only shrinks) |
 | A tool is run with `media.run(cmd, what)`: one line on a failure, no traceback with share paths | `tests/test_errors.py` |
 | A stream's settings come from `config.for_stream(cfg, sdir)`, the install's from `config.base(cfg)` | `tests/test_stream_config.py`, in a function that finds the stream itself; `cfg` passed on to another function isn't seen |
-| A JSON file is changed with `jsonstate.update` or `merge`, not a read and a write | `tests/test_jsonstate_writeback.py` (its `BEFORE` list only shrinks) |
+| A JSON file is changed with `jsonstate.update` or `merge`, not a read and a write | `tests/test_jsonstate_writeback.py` (its `BEFORE` list only shrinks); under `jsonstate.locked`, the lock is that file's own and the read is inside it too |
 | A JSON file is read with `jsonstate.load`, `read` or `read_or` | `tests/test_jsonstate_reads.py` |
 | A test writes under `tmp_path`, never in the checkout | the guard in `tests/conftest.py`; not in a program the test starts |
 | Library code raises `ClipperError`, never `SystemExit` | `tests/test_errors.py` |

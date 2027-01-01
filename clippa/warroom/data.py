@@ -313,7 +313,7 @@ def health(cfg: dict) -> dict:
 def upload_status(cfg: dict, sched: dict) -> dict:
     """#21: the 24 h cap like `clippa upload` counts it, the last automatic run from the
     serve log, and what's due next."""
-    yc, now = cfg["youtube"], datetime.now(UTC)
+    yc, now = base(cfg)["youtube"], datetime.now(UTC)   # one channel: its caps are every show's
     recent = sorted(datetime.fromisoformat(e["uploaded_at"]) for e in sched.get("entries", [])
                     if e.get("uploaded_at")
                     and now - datetime.fromisoformat(e["uploaded_at"]) < timedelta(hours=24))
@@ -322,9 +322,9 @@ def upload_status(cfg: dict, sched: dict) -> dict:
     # as `clippa upload` takes them: pre-shows (asap) first, and a slot inside min_lead is missed
     nxt = sorted((e for e in sched.get("entries", []) if e.get("status") == "scheduled"),
                  key=lambda e: (e.get("source") != "asap", e["publish_at"]))[:6]
-    horizon = now + timedelta(hours=yc["upload_ahead_hours"])
-    lead = now + timedelta(minutes=yc["min_lead_minutes"])
-    missed = lambda e: e.get("source") != "asap" and datetime.fromisoformat(e["publish_at"]) <= lead
+    window = {s: schedule.upload_window(cfg, for_stream(cfg, cfg["paths"]["streams"] / s), now)   # its show's lead
+              for s in {e["stream"] for e in nxt}}
+    missed = lambda e: e.get("source") != "asap" and datetime.fromisoformat(e["publish_at"]) <= window[e["stream"]][0]
     return {"last_24h": len(recent), "max_per_24h": cap, "room": max(0, cap - len(recent)),
             "frees_at": frees.isoformat() if frees else "",
             "auto_minutes": yc["auto_upload_minutes"], "last_run": last_upload_run(cfg),
@@ -332,7 +332,7 @@ def upload_status(cfg: dict, sched: dict) -> dict:
                       "publish_at": e["publish_at"], "last_error": e.get("last_error", ""),
                       "missed": missed(e),
                       "due": e.get("source") == "asap"
-                      or (not missed(e) and datetime.fromisoformat(e["publish_at"]) <= horizon)}
+                      or (not missed(e) and datetime.fromisoformat(e["publish_at"]) <= window[e["stream"]][1])}
                      for e in nxt]}
 
 # serve's logger is clippa.serve since #286 pass 2c; a log from before it says clipper.serve

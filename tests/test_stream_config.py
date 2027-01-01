@@ -47,28 +47,65 @@ def _finds_a_stream(fn: ast.AST) -> bool:
     return False
 
 
-def base_settings(source: str) -> list[tuple[str, int, str]]:
-    """(function, line, section) of each cfg["section"] in a function that finds a stream itself,
-    before any `cfg = for_stream(cfg, ...)` or `cfg = base(cfg)` in it. One handed a stream's folder isn't looked at: its
-    caller hands it that stream's config too."""
-    found = []
-    for fn in _functions(ast.parse(source)):
-        if not _finds_a_stream(fn):
+def _sections(node: ast.AST):
+    """(line, section) of each cfg["section"] or cfg.get("section") in an expression or statement."""
+    for n in ast.walk(node):
+        section = None
+        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name) and n.value.id == "cfg":
+            section = n.slice
+        elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
+              and isinstance(n.func.value, ast.Name) and n.func.value.id == "cfg" and n.args):
+            section = n.args[0]
+        if (isinstance(section, ast.Constant) and section.value not in NOT_SETTINGS
+                and not str(section.value).startswith("_")):
+            yield n.lineno, section.value
+
+
+def _unresolved(stmts: list[ast.stmt], resolved: bool, found: list) -> bool:
+    """Adds to found what these statements read from cfg before a `cfg = for_stream(cfg, ...)` or
+    `cfg = base(cfg)` that every way there has passed. Returns whether cfg is resolved after them
+    (also when nothing gets past them: a return, a raise)."""
+    for s in stmts:
+        blocks = [getattr(s, f) for f in ("body", "orelse", "finalbody") if isinstance(getattr(s, f, None), list)]
+        blocks += [x.body for x in (*getattr(s, "handlers", ()), *getattr(s, "cases", ()))]
+        if not blocks:
+            if not resolved:
+                found += _sections(s)
+            if (isinstance(s, ast.Assign) and isinstance(s.value, ast.Call) and _name(s.value.func) in ("for_stream", "base")
+                    and any(_name(t) == "cfg" for t in s.targets)):
+                resolved = True
+            elif isinstance(s, (ast.Return, ast.Raise, ast.Continue, ast.Break)):
+                return True
             continue
-        resolved = min((n.lineno for n in ast.walk(fn) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
-                        and _name(n.value.func) in ("for_stream", "base") and any(_name(t) == "cfg" for t in n.targets)),
-                       default=float("inf"))
-        for n in ast.walk(fn):
-            section = None
-            if isinstance(n, ast.Subscript) and _name(n.value) == "cfg" and isinstance(n.value, ast.Name):
-                section = n.slice
-            elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
-                  and isinstance(n.func.value, ast.Name) and n.func.value.id == "cfg" and n.args):
-                section = n.args[0]
-            if (isinstance(section, ast.Constant) and section.value not in NOT_SETTINGS
-                    and not str(section.value).startswith("_") and n.lineno <= resolved):
-                found.append((fn.name, n.lineno, section.value))
-    return found
+        if not resolved:   # the statement's own expressions: an if's test, a for's iterable, a with's items
+            own = [c for c in ast.iter_child_nodes(s) if not isinstance(c, (ast.stmt, ast.excepthandler, ast.match_case))]
+            found += [x for c in own for x in _sections(c)]
+        if isinstance(s, (ast.With, ast.AsyncWith)):
+            resolved = _unresolved(s.body, resolved, found)
+        elif isinstance(s, ast.If):
+            both = [_unresolved(s.body, resolved, found), _unresolved(s.orelse, resolved, found)]
+            resolved = all(both)
+        elif isinstance(s, ast.Try):
+            tried = _unresolved(s.orelse, _unresolved(s.body, resolved, found), found)
+            handled = [_unresolved(h.body, resolved, found) for h in s.handlers]
+            resolved = _unresolved(s.finalbody, resolved, found) or all([tried, *handled])
+        else:   # a loop may not run, a match may not match, a function inside runs when it's called
+            for block in blocks:
+                _unresolved(block, resolved, found)
+    return resolved
+
+
+def base_settings(source: str) -> list[tuple[str, int, str]]:
+    """(function, line, section) of each cfg["section"] in a function that finds a stream itself, where
+    cfg may not be resolved yet (_unresolved). One handed a stream's folder isn't looked at: its
+    caller hands it that stream's config too."""
+    out = []
+    for fn in _functions(ast.parse(source)):
+        if _finds_a_stream(fn):
+            found: list[tuple[int, str]] = []
+            _unresolved(fn.body, False, found)
+            out += [(fn.name, line, section) for line, section in found]
+    return out
 
 
 def test_a_streams_settings_come_from_its_own_config():
@@ -87,6 +124,13 @@ def test_a_streams_settings_come_from_its_own_config():
     ('for d in review_dirs(cfg):\n        print(cfg["checkup"])', ["checkup"]),
     ('d = stream_dir(cfg, x)\n    if cfg["faces"]:\n        pass\n    cfg = for_stream(cfg, d)\n    return cfg["cast"]',
      ["faces"]),                                                    # #118: read before it was resolved
+    ('d = stream_dir(cfg, x)\n    if x:\n        cfg = for_stream(cfg, d)\n    return cfg["discord"]', ["discord"]),
+    ('d = stream_dir(cfg, x)\n    for _ in x:\n        cfg = for_stream(cfg, d)\n    return cfg["discord"]', ["discord"]),
+    ('d = stream_dir(cfg, x)\n    try:\n        cfg = for_stream(cfg, d)\n    except OSError:\n        pass\n'
+     '    return cfg["discord"]', ["discord"]),
+    ('d = stream_dir(cfg, x)\n    if x:\n        cfg = for_stream(cfg, d)\n    else:\n        cfg = base(cfg)\n'
+     '    return cfg["discord"]', []),
+    ('d = stream_dir(cfg, x)\n    if not d:\n        return None\n    cfg = for_stream(cfg, d)\n    return cfg["discord"]', []),
     ('d = stream_dir(cfg, x)\n    return for_stream(cfg, d)["discord"]', []),
     ('d = stream_dir(cfg, x)\n    return base(cfg)["schedule"]', []),
     ('cfg = base(cfg)\n    d = stream_dir(cfg, x)\n    return cfg["backup"]', []),
@@ -138,11 +182,12 @@ def test_next_slot_waits_for_its_own_shows_lead(slow_lead, monkeypatch):
 
 def test_a_cast_grab_uses_its_streams_config(slow_lead, monkeypatch):
     (slow_lead["paths"]["streams"] / "a" / "config.toml").write_text(
-        '[cast]\nlabel_model = ""\ntarget = 3\n', encoding="utf-8")
+        '[cast]\nlabel_model = ""\ntarget = 3\n[thumbnail]\nphotos = "its-own"\n', encoding="utf-8")
     slow_lead["thumbnail"] = {**slow_lead["thumbnail"], "photos": slow_lead["paths"]["streams"] / "photos"}
     got = {}
     monkeypatch.setattr(cast, "grab", lambda c, sdir, person, n, claude, say: got.update(
-        target=c["cast"]["target"], claude=claude) or 0)
+        target=c["cast"]["target"], claude=claude, photos=c["thumbnail"]["photos"]) or 0)
     monkeypatch.setattr(threading.Thread, "start", lambda self: self.run())
     warroom.cast_run(slow_lead, {"person": "Jer", "what": "grab", "stream": "a"})
-    assert got == {"target": 3, "claude": None}
+    # into the library the window lists, marks and serves: another one's photos it couldn't show
+    assert got == {"target": 3, "claude": None, "photos": slow_lead["thumbnail"]["photos"]}

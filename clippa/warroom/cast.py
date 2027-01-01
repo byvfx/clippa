@@ -6,7 +6,7 @@ import re
 import threading
 from urllib.parse import quote
 
-from ..config import for_stream
+from ..config import base, for_stream
 from ..errors import ClipperError
 from .faces import stream_path
 
@@ -78,7 +78,10 @@ def cast_run(cfg: dict, body: dict) -> dict:
     if what == "add" and not re.match(r"https?://", url):
         raise ClipperError("cast: a web address (http:// or https://)")
     sdir = stream_path(cfg, body.get("stream")) if what == "grab" else None
-    cc = for_stream(cfg, sdir) if sdir else cfg   # a grab uses its show's photos and label model
+    cc = cfg
+    if sdir:   # a grab uses its stream's settings, but the library this window lists, marks and serves
+        cc = for_stream(cfg, sdir)
+        cc = {**cc, "thumbnail": {**cc["thumbnail"], "photos": base(cfg)["thumbnail"]["photos"]}}
     with CAST_LOCK:
         if CAST_JOB["running"]:
             raise ClipperError(f"cast: still on {CAST_JOB['person']} ({CAST_JOB['what']})")

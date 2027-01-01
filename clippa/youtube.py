@@ -768,16 +768,16 @@ def upload_due(cfg: dict, sched: dict, sched_path: Path, dry_run: bool, limit: i
     yc, paths = base(cfg)["youtube"], cfg["paths"]   # one channel: its caps are every show's
     tz = ZoneInfo(sched["timezone"])
     now = datetime.now(UTC)
-    horizon = now + timedelta(hours=yc["upload_ahead_hours"])
     due, missed = [], []
     for e in sched["entries"]:
         if e.get("status") != "scheduled":
             continue
         when = datetime.fromisoformat(e["publish_at"])
         scfg = for_stream(cfg, paths["streams"] / e["stream"])  # the show's lead, as upload_one
+        late, horizon = schedule.upload_window(cfg, scfg, now)
         if e.get("source") == "asap":  # a pre-show: published as soon as it's uploaded
             due.append(e)
-        elif when <= now + timedelta(minutes=scfg["youtube"]["min_lead_minutes"]):
+        elif when <= late:
             missed.append(e)
         elif when <= horizon:
             due.append(e)

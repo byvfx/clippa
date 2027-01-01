@@ -362,6 +362,21 @@ def test_backfill_keeps_its_slot_on_a_rerun(sc):
     assert when == {"s/b": "Wed 15:00"} and placed["s/b"]["source"] == "backfill"
 
 
+@pytest.mark.parametrize("source, kept", [("auto", False), ("backfill", False), ("pinned", True)])
+def test_an_earlier_slot_inside_a_longer_lead_is_given_up(sc, source, kept):
+    """Its show's min_lead_minutes went up since: the upload calls the slot missed. A pin is a decision."""
+    at = NOW + timedelta(hours=2)
+    old = {"s/a": {"key": "s/a", "stream": "s", "kind": "short", "id": "s/a", "title": "", "file": "",
+                   "publish_at": at.isoformat(), "source": source, "status": "scheduled"}}
+    it = item("s/a", "short", lead=timedelta(hours=6), override_text="2026-11-03 10:00" if kept else "")
+    p = schedule.Placed(old, {})
+    schedule.keep_earlier(p, [it], [], {**sc, "min_gap_minutes": 0}, TZ, NOW, False)
+    assert ("s/a" in p) is kept
+    p = schedule.Placed(old, {})
+    schedule.keep_earlier(p, [{**it, "lead": timedelta(hours=1)}], [], {**sc, "min_gap_minutes": 0}, TZ, NOW, False)
+    assert "s/a" in p
+
+
 def test_number():
     assert schedule.number("6.5") == 6.5 and schedule.number(7) == 7.0
     assert schedule.number("") is None and schedule.number(None) is None and schedule.number("x") is None

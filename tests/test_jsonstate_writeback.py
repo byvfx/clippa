@@ -46,9 +46,23 @@ def _stored(node: ast.AST) -> set[str]:
     return {n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)}
 
 
+def _under_its_lock(w: ast.Call, nodes: list[ast.AST], path) -> set[int]:
+    """What the function does holding the lock of the file w writes (run.json's is the worker's
+    .run.lock), in the same `with` as w: read under it and written after it is lost all the same."""
+    own = {path(w.args[0]), path(w.args[0]).replace("run.json", ".run.lock")}
+    out: set[int] = set()
+    for n in nodes:
+        calls = [i.context_expr for i in n.items] if isinstance(n, ast.With) else []
+        if any(isinstance(c, ast.Call) and c.args and ast.unparse(c.func) in ("jsonstate.locked", "jsonstate.update")
+               and path(c.args[0]) in own for c in calls):
+            inside = {id(c) for c in ast.walk(n)}
+            out |= inside if id(w) in inside else set()
+    return out
+
+
 def written_back(source: str) -> list[tuple[str, int]]:
-    """(function, line) of each jsonstate.write, outside a lock, of something that came from a read
-    of the same file in the same function."""
+    """(function, line) of each jsonstate.write of something that came from a read of the same file in the
+    same function, unless both were done holding that file's own lock."""
     found = []
     for fn in ast.walk(ast.parse(source)):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -63,19 +77,16 @@ def written_back(source: str) -> list[tuple[str, int]]:
             text = ast.unparse(e)
             return named[text][0] if len(named.get(text, [])) == 1 else text
 
-        locked = {id(c) for n in nodes if isinstance(n, ast.With) and any(
-            "jsonstate.locked(" in (t := ast.unparse(i.context_expr)) or "jsonstate.update(" in t for i in n.items)
-            for c in ast.walk(n)}
         for w in nodes:
-            if not (isinstance(w, ast.Call) and ast.unparse(w.func) == "jsonstate.write" and len(w.args) > 1
-                    and id(w) not in locked):
+            if not (isinstance(w, ast.Call) and ast.unparse(w.func) == "jsonstate.write" and len(w.args) > 1):
                 continue
-            came: set[str] = set()   # the names holding something of this file's old content
+            held = _under_its_lock(w, nodes, path)
+            came: set[str] = set()   # the names holding something of this file's old content, read without the lock
 
-            def old(e: ast.AST, came=came, w=w) -> bool:
+            def old(e: ast.AST, came=came, w=w, held=held) -> bool:
                 return any((isinstance(c, ast.Name) and c.id in came)
                            or (isinstance(c, ast.Call) and ast.unparse(c.func) in READS and c.args
-                               and path(c.args[0]) == path(w.args[0])) for c in ast.walk(e))
+                               and id(c) not in held and path(c.args[0]) == path(w.args[0])) for c in ast.walk(e))
             while True:
                 more = set()
                 for n in nodes:
@@ -114,6 +125,13 @@ def test_a_change_to_a_json_file_is_made_under_its_lock():
      "    jsonstate.write(x / 'a.json', out)", True),
     ("with jsonstate.update(p, {}) as d:\n        d['a'] = 1", False),
     ("with jsonstate.locked(p):\n        d = jsonstate.read(p, {})\n        jsonstate.write(p, d)", False),
+    ("with jsonstate.locked(q):\n        d = jsonstate.read(p, {})\n        jsonstate.write(p, d)", True),   # another file's
+    ("d = jsonstate.read(p, {})\n    with jsonstate.locked(p):\n        jsonstate.write(p, d)", True),     # read before it
+    ("with jsonstate.locked(p):\n        d = jsonstate.read(p, {})\n    jsonstate.write(p, d)", True),     # written after it
+    ("with jsonstate.locked(x / '.run.lock'):\n        d = jsonstate.load(x / 'run.json')\n"
+     "        jsonstate.write(x / 'run.json', d)", False),
+    ("with jsonstate.locked(p):\n        d = jsonstate.read(p, {})\n    with jsonstate.locked(p):\n"
+     "        jsonstate.write(p, d)", True),                                              # let go of in between
     ("if jsonstate.read(p, {}) != new:\n        jsonstate.write(p, new)", False),        # nothing old goes back
     ("d = jsonstate.read(p, {})\n    jsonstate.write(q, d)", False),                       # another file
 ])
@@ -143,3 +161,17 @@ def test_a_name_set_by_hand_while_speakers_are_matched_stays(defaults, tmp_path,
     speakers.apply(sdir, defaults)
     by_hand[0].join()
     assert jsonstate.load(sdir / "speakers.json")["speakers"]["SPEAKER_00"]["name"] == "Andy"
+
+
+def test_the_transcript_is_labelled_before_another_apply_starts(defaults, tmp_path, monkeypatch):
+    """Let go of in between, a newer hand name goes in both files and then out of the transcript."""
+    sdir = tmp_path / "kick-1"
+    sdir.mkdir()
+    jsonstate.write(sdir / "diarization.json", {
+        "model": "m", "turns": [[0, 60, "SPEAKER_00"]], "embeddings": {"SPEAKER_00": [1.0, 0.0]}})
+    (sdir / "words.jsonl").write_text('{"w": "hi", "s": 1, "e": 2}\n', encoding="utf-8")
+    held = []
+    monkeypatch.setattr(speakers, "label_words", lambda words, turns: held.append(
+        (sdir / "speakers.json.lock").exists()) or ["SPEAKER_00"])
+    speakers.apply(sdir, defaults)
+    assert held == [True]

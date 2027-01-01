@@ -6,6 +6,7 @@ import copy
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from clippa import jsonstate, prompts, weekly
 from clippa.errors import ClipperError
@@ -118,6 +119,20 @@ def test_article_page_reports_its_overflow(renderer):
     long = {**ARTICLE, "col1": "words that run on " * 400}
     _, over = r.p_article(4, long)
     assert over > 0 and r.warnings == [f"page 04: text runs {over}px past the footer"]
+
+
+def test_a_page_that_fails_half_way_leaves_nothing(renderer, monkeypatch):
+    r = renderer()
+    r.here.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(r, "p_cover", lambda: Image.new("RGB", (8, 8)))
+
+    def save(self, fp, *a, **kw):
+        Path(fp).write_bytes(b"half")
+        raise OSError("disk full")
+    monkeypatch.setattr(Image.Image, "save", save)
+    with pytest.raises(OSError, match="disk full"):
+        r.render({"01"})
+    assert not [p for p in r.here.iterdir() if p.name.startswith("01_cover")]
 
 
 def test_square_canvas_is_passed_not_global(renderer):

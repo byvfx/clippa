@@ -28,6 +28,7 @@ import copy
 import ctypes
 import logging
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -94,6 +95,17 @@ def exit_text(code: int) -> str:
         except ValueError:
             return f"killed by signal {-code} ({code})"
     return f"exited {code}"
+
+
+def without_roots(cfg: dict, text: str) -> str:
+    """text without the folders this install is in: ffmpeg's own error lines name their file whole,
+    the share included, and a run's error goes to the DM and the war room."""
+    roots = {str(Path(p)) for p in (cfg["paths"]["streams"], base(cfg).get("_dir")) if p}
+    forms = {f for r in roots for f in (r, r.replace("\\", "/"), r.replace("\\", "\\\\"))}
+    for f in sorted((f.rstrip("/\\") for f in forms), key=len, reverse=True):
+        if f:
+            text = re.sub(r"(?<![\w.-])" + re.escape(f) + r"[/\\]+", "", text)
+    return text
 
 
 def keep_awake(on: bool) -> None:
@@ -382,7 +394,8 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
             if code:
                 st["status"] = "failed"
                 tail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:]
-                run.data.update(status="failed", error=f"{stage} {exit_text(code)}: " + " | ".join(tail))
+                run.data.update(status="failed", error=f"{stage} {exit_text(code)}: "
+                                + without_roots(cfg, " | ".join(tail)))
                 if code == KEY_REJECTED:
                     # The same key would only be refused again: hold the stream until a key
                     # changes (pending) and give back the attempt, which wasn't the stream's fault.

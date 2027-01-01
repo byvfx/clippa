@@ -1,6 +1,8 @@
 """conftest's guard: a test that writes in the checkout is stopped and failed. Ten fixes were for one
 that did, or that passed only on the machine it was written on (75bd118, c0995d5, 5184502, ...)."""
+import contextlib
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -37,14 +39,38 @@ def test_a_file_moved_into_the_checkout_is_stopped(caught, tmp_path):
     assert (tmp_path / "a").exists() and len(caught) == 1
 
 
-@pytest.mark.parametrize("event, args", [
-    ("os.remove", ("a.json", 7)), ("os.rmdir", ("sub", 7)), ("os.mkdir", ("sub", 0o777, 7)),
-    ("os.rename", ("a", "b", 7, 7)),
-])
-def test_a_name_inside_an_open_folder_is_not_the_checkouts(event, args):
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="folder descriptors are looked up in /proc")
+def test_a_name_inside_an_open_folder_is_that_folders(caught, tmp_path):
     """As shutil.rmtree, so TemporaryDirectory too, deletes on Linux: by name, with the folder's descriptor."""
-    sys.audit(event, *args)
-    assert conftest._WRITES == []
+    for folder, stopped in ((tmp_path, 0), (conftest.ROOT, 1)):
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            with pytest.raises(PermissionError) if stopped else contextlib.nullcontext():
+                sys.audit("os.remove", "no-such-file", fd)
+        finally:
+            os.close(fd)
+        assert len(caught) == stopped
+
+
+def test_a_file_moved_out_of_the_checkout_is_stopped(caught, tmp_path):
+    with pytest.raises(PermissionError, match="use tmp_path"):
+        os.replace(conftest.ROOT / "no-such-file", tmp_path / "a")
+    assert len(caught) == 1
+
+
+def test_a_folder_of_the_checkout_is_not_emptied_first(caught):
+    """rmtree deletes what is in a folder before the folder: stopped before it starts."""
+    with pytest.raises(PermissionError, match="use tmp_path"):
+        shutil.rmtree(conftest.ROOT / "no-such-folder")
+    assert caught[0].startswith("shutil.rmtree")
+
+
+@pytest.mark.parametrize("query, stopped", [("", True), ("?mode=rwc", True), ("?mode=rw", True),
+                                            ("?mode=ro", False), ("?mode=memory", False), ("?immutable=1", False)])
+def test_a_sqlite_address_is_stopped_unless_it_only_reads(caught, query, stopped):
+    with pytest.raises(PermissionError) if stopped else contextlib.nullcontext():
+        sys.audit("sqlite3.connect", (conftest.ROOT / "left-by-a-test").as_uri() + query)
+    assert len(caught) == stopped
 
 
 def test_a_temporary_directory_cleans_up(tmp_path):

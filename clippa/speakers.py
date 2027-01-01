@@ -113,15 +113,16 @@ def apply(sdir: Path, cfg: dict) -> dict:
                         {"model": d["model"], "voices": str(voices_path(cfg)), "diarization": run,
                          "speakers": speakers}, indent=1)
 
-    wpath = sdir / "words.jsonl"
-    # under its lock (transcribe writes it under the same one), read and written whole, so a
-    # transcript written meanwhile isn't replaced by this older copy
-    with jsonstate.locked(wpath):
-        if wpath.exists():
-            words = [json.loads(line) for line in wpath.read_text(encoding="utf-8").splitlines() if line]
-            for w, label in zip(words, label_words(words, d["turns"])):
-                w["speaker"] = speakers.get(label, {}).get("name", label) if label else None
-            jsonstate.write_text(wpath, "".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words))
+        wpath = sdir / "words.jsonl"
+        # under its lock (transcribe writes it under the same one), read and written whole, so a
+        # transcript written meanwhile isn't replaced by this older copy; and still under speakers.json's,
+        # or a second apply's newer names could be written over by this one's
+        with jsonstate.locked(wpath):
+            if wpath.exists():
+                words = [json.loads(line) for line in wpath.read_text(encoding="utf-8").splitlines() if line]
+                for w, label in zip(words, label_words(words, d["turns"])):
+                    w["speaker"] = speakers.get(label, {}).get("name", label) if label else None
+                jsonstate.write_text(wpath, "".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words))
     return speakers
 
 

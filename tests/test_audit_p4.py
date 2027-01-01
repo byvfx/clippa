@@ -329,9 +329,9 @@ def test_uploads_panel_says_missed_and_puts_preshows_first(defaults):
     now = datetime.now(UTC)
     at = lambda h: (now + timedelta(hours=h)).isoformat(timespec="seconds")
     sched = {"entries": [
-        {"key": "missed", "title": "m", "kind": "short", "status": "scheduled", "publish_at": at(0.05)},
-        {"key": "due", "title": "d", "kind": "short", "status": "scheduled", "publish_at": at(2)},
-        {"key": "pre", "title": "p", "kind": "segment", "status": "scheduled", "publish_at": at(50), "source": "asap"},
+        {"key": "missed", "stream": "kick-1", "title": "m", "kind": "short", "status": "scheduled", "publish_at": at(0.05)},
+        {"key": "due", "stream": "kick-1", "title": "d", "kind": "short", "status": "scheduled", "publish_at": at(2)},
+        {"key": "pre", "stream": "kick-1", "title": "p", "kind": "segment", "status": "scheduled", "publish_at": at(50), "source": "asap"},
     ]}
     defaults["youtube"].update(min_lead_minutes=20, upload_ahead_hours=6)
     defaults["paths"]["serve_log"] = None

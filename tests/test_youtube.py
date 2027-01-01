@@ -70,6 +70,15 @@ def test_upload_due_takes_the_horizon_preshows_first_and_reports_missed_slots(up
     assert "missed slot" in capsys.readouterr().out
 
 
+def test_a_lead_longer_than_the_horizon_still_leaves_time_to_upload(upload_cfg, tmp_path, monkeypatch):
+    """Due past the horizon and missed inside the lead: a show with a five-day lead never went up."""
+    upload_cfg["youtube"]["min_lead_minutes"] = 5 * 24 * 60
+    sched, path = sched_with(tmp_path, [entry("in", 119), entry("a", 121), entry("later", 130)])
+    done = fake_uploads(monkeypatch)
+    youtube.upload_due(upload_cfg, sched, path, dry_run=False, limit=None)
+    assert done == ["a"]
+
+
 def test_upload_due_keeps_the_24h_cap(upload_cfg, tmp_path, monkeypatch):
     recent = (NOW - timedelta(hours=2)).isoformat(timespec="seconds")
     ups = [entry(f"u{i}", -i, status="uploaded", uploaded_at=recent) for i in range(1, 5)]

@@ -483,23 +483,25 @@ def join_compilation(stream_dir: Path, cfg: dict, comp: dict, by_id: dict[str, d
     lists = join_lists([x["path"] for x in parts],
                        [end - b if end < x["file_end_s"] else None for x, (b, end) in zip(parts, spans)],
                        [abs(end - b) < 0.001 for (_, end), (b, _) in pairwise(spans)])
-    listings = [out_dir / f"{Path(comp['file']).stem}{end}" for end in (".txt", ".sound.txt")]
-    for listing, text in zip(listings, lists):
-        listing.write_text(text, encoding="utf-8")
     dst = out_dir / comp["file"]   # <slug>.mp4, or <slug>-2.mp4 (segments.py)
+    # this join's own, as its output is: another join of the same compilation has other parts in its
+    listings = [atomic.beside(dst, ".txt") for _ in lists]
     inputs = [a for listing in listings for a in ("-f", "concat", "-safe", "0", "-protocol_whitelist", "file",
                                                   "-i", str(listing))]
     try:
+        for listing, text in zip(listings, lists):
+            listing.write_text(text, encoding="utf-8")
         with atomic.replacing(dst) as part:   # B15: a crashed join leaves no half .mp4 behind
             media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
                        "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
                        "-movflags", "+faststart", "-f", "mp4", str(part)], f"join {dst.name}")
-            for listing in listings:
-                listing.unlink()
             if file_marks(before) != before:
                 raise CutAgain
     except CutAgain:
         return False
+    finally:
+        for listing in listings:
+            atomic.drop(listing)
     chapter_text = "\n".join(f"{hms(c['start_s'])} {c['title']}" for c in chapters)
     write_sidecar(dst, {**comp, "duration_s": round(t, 1), "chapters": chapters,
                         "parts": part_offsets(spans),

@@ -7,6 +7,8 @@ import errno
 import os
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import url2pathname
 
 import pytest
 
@@ -21,7 +23,9 @@ _LOOP_POLICY = asyncio.get_event_loop_policy()
 # streams folder), or passes only because this machine has them. So it is stopped and failed.
 CACHES = {".git", ".venv", ".pytest_cache", ".ruff_cache", "__pycache__"}
 _WRITES: list[str] | None = None   # this test's writes in the checkout; None between tests
-DIR_FD = {"os.mkdir": 2, "os.rename": 2}   # where an os event's folder descriptors start; -1 is none
+# which arguments of an event are paths it changes, each with the one that holds its folder's descriptor
+CHANGES = {"os.mkdir": ((0, 2),), "os.remove": ((0, 1),), "os.rmdir": ((0, 1),), "os.rename": ((0, 2), (1, 3)),
+           "shutil.rmtree": ((0, 1),)}   # rmtree before it starts: what is in it goes before the folder does
 _ALLOWED = ""                      # pytest's own temp folder, wherever --basetemp puts it
 
 
@@ -37,24 +41,46 @@ def in_checkout(path) -> bool:
     return not CACHES & set(Path(full[len(root):]).parts)
 
 
+def _in_folder(path, fd):
+    """path as the call means it: a name given with an open folder's descriptor (shutil.rmtree on Linux)
+    is in that folder, not in the current one. None when the folder can't be told."""
+    if not isinstance(fd, int) or fd < 0 or os.path.isabs(os.fsdecode(path)):
+        return path
+    try:
+        return os.path.join(os.readlink(f"/proc/self/fd/{fd}"), os.fsdecode(path))
+    except OSError:
+        return None
+
+
+def _database(name) -> str | None:
+    """The file a sqlite3.connect may write, or None: in memory, or a file: address that is read-only."""
+    name = os.fsdecode(name)
+    if not name.startswith("file:"):
+        return None if name in ("", ":memory:") else name
+    url = urlsplit(name)
+    asked = parse_qs(url.query)
+    if asked.get("mode", [""])[-1] in ("ro", "memory") or asked.get("immutable", ["0"])[-1] == "1":
+        return None
+    path = url2pathname(url.path)
+    return None if path in ("", ":memory:") else path
+
+
 def _watch(event: str, args: tuple) -> None:
-    if _WRITES is None or (event.startswith("os.") and any(isinstance(a, int) and a >= 0 for a in args[DIR_FD.get(event, 1):])):
-        return   # a name inside an open folder (rmtree on Linux), not one in the current folder
+    if _WRITES is None:
+        return
     if event == "open":
         path, mode, flags = args
         writes = (set(mode) & set("wax+") if isinstance(mode, str)
                   else (flags or 0) & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
-    elif event in ("os.mkdir", "os.remove", "os.rmdir"):
-        path, writes = args[0], True
-    elif event == "sqlite3.connect":   # not ":memory:", nor a read-only file: address
-        path, writes = args[0], not str(args[0]).startswith((":", "file:")) and bool(args[0])
-    elif event == "os.rename":   # os.replace too
-        path, writes = args[1], True
+        paths = [path] if writes else []
+    elif event == "sqlite3.connect":
+        paths = [_database(args[0])]
     else:
-        return
-    if writes and in_checkout(path):
-        _WRITES.append(f"{event} {path}")
-        raise PermissionError(f"a test may not write in the checkout: {path} (use tmp_path)")
+        paths = [_in_folder(args[i], args[fd] if fd < len(args) else -1) for i, fd in CHANGES.get(event, ())]
+    for path in paths:
+        if path is not None and in_checkout(path):
+            _WRITES.append(f"{event} {path}")
+            raise PermissionError(f"a test may not write in the checkout: {path} (use tmp_path)")
 
 
 sys.addaudithook(_watch)

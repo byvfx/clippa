@@ -491,7 +491,7 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
     place_pinned(p, items, skipped, sc, tz, now, lead)
     place_asap(p, items, now)
     over_budget(p, items, skipped)
-    jump = keep_earlier(p, items, skipped, sc, tz, now, reshuffle)
+    jump = keep_earlier(p, items, skipped, sc, tz, now, reshuffle, lead)
     queue = queues(p, items, skipped, sc, tz, now)
     # Freed slots can be today's: refill from today then, or they stay empty. With
     # stale_days, today's open slots count too: windows are short. A [schedule] start still
@@ -591,7 +591,7 @@ def over_budget(p: Placed, items: list[dict], skipped: list[dict]) -> None:
 
 
 def keep_earlier(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: ZoneInfo,
-                 now: datetime, reshuffle: bool) -> set[str]:
+                 now: datetime, reshuffle: bool, lead: timedelta = timedelta(0)) -> set[str]:
     """2. Keep earlier assignments that are still ahead of us (or already uploaded) and
     current. A newly approved priority item frees the automatic slots of other streams'
     items of its kind. Returns those kinds. Not kept: a slot a pin placed earlier now takes
@@ -611,6 +611,8 @@ def keep_earlier(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz
         when = datetime.fromisoformat(prev["publish_at"]).astimezone(tz)
         if when in p.taken or not fits(when, p.taken, sc):
             continue
+        if prev["source"] in ("auto", "backfill") and when <= soonest(it, now, lead):
+            continue   # the upload calls it missed, as one a longer lead set since has overtaken
         if when > now and when >= it["earliest"] and current(it, when):
             p.place(it, when, prev["source"] if prev["source"] not in ("pinned", "backfill") else "auto")
     return jump
@@ -637,6 +639,18 @@ def queues(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: Zone
         parts = [sorted((it for it in waiting if it["priority"] == pr), key=order) for pr in (True, False)]
         queue[k] = [it for q in parts for it in (take_turns(q) if sc["mix_shows"] else q)]
     return queue
+
+
+def upload_window(cfg: dict, scfg: dict, now: datetime) -> tuple[datetime, datetime]:
+    """(missed up to, due up to) for a slot of a stream with config scfg: its own [youtube]
+    min_lead_minutes, and the channel's upload_ahead_hours. A lead as long as that leaves no time
+    the upload could run in, so the window reaches two upload runs past the lead at least."""
+    from .config import base
+
+    yc = base(cfg)["youtube"]
+    missed = now + timedelta(minutes=scfg["youtube"]["min_lead_minutes"])
+    runs = timedelta(minutes=2 * max(60, yc["auto_upload_minutes"]))
+    return missed, max(now + timedelta(hours=yc["upload_ahead_hours"]), missed + runs)
 
 
 def soonest(it: dict, now: datetime, lead: timedelta) -> datetime:

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from clippa import cut, jsonstate
+from clippa import atomic, cut, jsonstate
 from clippa.errors import ClipperError
 
 
@@ -71,13 +71,16 @@ def test_the_join_lists_the_parts_and_the_sidecar_keeps_the_overrides(tmp_path, 
     listed = []
 
     def run(cmd, check):
-        listed.extend((tmp_path / "compilations" / n).read_text() for n in ("x.txt", "x.sound.txt"))
+        lists = [Path(cmd[i + 1]) for i, a in enumerate(cmd) if a == "-i"]
+        assert all(atomic.is_temp(p.name) for p in lists)   # its own: another join of X has other parts in its
+        listed.extend(p.read_text() for p in lists)
         assert not cmd[-1].endswith(".mp4")   # a killed join's is no finished compilation
         Path(cmd[-1]).write_bytes(b"joined")
     monkeypatch.setattr(cut.subprocess, "run", run)
     monkeypatch.setattr(cut, "media_format", lambda p: cut.Format("h264", "aac", 48000, 2))
     monkeypatch.setattr(cut, "file_clock", lambda p: cut.Clock(0.0, 0.0, 0.0, 0.0))
     cut.cut_compilations(tmp_path, defaults, ["X"])
+    assert not list((tmp_path / "compilations").glob("*.txt"))
     lines = listed[0].splitlines()
     assert lines[0].endswith("compilations/parts/x.s1.mp4'") and lines[1].endswith("segments/s2_b.mp4'")
     assert lines[2:] == ["outpoint 80.995", "duration 81.000"]   # the picture's list, then the sound's
