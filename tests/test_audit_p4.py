@@ -341,6 +341,18 @@ def test_uploads_panel_says_missed_and_puts_preshows_first(defaults):
     assert nxt["missed"]["missed"] and not nxt["missed"]["due"]
 
 
+def test_a_broken_stream_config_doesnt_take_the_uploads_panel_down(defaults):
+    """Its show's lead is read from there; the page is every show's."""
+    sdir = defaults["paths"]["streams"] / "kick-1"
+    sdir.mkdir(parents=True)
+    (sdir / "config.toml").write_text("[youtube]\nno_such_setting = 1\n", encoding="utf-8")
+    at = (datetime.now(UTC) + timedelta(hours=2)).isoformat(timespec="seconds")
+    sched = {"entries": [{"key": "a", "stream": "kick-1", "title": "a", "kind": "short", "status": "scheduled",
+                          "publish_at": at}]}
+    defaults["paths"]["serve_log"] = None
+    assert data.upload_status(defaults, sched)["next"][0]["due"]
+
+
 def test_a_dead_workers_run_shows_stale_not_running(defaults, tmp_path):
     """#54"""
     sdir = tmp_path / "kick-1"

@@ -322,7 +322,7 @@ def upload_status(cfg: dict, sched: dict) -> dict:
     # as `clippa upload` takes them: pre-shows (asap) first, and a slot inside min_lead is missed
     nxt = sorted((e for e in sched.get("entries", []) if e.get("status") == "scheduled"),
                  key=lambda e: (e.get("source") != "asap", e["publish_at"]))[:6]
-    window = {s: schedule.upload_window(cfg, for_stream(cfg, cfg["paths"]["streams"] / s), now)   # its show's lead
+    window = {s: schedule.upload_window(cfg, _stream_cfg(cfg, cfg["paths"]["streams"] / s), now)   # its show's lead
               for s in {e["stream"] for e in nxt}}
     missed = lambda e: e.get("source") != "asap" and datetime.fromisoformat(e["publish_at"]) <= window[e["stream"]][0]
     return {"last_24h": len(recent), "max_per_24h": cap, "room": max(0, cap - len(recent)),
