@@ -6,6 +6,7 @@ import ast
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -106,10 +107,21 @@ def slow_lead(defaults, tmp_path):
     return {**defaults, "paths": {**defaults["paths"], "streams": tmp_path, "schedule": tmp_path / "schedule.json"}}
 
 
-def test_an_automatic_slot_waits_for_its_own_shows_lead(slow_lead):
-    base_lead = timedelta(minutes=slow_lead["youtube"]["min_lead_minutes"])
-    assert schedule.longest_lead(slow_lead, [{"stream": "b"}]) == base_lead
-    assert schedule.longest_lead(slow_lead, [{"stream": "a"}, {"stream": "b"}]) == timedelta(days=5)
+def test_an_automatic_slot_waits_for_its_own_shows_lead_and_no_others(slow_lead):
+    for s in ("a", "b"):
+        d = slow_lead["paths"]["streams"] / s
+        jsonstate.write(d / "meta.json", {"channel": "x", "started_at": "2026-12-01T00:00:00+00:00", "duration_s": 3600})
+        jsonstate.write(d / "segments.json", {"segments": []})
+        jsonstate.write(d / "review_state.json", {"v01": {"entity_id": "e"}})
+        jsonstate.write(d / "review.json", {"v01": {"kind": "short", "id": "v01", "file": "shorts/v01.mp4",
+                                                    "decision": "approved", "fields": {}}})
+    sc = {**slow_lead["schedule"], "stale_days": 0}
+    tz = ZoneInfo(sc["timezone"])
+    items, _ = schedule.candidates(slow_lead, slow_lead["paths"]["streams"], sc, tz)
+    now = datetime.now(tz)
+    placed, _ = schedule.plan(items, [], {}, {}, sc, tz, now, now.date(), False, lead=timedelta(minutes=30))
+    at = {k: datetime.fromisoformat(e["publish_at"]) for k, e in placed.items()}
+    assert at["b/v01"] < now + timedelta(days=3) and at["a/v01"] > now + timedelta(days=5)
 
 
 def test_next_slot_waits_for_its_own_shows_lead(slow_lead, monkeypatch):

@@ -458,6 +458,10 @@ def file_marks(paths: Iterable[Path]) -> dict[Path, tuple[int, int]]:
     return {p: (st.st_mtime_ns, st.st_size) for p in paths for st in [p.stat()]}
 
 
+class CutAgain(Exception):
+    """A part was cut again while it was joined."""
+
+
 def join_compilation(stream_dir: Path, cfg: dict, comp: dict, by_id: dict[str, dict]) -> bool:
     """Join one compilation. False, with nothing written, when a part was cut again meanwhile (a
     retake): picture and sound are read separately, so they could be of two different cuts."""
@@ -483,20 +487,19 @@ def join_compilation(stream_dir: Path, cfg: dict, comp: dict, by_id: dict[str, d
     for listing, text in zip(listings, lists):
         listing.write_text(text, encoding="utf-8")
     dst = out_dir / comp["file"]   # <slug>.mp4, or <slug>-2.mp4 (segments.py)
-    part = atomic.beside(dst, ".mp4")  # B15: a crashed join leaves no half .mp4 behind
     inputs = [a for listing in listings for a in ("-f", "concat", "-safe", "0", "-protocol_whitelist", "file",
                                                   "-i", str(listing))]
     try:
-        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
-                   "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
-                   "-movflags", "+faststart", "-f", "mp4", str(part)], f"join {dst.name}")
-        for listing in listings:
-            listing.unlink()
-        if file_marks(before) != before:
-            return False
-        atomic.replace(part, dst)
-    finally:
-        atomic.drop(part)
+        with atomic.replacing(dst) as part:   # B15: a crashed join leaves no half .mp4 behind
+            media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+                       "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+                       "-movflags", "+faststart", "-f", "mp4", str(part)], f"join {dst.name}")
+            for listing in listings:
+                listing.unlink()
+            if file_marks(before) != before:
+                raise CutAgain
+    except CutAgain:
+        return False
     chapter_text = "\n".join(f"{hms(c['start_s'])} {c['title']}" for c in chapters)
     write_sidecar(dst, {**comp, "duration_s": round(t, 1), "chapters": chapters,
                         "parts": part_offsets(spans),

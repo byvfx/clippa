@@ -72,6 +72,7 @@ def test_the_join_lists_the_parts_and_the_sidecar_keeps_the_overrides(tmp_path, 
 
     def run(cmd, check):
         listed.extend((tmp_path / "compilations" / n).read_text() for n in ("x.txt", "x.sound.txt"))
+        assert not cmd[-1].endswith(".mp4")   # a killed join's is no finished compilation
         Path(cmd[-1]).write_bytes(b"joined")
     monkeypatch.setattr(cut.subprocess, "run", run)
     monkeypatch.setattr(cut, "media_format", lambda p: cut.Format("h264", "aac", 48000, 2))

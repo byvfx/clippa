@@ -21,6 +21,7 @@ _LOOP_POLICY = asyncio.get_event_loop_policy()
 # streams folder), or passes only because this machine has them. So it is stopped and failed.
 CACHES = {".git", ".venv", ".pytest_cache", ".ruff_cache", "__pycache__"}
 _WRITES: list[str] | None = None   # this test's writes in the checkout; None between tests
+DIR_FD = {"os.mkdir": 2, "os.rename": 2}   # where an os event's folder descriptors start; -1 is none
 _ALLOWED = ""                      # pytest's own temp folder, wherever --basetemp puts it
 
 
@@ -37,8 +38,8 @@ def in_checkout(path) -> bool:
 
 
 def _watch(event: str, args: tuple) -> None:
-    if _WRITES is None:
-        return
+    if _WRITES is None or (event.startswith("os.") and any(isinstance(a, int) and a >= 0 for a in args[DIR_FD.get(event, 1):])):
+        return   # a name inside an open folder (rmtree on Linux), not one in the current folder
     if event == "open":
         path, mode, flags = args
         writes = (set(mode) & set("wax+") if isinstance(mode, str)

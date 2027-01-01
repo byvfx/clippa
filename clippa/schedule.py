@@ -204,6 +204,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         held = music_held(sdir)   # #396: a music fix saved in the war room, not cut yet
         stale = old_sound(sdir)   # ...or one that couldn't cut a compilation again
         mc = for_stream(cfg, sdir)["music"]
+        lead = timedelta(minutes=for_stream(cfg, sdir)["youtube"]["min_lead_minutes"])
         # #396 step 6: a known song left in, not cleared ([music] block_upload)
         songs = held_songs(sdir, mc, {key: sdir / r["file"].replace("\\", "/") for key, r in review.items()
                                       if r["decision"] == "approved" and f"{sdir.name}/{key}" not in up})
@@ -216,7 +217,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                     "id": r["id"], "file": f"{sdir.name}/" + r["file"].replace("\\", "/"),
                     "title": fields.get("YouTube title") or key,
                     "score": float(score), "stream_start": started,
-                    "earliest": earliest, "entity": (ENTITY[r["kind"]], state[key]["entity_id"]),
+                    "earliest": earliest, "lead": lead, "entity": (ENTITY[r["kind"]], state[key]["entity_id"]),
                     "override_text": fields.get("Publish at") or "", "asap": asap,
                     "priority": priority, "budget": budget.get(kind), "expires": expires,
                     # backfill's floor: the segment's own model score, a Short's Kitsu Score
@@ -268,7 +269,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
             items.append({"key": key, "stream": sdir.name, "show": show, "kind": "compilation",
                           "id": comp["topic"], "file": f"{sdir.name}/compilations/{comp['file']}",
                           "title": comp["title"], "score": comp_score, "stream_start": started,
-                          "earliest": earliest, "entity": None, "override_text": "",
+                          "earliest": earliest, "lead": lead, "entity": None, "override_text": "",
                           "segment_keys": seg_keys(comp), "priority": priority,
                           "budget": budget.get("compilation"), "expires": expires})
         drop_unsplit(items, skipped, sdir.name)
@@ -378,6 +379,8 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
     """reshuffle: place every automatic, not-yet-uploaded entry afresh instead of keeping
     its slot (pinned, pre-show and uploaded entries stay). kitsu_all: read every item's
     Scheduled column in Kitsu, not only the ones whose slot changed (push_to_kitsu)."""
+    from .config import base
+
     sc = schedule_config(cfg)
     tz = ZoneInfo(sc["timezone"])
     streams_dir: Path = cfg["paths"]["streams"]
@@ -399,7 +402,7 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
         items, skipped = candidates(cfg, streams_dir, sc, tz)
         old, platforms = previous(out_path)
         placed, skipped = plan(items, skipped, old, platforms, sc, tz, now, start, reshuffle,
-                               lead=longest_lead(cfg, items))
+                               lead=timedelta(minutes=base(cfg)["youtube"]["min_lead_minutes"]))
         entries = sorted(placed.values(), key=lambda e: e["publish_at"])
         result = {"timezone": sc["timezone"], "generated_at": now.isoformat(timespec="seconds"),
                   "entries": entries, "unscheduled": skipped}
@@ -415,15 +418,6 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
     return result
 
 
-def longest_lead(cfg: dict, items: list[dict]) -> timedelta:
-    """The soonest a new slot may be from now: [youtube] min_lead_minutes, the longest of these
-    items' shows (the upload checks each video against its own show's)."""
-    from .config import for_stream
-
-    cfgs = [cfg, *(for_stream(cfg, cfg["paths"]["streams"] / s) for s in {it["stream"] for it in items})]
-    return timedelta(minutes=max(c["youtube"]["min_lead_minutes"] for c in cfgs))
-
-
 def first_day(sc: dict, now: datetime) -> date:
     """The first day new automatic slots are filled from: [schedule] start, or tomorrow. A
     start that has passed counts from today, or the horizon would stay where it began."""
@@ -435,6 +429,8 @@ def first_day(sc: dict, now: datetime) -> date:
 def with_pins(cfg: dict, pins: dict[str, str]) -> tuple[dict, list]:
     """What a replan would do with these items pinned ({key: Publish at text}), from the
     decisions as last synced: (entries by key, the ones left out). Writes nothing."""
+    from .config import base
+
     sc = schedule_config(cfg)
     tz = ZoneInfo(sc["timezone"])
     now = datetime.now(tz)
@@ -444,7 +440,7 @@ def with_pins(cfg: dict, pins: dict[str, str]) -> tuple[dict, list]:
             it["override_text"] = pins[it["key"]]
     old, platforms = previous(cfg["paths"]["schedule"])
     return plan(items, skipped, old, platforms, sc, tz, now, first_day(sc, now), False,
-                lead=longest_lead(cfg, items))
+                lead=timedelta(minutes=base(cfg)["youtube"]["min_lead_minutes"]))
 
 
 def previous(out_path: Path) -> tuple[dict, dict]:
@@ -488,7 +484,8 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
          tz: ZoneInfo, now: datetime, start: date, reshuffle: bool,
          lead: timedelta = timedelta(0)) -> tuple[dict, list]:
     """Place items into slots: (entries by key, the ones left out). lead: no new slot sooner
-    than this ([youtube] min_lead_minutes: `clippa upload` would call it missed)."""
+    than this ([youtube] min_lead_minutes: `clippa upload` would call it missed), unless the item
+    has its own show's ("lead")."""
     p = Placed(old, platforms)
     keep_uploaded(p, items)
     place_pinned(p, items, skipped, sc, tz, now, lead)
@@ -502,16 +499,16 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
     later_start = bool(sc["start"]) and start > now.date()
     all_slots = slots(sc, tz, min(start, now.date()) if (jump or sc["stale_days"]) and not later_start
                       else start)
-    fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now + lead)
+    fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now, lead)
     after_segments(p, items, queue, skipped, now, all_slots[-1][0] if all_slots else now)
-    fill(p, queue, all_slots, ("compilation",), sc, now + lead)
+    fill(p, queue, all_slots, ("compilation",), sc, now, lead)
     for kind, rest in queue.items():
         skipped += [{"key": it["key"], "reason":
                      f"stale: no free {kind} slot by {it['expires'].astimezone(tz):%m-%d %H:%M}"
                      if it.get("expires")
                      else f"no free {kind} slot in {sc['horizon_days']} days"} for it in rest]
     if sc["backfill"]:
-        skipped = backfill(p, items, skipped, all_slots, sc, now, now + lead, reshuffle)
+        skipped = backfill(p, items, skipped, all_slots, sc, now, lead, reshuffle)
     # an uploaded item now held or rejected keeps its entry (keep_uploaded): not both rows
     skipped = [s for s in skipped if s["key"] not in p]
     keep_platforms(p, platforms, skipped)
@@ -557,7 +554,7 @@ def place_pinned(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz
                 print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M}, before it may go out: "
                       f"moved to {it['earliest'].astimezone(tz):%a %m-%d %H:%M}")
                 when = it["earliest"].astimezone(tz)
-            if when < now + lead:
+            if when < soonest(it, now, lead):
                 print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M}, inside the upload "
                       "lead time: the upload may call it missed")
             if not fits(when, p.taken, sc):
@@ -642,15 +639,21 @@ def queues(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: Zone
     return queue
 
 
+def soonest(it: dict, now: datetime, lead: timedelta) -> datetime:
+    """A new slot for this item has to be later than this: its own show's lead, as the upload checks
+    it. Never the longest of every show's: that held the others back until they were stale."""
+    return now + it.get("lead", lead)
+
+
 def fill(p: Placed, queue: dict[str, list[dict]], all_slots: list[tuple[datetime, str]],
-         kinds: tuple[str, ...], sc: dict, now: datetime) -> None:
+         kinds: tuple[str, ...], sc: dict, now: datetime, lead: timedelta = timedelta(0)) -> None:
     """Open slots of these kinds, in time order, each to the first queued item allowed
     and still current then."""
     for when, kind in all_slots:
         if kind not in kinds or when <= now or not queue[kind] or when in p.taken or not fits(when, p.taken, sc):
             continue
         pick = next((it for it in queue[kind]
-                     if it["earliest"] <= when and current(it, when)), None)
+                     if it["earliest"] <= when and soonest(it, now, lead) < when and current(it, when)), None)
         if pick:
             queue[kind].remove(pick)
             p.place(pick, when, "auto")
@@ -692,7 +695,7 @@ def leftover(it: dict, now: datetime) -> bool:
 
 
 def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[tuple[datetime, str]],
-             sc: dict, now: datetime, after: datetime, reshuffle: bool) -> list[dict]:
+             sc: dict, now: datetime, lead: timedelta, reshuffle: bool) -> list[dict]:
     """4. Slots still free after everything current go to leftovers that scored well (#483):
     Shorts and clips at backfill_min_short or more by Kitsu Score, segments at
     backfill_min_segment or more by their model score (none: left out), from streams no
@@ -728,7 +731,7 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
         prev = p.old.get(it["key"])
         if prev and prev["source"] == "backfill" and not reshuffle:
             when = datetime.fromisoformat(prev["publish_at"])
-            if when > after and when >= it["earliest"] and when not in p.taken and fits(when, p.taken, sc):
+            if when > soonest(it, now, lead) and when >= it["earliest"] and when not in p.taken and fits(when, p.taken, sc):
                 p.place(it, when, "backfill")
                 pool.remove(it)
     pool.sort(key=lambda it: (-it["backfill_score"], -it["stream_start"].timestamp(), it["key"]))
@@ -736,9 +739,9 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
     if sc["mix_shows"]:
         queue = {k: take_turns(q) for k, q in queue.items()}
     for when, kind in all_slots:
-        if not queue.get(kind) or when <= after or when in p.taken or not fits(when, p.taken, sc):
+        if not queue.get(kind) or when <= now or when in p.taken or not fits(when, p.taken, sc):
             continue
-        pick = next((it for it in queue[kind] if it["earliest"] <= when), None)  # Kick first
+        pick = next((it for it in queue[kind] if it["earliest"] <= when and soonest(it, now, lead) < when), None)  # Kick first
         if pick:
             queue[kind].remove(pick)
             p.place(pick, when, "backfill")
