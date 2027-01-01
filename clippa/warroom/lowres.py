@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from .. import atomic
+from .. import atomic, media
 from ..errors import ClipperError
 from .data import CACHE, CACHE_LOCK, all_rows
 
@@ -70,9 +70,10 @@ def render_lowres(src: Path, height: int) -> Path:
                "-bufsize", "1400k", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ac", "2",
                "-movflags", "+faststart", str(tmp)]
         if os.name == "nt":  # stay out of the way of the pipeline's own encodes
-            subprocess.run(cmd, check=True, creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+            media.run(cmd, f"make the low-res copy of {src.name}",
+                      creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
         else:
-            subprocess.run(["nice", "-n", "10", *cmd], check=True)
+            media.run(["nice", "-n", "10", *cmd], f"make the low-res copy of {src.name}", tool="ffmpeg")
         if src.stat().st_mtime_ns != before:   # re-cut while it encoded: this copy is of the old cut
             raise ClipperError(f"{src.name} changed while its low-res copy was made; it is made again")
     return dst
@@ -84,9 +85,12 @@ def render_poster(src: Path) -> Path:
     with atomic.replacing(dst, ".jpg") as tmp:
         for at in (POSTER_AT_S, 0):   # past the end, ffmpeg writes nothing and fails: then from 0
             tmp.unlink(missing_ok=True)
-            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
-                            "-ss", str(at), "-i", str(lowres_path(src)), "-frames:v", "1", "-q:v", "5", str(tmp)],
-                           check=not at, capture_output=bool(at))
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
+                   "-ss", str(at), "-i", str(lowres_path(src)), "-frames:v", "1", "-q:v", "5", str(tmp)]
+            if at:
+                subprocess.run(cmd, check=False, capture_output=True)
+            else:
+                media.run(cmd, f"make a poster of {src.name}")
             if tmp.is_file() and tmp.stat().st_size:
                 return dst
         raise ClipperError(f"{src.name}: no frame for a poster")

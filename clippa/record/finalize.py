@@ -92,9 +92,10 @@ def join(d: Path, st: State, ext: str) -> list[Part]:
         listing.write_text("".join(f"file '{Path(p.file).name}'\nduration {p.duration_s}\n"
                                    for p in parts), encoding="utf-8")
         log.info("%s: joining %d part(s) -> %s", st.stream_id, len(parts), src.name)
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                        "-f", "concat", "-safe", "0", "-i", str(listing),
-                        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", str(tmp)], check=True)
+        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                   "-f", "concat", "-safe", "0", "-i", str(listing),
+                   "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", str(tmp)],
+                  f"join the recording's parts into {src.name}")
         tmp.replace(src)
     return parts
 

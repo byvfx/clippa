@@ -10,6 +10,11 @@ Developing#releases.
 
 ## Unreleased
 
+### 2027-01
+
+- 01-01: When ffmpeg fails in any stage, the log, the DM and the war room say so in one line
+  ("ffmpeg couldn't cut s01.mp4 (exit 1)"), not a traceback with the whole command in it.
+
 ### 2026-12
 
 - 12-28: The sound no longer drops out for a moment (or repeats) where a compilation goes from one segment to the

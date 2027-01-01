@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import time
 from itertools import pairwise
 from pathlib import Path
@@ -47,9 +46,9 @@ MIN_MATCH = 0.2  # a take's normalised correlation with the read; unrelated soun
 
 
 def pcm(path: Path, sr: int = SR) -> np.ndarray:
-    raw = subprocess.run(["ffmpeg", "-v", "error",
-                          "-protocol_whitelist", "file", "-i", str(path), "-vn", "-ac", "1", "-ar", str(sr),
-                          "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    raw = media.run(["ffmpeg", "-v", "error",
+                     "-protocol_whitelist", "file", "-i", str(path), "-vn", "-ac", "1", "-ar", str(sr),
+                     "-f", "s16le", "-"], f"read {path.name}", capture_output=True).stdout
     x = np.frombuffer(raw, np.int16).astype(np.float32)
     return x - x.mean()
 
@@ -78,9 +77,9 @@ def find_takes(rec: np.ndarray, read: np.ndarray) -> list[tuple[float, float]]:
 
 def pauses(read: Path, pc: dict) -> list[tuple[float, float]]:
     """(start, end) of the silences in the read (a TTS read has clean ones)."""
-    log = subprocess.run(["ffmpeg", "-v", "info", "-protocol_whitelist", "file", "-i", str(read), "-af",
-                          f"silencedetect=noise={pc['silence_db']}dB:d={pc['silence_min_s']}", "-f", "null", "-"],
-                         check=True, capture_output=True, text=True).stderr
+    log = media.run(["ffmpeg", "-v", "info", "-protocol_whitelist", "file", "-i", str(read), "-af",
+                     f"silencedetect=noise={pc['silence_db']}dB:d={pc['silence_min_s']}", "-f", "null", "-"],
+                    f"read {read.name}", capture_output=True, text=True).stderr
     starts = [float(m) for m in re.findall(r"silence_start: ([\d.]+)", log)]
     ends = [float(m) for m in re.findall(r"silence_end: ([\d.]+)", log)]
     return list(zip(starts, ends))
@@ -136,11 +135,11 @@ def prepare(recording: Path, read: Path, pc: dict, take: int = 1, out: Path | No
     pieces = []
     for i, (a, b) in enumerate(pairwise(cuts), 1):
         f = out / f"piece{i}.mp4"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t0 + a:.3f}", "-t", f"{b - a:.3f}",
-                        "-protocol_whitelist", "file", "-i", str(recording),
-                        "-vf", f"fps={pc['fps']},format=yuv420p", "-c:v", "libx264",
-                        "-crf", str(pc["crf"]), "-preset", "slow", "-c:a", "aac", "-b:a", "128k", "-ac", "1",
-                        "-movflags", "+faststart", str(f)], check=True)
+        media.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t0 + a:.3f}", "-t", f"{b - a:.3f}",
+                   "-protocol_whitelist", "file", "-i", str(recording),
+                   "-vf", f"fps={pc['fps']},format=yuv420p", "-c:v", "libx264",
+                   "-crf", str(pc["crf"]), "-preset", "slow", "-c:a", "aac", "-b:a", "128k", "-ac", "1",
+                   "-movflags", "+faststart", str(f)], "cut a piece of the recording")
         pieces.append({"piece": f.name, "render": f"render{i}.mp4", "start": a, "end": b})
         mb = f.stat().st_size / 2**20
         print(f"  {f.name}: read {a:6.2f}-{b:6.2f} s ({b - a:.2f} s, {mb:.0f} MB)"
@@ -178,17 +177,17 @@ def stitch(d: Path, pc: dict) -> Path:
     graph = ";".join(chains) + ";" + "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v];" \
         f"[{n}:a]aresample=48000,apad=whole_dur={m['end']:.3f}[a]"
     final = d / "final.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs,
-                    "-protocol_whitelist", "file", "-i", m["read"], "-filter_complex", graph,
-                    "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "16", "-preset", "medium",
-                    "-c:a", "aac", "-b:a", "192k", "-t", f"{m['end']:.3f}", "-movflags", "+faststart", str(final)],
-                   check=True)
+    media.run(["ffmpeg", "-v", "error", "-y", *inputs,
+               "-protocol_whitelist", "file", "-i", m["read"], "-filter_complex", graph,
+               "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "16", "-preset", "medium",
+               "-c:a", "aac", "-b:a", "192k", "-t", f"{m['end']:.3f}", "-movflags", "+faststart", str(final)],
+              "join the pieces")
     phone = d / "final_phone.mp4"
     # 720p keeps a minute under the 30 MB a phone message takes.
-    subprocess.run(["ffmpeg", "-v", "error", "-y",
-                    "-protocol_whitelist", "file", "-i", str(final), "-vf", "scale=-2:720", "-c:v", "libx264",
-                    "-crf", "24", "-preset", "slow", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
-                    str(phone)], check=True)
+    media.run(["ffmpeg", "-v", "error", "-y",
+               "-protocol_whitelist", "file", "-i", str(final), "-vf", "scale=-2:720", "-c:v", "libx264",
+               "-crf", "24", "-preset", "slow", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+               str(phone)], "make the small copy")
     print(f"{final} ({media.duration(final):.1f} s), {phone.name} ({phone.stat().st_size / 2**20:.0f} MB)")
     return final
 
@@ -267,16 +266,17 @@ def lipsync(target: Path, pc: dict, engine: str, audio: Path | None = None) -> P
     with tempfile.TemporaryDirectory() as td:
         wav = Path(td) / "read.wav"
         # Padded to the video's length: the models stop where the audio stops (the final hold).
-        subprocess.run(["ffmpeg", "-v", "error", "-y",
-                        "-protocol_whitelist", "file", "-i", str(audio),
-                        "-af", f"apad=whole_dur={media.duration(video):.3f}", "-ac", "1", "-ar", "16000", str(wav)], check=True)
+        media.run(["ffmpeg", "-v", "error", "-y",
+                   "-protocol_whitelist", "file", "-i", str(audio),
+                   "-af", f"apad=whole_dur={media.duration(video):.3f}", "-ac", "1", "-ar", "16000", str(wav)],
+                  "pad the piece's sound")
         raw = Path(td) / "raw.mp4"
         raw.write_bytes((lipsync_latentsync if engine == "latentsync" else lipsync_sync)(video, wav, pc))
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file", "-i", str(raw),
-                        "-protocol_whitelist", "file", "-i", str(audio), "-map", "0:v", "-map", "1:a",
-                        "-af", f"apad=whole_dur={media.duration(raw):.3f}", "-c:v", "libx264", "-crf", "16", "-preset",
-                        "medium", "-c:a", "aac", "-b:a", "192k", "-t", f"{media.duration(raw):.3f}", "-movflags", "+faststart",
-                        str(out)], check=True)
+        media.run(["ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file", "-i", str(raw),
+                   "-protocol_whitelist", "file", "-i", str(audio), "-map", "0:v", "-map", "1:a",
+                   "-af", f"apad=whole_dur={media.duration(raw):.3f}", "-c:v", "libx264", "-crf", "16", "-preset",
+                   "medium", "-c:a", "aac", "-b:a", "192k", "-t", f"{media.duration(raw):.3f}", "-movflags", "+faststart",
+                   str(out)], "put the sound on the synced piece")
     print(f"{out} ({media.duration(out):.1f} s)")
     return out
 
@@ -286,4 +286,4 @@ def deploy_lipsync() -> None:
 
     from . import modal_lipsync
 
-    subprocess.run([sys.executable, "-m", "modal", "deploy", modal_lipsync.__file__], check=True)
+    media.run([sys.executable, "-m", "modal", "deploy", modal_lipsync.__file__], "deploy the lip-sync app", tool="modal")

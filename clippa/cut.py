@@ -33,7 +33,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
-from . import atomic, audioedit, jsonstate, music, wiki
+from . import atomic, audioedit, jsonstate, media, music, wiki
 from .config import for_stream, show_args
 from .errors import ClipperError
 from .media import source_file
@@ -47,9 +47,9 @@ def keyframes(stream_dir: Path, src: Path) -> list[float]:
     cache = stream_dir / "keyframes.json"
     if cache.exists():
         return jsonstate.load(cache)
-    probe = lambda args: subprocess.run(
+    probe = lambda args: media.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", *args, str(src)],
-        check=True, capture_output=True, text=True
+        f"read {src.name}'s keyframes", capture_output=True, text=True
     ).stdout
     start = float(probe(["-show_entries", "format=start_time", "-of", "csv=p=0"]).strip())
     out = probe(["-select_streams", "v:0", "-skip_frame", "nokey",
@@ -175,12 +175,11 @@ def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: 
             codecs += ["-copypriorss:a", "0"]   # copied audio: nothing from before `start` either
     try:
         with atomic.replacing(dst, ".mp4") as tmp:
-            subprocess.run(
+            media.run(
                 ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *(["-ss", f"{seek:.3f}"] if seek else []),
                  "-protocol_whitelist", "file", "-i", str(src), *stems, *video, *trim, "-t", f"{end - start:.3f}",
                  *maps, *codecs, "-avoid_negative_ts", "make_zero",
-                 "-movflags", "+faststart", str(tmp)],
-                check=True,
+                 "-movflags", "+faststart", str(tmp)], f"cut {dst.name}",
             )
     finally:
         script.unlink(missing_ok=True)
@@ -202,9 +201,10 @@ def keyframe_before(stream_dir: Path, src: Path, t: float) -> float:
 
 
 def stream_entry(path: Path, entry: str) -> dict[str, float]:
-    out = subprocess.run(
+    out = media.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
-         "-show_entries", f"stream=codec_type,{entry}", "-of", "csv=p=0", str(path)], check=True, capture_output=True, text=True).stdout
+         "-show_entries", f"stream=codec_type,{entry}", "-of", "csv=p=0", str(path)],
+        f"read {path.name}", capture_output=True, text=True).stdout
     return {kind: float(t) for kind, t in (l.split(",") for l in out.splitlines() if l)}
 
 
@@ -320,10 +320,10 @@ class Clock(NamedTuple):
 
 
 def file_clock(path: Path) -> Clock:
-    out = subprocess.run(
+    out = media.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0", "-read_intervals", "%+#1",
          "-show_entries", "packet=pts_time,dts_time", "-of", "json", str(path)],
-        check=True, capture_output=True, text=True).stdout
+        f"read {path.name}", capture_output=True, text=True).stdout
     try:
         first = json.loads(out)["packets"][0]
         video, decode = float(first["pts_time"]), float(first["dts_time"])
@@ -487,9 +487,9 @@ def join_compilation(stream_dir: Path, cfg: dict, comp: dict, by_id: dict[str, d
     inputs = [a for listing in listings for a in ("-f", "concat", "-safe", "0", "-protocol_whitelist", "file",
                                                   "-i", str(listing))]
     try:
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
-                        "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
-                        "-movflags", "+faststart", "-f", "mp4", str(part)], check=True)
+        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+                   "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+                   "-movflags", "+faststart", "-f", "mp4", str(part)], f"join {dst.name}")
         for listing in listings:
             listing.unlink()
         if file_marks(before) != before:

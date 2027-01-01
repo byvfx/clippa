@@ -23,7 +23,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import subprocess
 import time
 import tomllib
 from datetime import UTC, datetime
@@ -526,13 +525,13 @@ def discord_preview(r: dict, dc: dict) -> tuple[Path, bool]:
     with atomic.replacing(dst, ".mp4") as tmp:
         for _ in range(3):
             v = int(video)
-            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                            "-protocol_whitelist", "file", "-i", str(src),
-                            "-t", f"{span:.2f}", "-vf", f"scale=-2:{dc['preview_height']}", "-r", "30",
-                            "-c:v", "libx264", "-preset", "veryfast", "-b:v", f"{v}k",
-                            "-maxrate", f"{v}k", "-bufsize", f"{2 * v}k", "-pix_fmt", "yuv420p",
-                            "-c:a", "aac", "-b:a", f"{audio}k", "-ac", "2",
-                            "-movflags", "+faststart", str(tmp)], check=True)
+            media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                       "-protocol_whitelist", "file", "-i", str(src),
+                       "-t", f"{span:.2f}", "-vf", f"scale=-2:{dc['preview_height']}", "-r", "30",
+                       "-c:v", "libx264", "-preset", "veryfast", "-b:v", f"{v}k",
+                       "-maxrate", f"{v}k", "-bufsize", f"{2 * v}k", "-pix_fmt", "yuv420p",
+                       "-c:a", "aac", "-b:a", f"{audio}k", "-ac", "2",
+                       "-movflags", "+faststart", str(tmp)], f"make the preview {dst.name}")
             if tmp.stat().st_size <= limit:
                 break
             video *= 0.8

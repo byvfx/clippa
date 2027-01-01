@@ -33,7 +33,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import atomic, jsonstate, timeline, wiki
+from . import atomic, jsonstate, media, timeline, wiki
 from .errors import ClipperError, exit_code
 from .media import drop_output_link, is_link, link_or_raise, source_file, try_duration
 
@@ -424,8 +424,8 @@ def modal_encode(wav: Path, fmt: str) -> tuple[bytes, str]:
         # -protocol_whitelist file: a cached audio.wav (or one beside no source) never went
         # through extract_audio's decode, so a playlist under that name must not send ffmpeg to a
         # url here either. No -f: the suffix is the wav's own.
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
-                        "-i", str(wav), *codec, str(enc)], check=True)
+        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
+                   "-i", str(wav), *codec, str(enc)], f"encode {wav.parent.name}'s audio for Modal")
         return enc.read_bytes(), suffix
     finally:  # never leave a GB of audio beside the stream, a failed encode included
         try:  # best effort: the error that brought us here is the one to report
@@ -651,5 +651,5 @@ def deploy() -> None:
     from . import modal_app
 
     # UTF-8: modal prints a check mark, which cp1252 can't encode when output is piped.
-    subprocess.run([sys.executable, "-m", "modal", "deploy", modal_app.__file__], check=True,
-                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    media.run([sys.executable, "-m", "modal", "deploy", modal_app.__file__], "deploy the transcribe app", tool="modal",
+              env={**os.environ, "PYTHONIOENCODING": "utf-8"})

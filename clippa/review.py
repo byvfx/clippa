@@ -49,7 +49,6 @@ import hashlib
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import time
 from collections.abc import Iterable, Iterator
@@ -57,7 +56,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import atomic, jsonstate, tighten
+from . import atomic, jsonstate, media, tighten
 from .config import for_stream
 from .errors import ClipperError
 from .segments import slug
@@ -411,10 +410,10 @@ def render_preview(src: Path, dst: Path, rc: dict, codec: str, again: bool = Fal
     vf = f"scale=-2:{rc['preview_height']}" + (",format=nv12" if codec == "h264_qsv" else "")
     args = [a if a != "192k" else "128k" for a in encode_args(codec, rc["preview_quality"])]
     with atomic.replacing(dst, ".mp4") as tmp:
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                        "-protocol_whitelist", "file", "-i", str(src),
-                        "-vf", vf, "-r", str(rc["preview_fps"]), *args,
-                        "-movflags", "+faststart", str(tmp)], check=True)
+        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                   "-protocol_whitelist", "file", "-i", str(src),
+                   "-vf", vf, "-r", str(rc["preview_fps"]), *args,
+                   "-movflags", "+faststart", str(tmp)], f"make the preview {dst.name}")
     return dst
 
 
@@ -451,12 +450,12 @@ def render_to_size(src: Path, big: Path, duration_s: float, rc: dict, codec: str
         for _ in range(2):
             print(f"preview {big.stem}: {why}; re-encoding at {height}p {fps} fps "
                   f"{video_kbps} kbps", flush=True)
-            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                            "-protocol_whitelist", "file", "-i", str(src),
-                            "-vf", vf, "-r", str(fps), "-c:v", venc,
-                            "-b:v", f"{video_kbps}k", "-maxrate", f"{video_kbps * 2}k",
-                            "-bufsize", f"{video_kbps * 4}k", "-c:a", "aac", "-b:a", f"{audio_kbps}k",
-                            "-ac", "1", "-movflags", "+faststart", str(tmp)], check=True)
+            media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                       "-protocol_whitelist", "file", "-i", str(src),
+                       "-vf", vf, "-r", str(fps), "-c:v", venc,
+                       "-b:v", f"{video_kbps}k", "-maxrate", f"{video_kbps * 2}k",
+                       "-bufsize", f"{video_kbps * 4}k", "-c:a", "aac", "-b:a", f"{audio_kbps}k",
+                       "-ac", "1", "-movflags", "+faststart", str(tmp)], f"make the preview {dst.name}")
             size = tmp.stat().st_size
             if size <= limit:
                 break
@@ -484,9 +483,9 @@ def concat_previews(parts: list[Path], dst: Path, src: Path | None = None,
                        encoding="utf-8")
     try:
         with atomic.replacing(dst, ".mp4") as tmp:
-            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat",
-                            "-safe", "0", "-protocol_whitelist", "file", "-i", str(listing), "-c", "copy",
-                            "-movflags", "+faststart", str(tmp)], check=True)
+            media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat",
+                       "-safe", "0", "-protocol_whitelist", "file", "-i", str(listing), "-c", "copy",
+                       "-movflags", "+faststart", str(tmp)], f"join the preview {dst.name}")
     finally:
         listing.unlink(missing_ok=True)
     return dst

@@ -277,10 +277,10 @@ def sample_frames(src: Path, a: float, dur: float, step: float, out_dir: Path,
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob(f"{stem}_f*.jpg"):
         old.unlink()
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}",
-                    "-t", f"{dur:.3f}",
-                    "-protocol_whitelist", "file", "-i", str(src), "-vf", f"fps=1/{step},scale=768:-2",
-                    "-q:v", "5", str(out_dir / f"{stem}_f%03d.jpg")], check=True)
+    media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}",
+               "-t", f"{dur:.3f}",
+               "-protocol_whitelist", "file", "-i", str(src), "-vf", f"fps=1/{step},scale=768:-2",
+               "-q:v", "5", str(out_dir / f"{stem}_f%03d.jpg")], f"read frames of {src.name}")
     frames = sorted(out_dir.glob(f"{stem}_f*.jpg"))
     return [(k * step, f) for k, f in enumerate(frames)]
 
@@ -432,9 +432,10 @@ def save_example(stream_dir: Path, cfg: dict, name: str, at: float) -> Path:
         raise ClipperError(f"no layout {name!r}; this show has {', '.join(layouts_of(cfg['shorts']))}")
     out = example_dir(cfg) / f"{name}.jpg"
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{at:.3f}",
-                    "-protocol_whitelist", "file", "-i", str(source_file(stream_dir)),
-                    "-frames:v", "1", "-vf", "scale=768:-2", "-q:v", "3", str(out)], check=True)
+    media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{at:.3f}",
+               "-protocol_whitelist", "file", "-i", str(source_file(stream_dir)),
+               "-frames:v", "1", "-vf", "scale=768:-2", "-q:v", "3", str(out)],
+              f"read a frame of {stream_dir.name}")
     print(f"{out}  (layout {name}, {stream_dir.name} at {at:.1f} s)")
     return out
 
@@ -682,11 +683,11 @@ def render(src_cut: Path, dst: Path, parts: list[tuple], ass: Path | None, dur: 
     script.write_text(";\n".join(graph), encoding="utf-8")
     try:
         with atomic.replacing(dst, ".mp4") as tmp:
-            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                            "-protocol_whitelist", "file", "-i", str(src_cut),
-                            "-/filter_complex", str(script), "-map", "[vout]", "-map", "[aout]",
-                            "-t", f"{dur:.3f}", *encode_args(codec, sc["crf"]),
-                            "-movflags", "+faststart", str(tmp)], check=True)
+            media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                       "-protocol_whitelist", "file", "-i", str(src_cut),
+                       "-/filter_complex", str(script), "-map", "[vout]", "-map", "[aout]",
+                       "-t", f"{dur:.3f}", *encode_args(codec, sc["crf"]),
+                       "-movflags", "+faststart", str(tmp)], f"render {dst.name}")
     finally:
         script.unlink(missing_ok=True)
     return {"input_lufs": float(loud["input_i"]), "lufs": sc["lufs"]}

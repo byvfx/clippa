@@ -1,4 +1,5 @@
 """Library code raises ClipperError; only cli.main turns it into an exit."""
+import ast
 import re
 import sys
 
@@ -71,3 +72,58 @@ def test_no_status_wrapped_as_a_message():
             if m and m.group(1) and not re.match(r"""\s*(f?["']|\(|str\(|status=|$)""", m.group(1)):
                 found.append(f"{path.name}:{n}")
     assert not found, ", ".join(found)
+
+
+def raw_tool_failures(source: str) -> list[tuple[str, int]]:
+    """(function, line) of every subprocess call that raises CalledProcessError (check=..., or
+    check_call / check_output) with no handler for it in the same function."""
+    found: list[tuple[str, int]] = []
+
+    def visit(node: ast.AST, fn: str, caught: bool) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn, caught = node.name, False
+        if isinstance(node, ast.Try):
+            handles = any("CalledProcessError" in ast.unparse(h.type) for h in node.handlers if h.type)
+            for child in node.body:
+                visit(child, fn, caught or handles)
+            for child in [*node.handlers, *node.orelse, *node.finalbody]:
+                visit(child, fn, caught)
+            return
+        if isinstance(node, ast.Call) and not caught:
+            name = ast.unparse(node.func)
+            checked = any(k.arg == "check" and ast.unparse(k.value) != "False" for k in node.keywords)
+            if name in ("subprocess.check_call", "subprocess.check_output") or (name == "subprocess.run" and checked):
+                found.append((fn, node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, fn, caught)
+
+    visit(ast.parse(source), "<module>", False)
+    return found
+
+
+def test_a_tools_failure_is_one_line():
+    """ffmpeg's raw CalledProcessError is a traceback with the whole command in it, the share's
+    paths too, in run.json, the DM and the war room. It was made one line a module at a time (#422,
+    #449, #453, the 2026-12-13 audit's 107 and 121)."""
+    found = []
+    for path in sorted((ROOT / "clippa").rglob("*.py")):
+        if path.name.startswith("modal_"):  # these run on Modal without the package
+            continue
+        found += [f"clippa/{path.relative_to(ROOT / 'clippa').as_posix()}:{n} ({fn})"
+                  for fn, n in raw_tool_failures(path.read_text(encoding="utf-8"))]
+    assert not found, ("run the tool with media.run([...], \"read x.ts\") (clippa/media.py), which raises a one-line "
+                       "ClipperError, or catch CalledProcessError in the function: " + ", ".join(found))
+
+
+@pytest.mark.parametrize("code, flagged", [
+    ("subprocess.run(cmd, check=True)", True),
+    ("subprocess.run(cmd, check=not at)", True),
+    ("subprocess.check_output(cmd)", True),
+    ("subprocess.run(cmd, check=False)", False),
+    ("subprocess.run(cmd)", False),
+    ("media.run(cmd, 'read x.ts')", False),
+    ("try:\n        subprocess.run(cmd, check=True)\n    except subprocess.CalledProcessError:\n        pass", False),
+    ("try:\n        subprocess.run(cmd, check=True)\n    except OSError:\n        pass", True),
+])
+def test_the_scan_tells_a_raw_tool_failure(code, flagged):
+    assert bool(raw_tool_failures(f"def f():\n    {code}\n")) is flagged

@@ -17,11 +17,12 @@ references from other streams. Hence [music] match_min = 20.
 """
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+from . import media
 
 VERSION = 1
 SR = 11025          # the audio is read at this rate, mono
@@ -42,8 +43,8 @@ def decode(path: Path, start: float = 0.0, dur: float | None = None) -> np.ndarr
            "-protocol_whitelist", "file", "-i", str(path), "-vn", "-af", "aresample=async=1:first_pts=0"]
     if dur is not None:
         cmd += ["-t", f"{dur:.3f}"]
-    raw = subprocess.run([*cmd, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], check=True,
-                         capture_output=True).stdout
+    raw = media.run([*cmd, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], f"read {path.name}",
+                    capture_output=True).stdout
     return np.frombuffer(raw, dtype=np.float32)
 
 

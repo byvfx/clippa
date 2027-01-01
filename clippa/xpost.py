@@ -48,7 +48,6 @@ import hashlib
 import json
 import re
 import secrets as pysecrets
-import subprocess
 import time
 import urllib.parse
 from datetime import UTC, datetime, timedelta
@@ -177,12 +176,11 @@ def fit(video: Path, sdir: Path, max_height: int) -> Path:
     out = sdir / "x" / f"{video.stem}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
     media.drop_output_link(out, sdir.name)
-    subprocess.run(["ffmpeg", "-v", "error", "-y",
-                    "-protocol_whitelist", "file", "-i", str(video), "-vf", f"scale=-2:{max_height}",
-                    "-c:v", "libx264", "-profile:v", "high", "-preset", "medium", "-crf", "18",
-                    "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)],
-                   check=True)
+    media.run(["ffmpeg", "-v", "error", "-y",
+               "-protocol_whitelist", "file", "-i", str(video), "-vf", f"scale=-2:{max_height}",
+               "-c:v", "libx264", "-profile:v", "high", "-preset", "medium", "-crf", "18",
+               "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
+               "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)], f"shrink {video.name} for X")
     return out
 
 
@@ -514,7 +512,7 @@ def post(cfg: dict, items: list[str], stream: str | None = None, dry_run: bool =
                 print(f"  {e['key']}: UNKNOWN: the post call got no answer; check x.com by hand (not retried)")
                 failed.append(f"{e['key']}: no answer, check x.com")
                 continue
-        except (ClipperError, requests.RequestException, subprocess.CalledProcessError) as ex:
+        except (ClipperError, requests.RequestException) as ex:
             rumble.save_platform(cfg, {e["key"]: {"status": "failed", "error": str(ex)[:300], "text": text,
                                                   "tries": x.get("tries", 0) + 1, "failed_at": costs.now_iso()}}, "x")
             print(f"  {e['key']}: FAILED: {ex}")

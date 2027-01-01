@@ -23,13 +23,12 @@ of a song; more claims, more of it).
 from __future__ import annotations
 
 import hashlib
-import subprocess
 import uuid
 from pathlib import Path
 
 import numpy as np
 
-from . import atomic, jsonstate
+from . import atomic, jsonstate, media
 from . import fingerprint as fp
 from .errors import ClipperError
 from .timefmt import clock, now_iso
@@ -65,10 +64,10 @@ def _print_path(cfg: dict, ref: dict) -> Path:
 
 def _clip(src: Path, start: float, dur: float, dest: Path) -> None:
     with atomic.replacing(dest, ".flac") as tmp:
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, start):.3f}",
-                        "-protocol_whitelist", "file", "-i", str(src), "-vn", "-t", f"{dur:.3f}",
-                        "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(CLIP_SR),
-                        "-c:a", "flac", str(tmp)], check=True, capture_output=True)
+        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, start):.3f}",
+                   "-protocol_whitelist", "file", "-i", str(src), "-vn", "-t", f"{dur:.3f}",
+                   "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(CLIP_SR),
+                   "-c:a", "flac", str(tmp)], f"read {src.name} at {start:.0f} s", capture_output=True)
 
 
 def prints_of(cfg: dict, ref: dict) -> np.ndarray | None:
@@ -104,7 +103,7 @@ def add(cfg: dict, src: Path, start: float, dur: float, *, title: str = "", arti
     try:
         try:
             _clip(src, start, dur, clip)
-        except subprocess.CalledProcessError:
+        except ClipperError:
             raise ClipperError(f"ffmpeg couldn't read {src.name} at {clock(start)}") from None
         pr = fp.prints(fp.decode(clip))
         if len(pr) < 20:

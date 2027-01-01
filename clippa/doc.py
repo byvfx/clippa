@@ -46,7 +46,7 @@ import wave
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import atomic, jsonstate, wiki
+from . import atomic, jsonstate, media, wiki
 from .errors import ClipperError
 
 PLAN, BANNED = "plan.toml", "banned.txt"
@@ -487,9 +487,9 @@ def hear(wav: Path, model: str) -> list[list]:
     import numpy as np
 
     # decoded by ffmpeg, not by faster-whisper's own reader (PyAV versions disagree about it)
-    raw = subprocess.run(["ffmpeg", "-v", "error",
-                          "-protocol_whitelist", "file", "-i", str(wav), "-ar", "16000", "-ac", "1", "-f", "f32le", "-"],
-                         check=True, capture_output=True).stdout
+    raw = media.run(["ffmpeg", "-v", "error",
+                     "-protocol_whitelist", "file", "-i", str(wav), "-ar", "16000", "-ac", "1", "-f", "f32le", "-"],
+                    f"read {wav.name}", capture_output=True).stdout
     segs, _ = whisper(model).transcribe(np.frombuffer(raw, np.float32), word_timestamps=True)
     return [[w.word.strip(), round(w.start, 2), round(w.end, 2)] for s in segs for w in s.words or []]
 
@@ -943,9 +943,9 @@ def make_tone(d: Path, src: Path, seconds: float) -> Path:
     dst = d / "work" / f"roomtone_bed_{key_of(stamp(src))[:8]}_{int(seconds) + 30}.wav"
     if dst.exists():
         return dst
-    raw = subprocess.run(["ffmpeg", "-v", "error",
-                          "-protocol_whitelist", "file", "-i", str(src), "-f", "s16le", "-ac", "2", "-ar", str(RATE), "-"],
-                         check=True, capture_output=True).stdout
+    raw = media.run(["ffmpeg", "-v", "error",
+                     "-protocol_whitelist", "file", "-i", str(src), "-f", "s16le", "-ac", "2", "-ar", str(RATE), "-"],
+                    f"read {src.name}", capture_output=True).stdout
     x = np.frombuffer(raw, np.int16).reshape(-1, 2).astype(np.float32)
     if len(x) < 4 * RATE:
         raise ClipperError(f"{src.name}: a room tone needs at least 4 s")

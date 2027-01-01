@@ -210,8 +210,6 @@ def test_allow_matches_ids_and_titles_loosely():
 
 
 def test_an_unreadable_stretch_is_left_unmatched_and_a_dry_run_reads_nothing(lib, tmp_path, monkeypatch, capsys):
-    import subprocess
-
     s = song(1, 60)
     sdir = lib["paths"]["streams"] / "kick-3"
     write_wav(sdir / "source.wav", s)
@@ -222,7 +220,7 @@ def test_an_unreadable_stretch_is_left_unmatched_and_a_dry_run_reads_nothing(lib
 
     def decode(src, a=0.0, dur=None):
         if a == 40.0:
-            raise subprocess.CalledProcessError(1, ["ffmpeg"])
+            raise ClipperError("ffmpeg couldn't read source.wav (exit 1)")
         return real(src, a, dur)
 
     monkeypatch.setattr(fp, "decode", decode)

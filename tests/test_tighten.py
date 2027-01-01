@@ -132,7 +132,7 @@ def test_quiet_spans_parses_silencedetect(monkeypatch, ec, tmp_path):
 
     class R:
         stderr = log
-    monkeypatch.setattr(tighten.subprocess, "run", lambda *a, **k: R())
+    monkeypatch.setattr(tighten.media.subprocess, "run", lambda *a, **k: R())
     assert tighten.quiet_spans(tmp_path / "x.mp4", ec) == [(0.0, 1.2), (8.5, math.inf)]
 
 

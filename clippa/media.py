@@ -4,10 +4,28 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from . import atomic, wiki
-from .errors import ClipperError
+from .errors import ClipperError, exit_code
+
+
+def run(cmd: list, what: str, tool: str = "", **kw) -> subprocess.CompletedProcess:
+    """subprocess.run for a tool that must work (ffmpeg, ffprobe, `modal deploy`). Its failure is
+    one line, "ffmpeg couldn't <what> (exit 1)": the raw CalledProcessError is a traceback with the
+    whole command line in it, the share's paths too, in the log, the DM and the war room. The tool's
+    own stderr goes to the log as it is. To do something else on a failure, catch ClipperError."""
+    tool = tool or Path(cmd[0]).stem
+    try:
+        return subprocess.run(cmd, check=True, **kw)
+    except subprocess.CalledProcessError as e:
+        if e.stderr:   # captured, so not in the log yet
+            print(e.stderr if isinstance(e.stderr, str) else e.stderr.decode("utf-8", "replace"),
+                  end="", file=sys.stderr, flush=True)
+        raise ClipperError(f"{tool} couldn't {what} (exit {exit_code(e.returncode)})") from None
+    except FileNotFoundError:
+        raise ClipperError(f"{tool} not found: put it on PATH (" + wiki.page("Install") + ")") from None
 
 
 def is_link(p: Path) -> bool:

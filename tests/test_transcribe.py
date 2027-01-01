@@ -783,7 +783,7 @@ def test_a_failed_modal_encode_leaves_no_audio_behind(tmp_path, monkeypatch):
         (tmp_path / "audio.modal.flac").write_bytes(b"part")   # ffmpeg got partway
         raise subprocess.CalledProcessError(1, cmd)
     monkeypatch.setattr(transcribe.subprocess, "run", fail)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(ClipperError):
         transcribe.modal_encode(wav, "flac")
     assert not (tmp_path / "audio.modal.flac").exists()
 
