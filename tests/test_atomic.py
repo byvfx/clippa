@@ -96,6 +96,55 @@ def test_the_scan_tells_a_hand_made_temp(code, flagged):
     assert bool(by_hand(f"def f():\n    {code}\n")) is flagged
 
 
+def helpers(source: str) -> list[tuple[str, int]]:
+    """(function, line) of each file named after another (with_name, with_suffix) that the same function
+    removes in a `finally`: what a tool reads for one run, which a second run at once would share."""
+    found = []
+    for fn in ast.walk(ast.parse(source)):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        gone = {ast.unparse(c.func.value) for t in ast.walk(fn) if isinstance(t, ast.Try) for s in t.finalbody
+                for c in ast.walk(s) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                and c.func.attr == "unlink"}
+        gone |= {ast.unparse(c.args[0]) for t in ast.walk(fn) if isinstance(t, ast.Try) for s in t.finalbody
+                 for c in ast.walk(s) if isinstance(c, ast.Call) and ast.unparse(c.func) == "atomic.drop"}
+        found += [(fn.name, n.lineno) for n in ast.walk(fn) if isinstance(n, ast.Assign)
+                  and ast.unparse(n.targets[0]) in gone and isinstance(n.value, ast.Call)
+                  and isinstance(n.value.func, ast.Attribute) and n.value.func.attr in ("with_name", "with_suffix")
+                  and any(isinstance(a, ast.Constant) for x in n.value.args for a in ast.walk(x))
+                  and not any(isinstance(c, ast.Name) and c.id in ("tmp", "uuid") for c in ast.walk(n.value))]
+    return found
+
+
+def test_a_helper_file_has_a_name_of_its_own():
+    found = [f"clippa/{p.relative_to(ROOT / 'clippa').as_posix()}:{line} ({fn})"
+             for p in sorted((ROOT / "clippa").rglob("*.py")) for fn, line in helpers(p.read_text(encoding="utf-8"))]
+    assert not found, ('name a file one run uses with atomic.beside(dst, ".txt") and remove it with atomic.drop: '
+                       + ", ".join(found))
+
+
+@pytest.mark.parametrize("name, flagged", [
+    ('dst.with_name(dst.stem + ".audio.txt")', True),     # cut.py, shorts.py and review.py until 2027-01
+    ('dst.with_suffix(".txt")', True),
+    ('atomic.beside(dst, ".txt")', False),
+])
+def test_the_scan_tells_a_shared_helper_file(name, flagged):
+    code = f"def f(dst):\n    s = {name}\n    try:\n        run(s)\n    finally:\n        s.unlink(missing_ok=True)\n"
+    assert bool(helpers(code)) is flagged
+
+
+def test_a_link_to_the_same_file_leaves_no_second_name(tmp_path, monkeypatch):
+    """On Linux, replacing one link to a file with another does nothing, and keeps both names."""
+    src, dst = tmp_path / "a.mp4", tmp_path / "kept.mp4"
+    src.write_bytes(b"x")
+    real = os.replace
+    monkeypatch.setattr(atomic.os, "replace", lambda a, b: None if os.path.exists(b) and os.path.samefile(a, b) else real(a, b))
+    for _ in range(2):
+        with atomic.replacing(dst) as tmp:
+            os.link(src, tmp)
+    assert sorted(os.listdir(tmp_path)) == ["a.mp4", "kept.mp4"] and os.path.samefile(src, dst)
+
+
 def test_a_block_that_ends_puts_the_file_in_place(tmp_path):
     dst = tmp_path / "s01.mp4"
     dst.write_text("old")

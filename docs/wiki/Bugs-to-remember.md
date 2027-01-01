@@ -243,8 +243,8 @@ past the container by more than the guard's 1 s (it was decoded from an earlier 
 is never left refusing until the wav is deleted by hand. A decode that outlives a
 replacement of its source is not installed at all: the source's own size and time are read before
 and after it, and the run asks to be repeated, since the check above can't see the difference once
-the lengths agree. A link or junction sitting at `audio.wav`, `audio.tmp.wav` or
-`audio.modal*` is removed (the link alone, never what it names) before ffmpeg is given that name to
+the lengths agree. A link or junction sitting at `audio.wav` or `audio.tmp.wav`
+is removed (the link alone, never what it names) before ffmpeg is given that name to
 write, so ffmpeg can't truncate what the link names; one at `source.refused.ts` or `.refused` is
 removed for the same reason (the marker's is never written through), so it can't stop every run. A
 link at a stream folder, or at its `source.ts`, is refused instead, naming the stream, before

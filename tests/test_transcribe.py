@@ -776,22 +776,22 @@ def test_a_flac_over_the_limit_goes_up_as_opus(tmp_path, defaults, monkeypatch):
 
 
 def test_a_failed_modal_encode_leaves_no_audio_behind(tmp_path, monkeypatch):
-    """A killed or failed ffmpeg mustn't leave a GB of audio.modal.flac in the stream folder."""
+    """A killed or failed ffmpeg mustn't leave a GB of audio in the stream folder."""
     wav = tmp_path / "audio.wav"
 
     def fail(cmd, check):
-        (tmp_path / "audio.modal.flac").write_bytes(b"part")   # ffmpeg got partway
+        Path(cmd[-1]).write_bytes(b"part")   # ffmpeg got partway
         raise subprocess.CalledProcessError(1, cmd)
     monkeypatch.setattr(transcribe.subprocess, "run", fail)
     with pytest.raises(ClipperError):
         transcribe.modal_encode(wav, "flac")
-    assert not (tmp_path / "audio.modal.flac").exists()
+    assert not list(tmp_path.iterdir())
 
 
 def test_the_modal_encode_is_given_no_url(tmp_path, monkeypatch):
     """A cached audio.wav (or one beside no source) never went through extract_audio's whitelisted
     decode, so the encode keeps ffmpeg on local files too: a playlist under that name can't send
-    it to a url. The encode still writes audio.modal<ext>, reads it back, and takes it away."""
+    it to a url. The encode still writes its file, reads it back, and takes it away."""
     wav = tmp_path / "audio.wav"
     wav.write_bytes(b"wav")
     ran = []
@@ -807,7 +807,7 @@ def test_the_modal_encode_is_given_no_url(tmp_path, monkeypatch):
     assert cmd.index("-protocol_whitelist") < cmd.index("-i")
     assert cmd[cmd.index("-i") + 1] == str(wav)
     assert "-f" not in cmd  # the wav's own suffix decides, not a forced format
-    assert not (tmp_path / "audio.modal.ogg").exists()
+    assert list(tmp_path.iterdir()) == [wav]
 
 
 def test_a_link_at_the_decodes_temp_is_dropped_before_ffmpeg(tmp_path, monkeypatch, link_or_skip):
@@ -833,9 +833,9 @@ def test_a_link_at_the_decodes_temp_is_dropped_before_ffmpeg(tmp_path, monkeypat
     assert not (d / "audio.tmp.wav").exists()
 
 
-def test_a_link_at_the_modal_output_is_dropped_before_ffmpeg(tmp_path, monkeypatch, link_or_skip):
-    """The encode's output is opened with -y too: a link there is the target it would truncate, so
-    the link goes before ffmpeg runs and the encode still reads its bytes back."""
+def test_the_modal_output_is_never_a_name_a_link_could_hold(tmp_path, monkeypatch, link_or_skip):
+    """The encode's output is opened with -y too: a link there is the target it would truncate. So its
+    name is new each time (audio.modal.ogg until 2027-01), and two encodes at once don't share one."""
     wav = tmp_path / "audio.wav"
     wav.write_bytes(b"wav")
     elsewhere = tmp_path / "someone.ogg"
@@ -844,15 +844,15 @@ def test_a_link_at_the_modal_output_is_dropped_before_ffmpeg(tmp_path, monkeypat
     ran = []
 
     def run(cmd, check):
-        assert not (tmp_path / "audio.modal.ogg").is_symlink()
-        ran.append(cmd)
+        assert not Path(cmd[-1]).exists() and not Path(cmd[-1]).is_symlink()
+        ran.append(cmd[-1])
         Path(cmd[-1]).write_bytes(b"encoded")
 
     monkeypatch.setattr(transcribe.subprocess, "run", run)
     assert transcribe.modal_encode(wav, "opus") == (b"encoded", ".ogg")
-    assert len(ran) == 1
+    assert transcribe.modal_encode(wav, "opus") == (b"encoded", ".ogg")
+    assert len(set(ran)) == 2 and not any(Path(p).exists() for p in ran)
     assert elsewhere.read_bytes() == b"someone else's audio"
-    assert not (tmp_path / "audio.modal.ogg").exists()
 
 
 def test_a_cleanup_that_fails_does_not_mask_the_clipperror(tmp_path, monkeypatch):

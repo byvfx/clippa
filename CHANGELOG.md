@@ -15,12 +15,15 @@ Developing#releases.
 - 01-01: When ffmpeg fails in any stage, the log, the DM and the war room say so in one line
   ("ffmpeg couldn't cut s01.mp4 (exit 1)"), not a traceback with the whole command in it.
 - 01-01: A show's own `[youtube] min_lead_minutes` counts when slots are planned, so a video no longer gets
-  one its upload would call missed, and a slot it already had moves if the lead is now longer. A lead longer
-  than `upload_ahead_hours` still leaves time to upload (before, those videos never went up). A cast grab in the war room and a preview from the bot's `/item` use
-  the stream's settings too.
+  one its upload would call missed, and a slot it already had moves if the lead is now longer (and its
+  compilation's after it). `upload_ahead_hours` counts from the lead, so a long lead leaves as much time to upload
+  (before, those videos never went up), and the video missed soonest goes up first. A cast grab in the war
+  room and a preview from the bot's `/item` use the stream's settings too.
 - 01-01: A speaker you name while `clippa speakers` is matching voices keeps your name, in the transcript too.
 - 01-01: Without ffmpeg, matching songs stops with how to install it. Before, every song counted as unmatched, and
   `strip = "identified"` would have left them in.
+- 01-01: Two cuts, renders or joins of the same video at once no longer share a parts list, a filter graph or a
+  bleep list, and a compilation's chapters and music fixes are always those of the video they came with.
 - 01-01: A failed stage's reason in the DM and the war room no longer has this install's folders in it.
 
 ### 2026-12

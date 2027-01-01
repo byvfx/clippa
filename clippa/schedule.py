@@ -466,6 +466,9 @@ class Placed:
     def __contains__(self, key: str) -> bool:
         return key in self.entries
 
+    def unplace(self, key: str) -> None:
+        self.taken.remove(datetime.fromisoformat(self.entries.pop(key)["publish_at"]))
+
     def place(self, it: dict, when: datetime, source: str) -> None:
         when = when.replace(second=0, microsecond=0)
         self.taken.append(when)
@@ -643,14 +646,12 @@ def queues(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: Zone
 
 def upload_window(cfg: dict, scfg: dict, now: datetime) -> tuple[datetime, datetime]:
     """(missed up to, due up to) for a slot of a stream with config scfg: its own [youtube]
-    min_lead_minutes, and the channel's upload_ahead_hours. A lead as long as that leaves no time
-    the upload could run in, so the window reaches two upload runs past the lead at least."""
+    min_lead_minutes, and the channel's upload_ahead_hours before that. Counted from the lead, every
+    show has as long to upload in, a day's full cap (max_per_24h) included, however long its lead."""
     from .config import base
 
-    yc = base(cfg)["youtube"]
     missed = now + timedelta(minutes=scfg["youtube"]["min_lead_minutes"])
-    runs = timedelta(minutes=2 * max(60, yc["auto_upload_minutes"]))
-    return missed, max(now + timedelta(hours=yc["upload_ahead_hours"]), missed + runs)
+    return missed, missed + timedelta(hours=base(cfg)["youtube"]["upload_ahead_hours"])
 
 
 def soonest(it: dict, now: datetime, lead: timedelta) -> datetime:
@@ -679,13 +680,24 @@ def after_segments(p: Placed, items: list[dict], queue: dict[str, list[dict]],
     """Compilations go out only after every one of their segments has, except segments that
     won't go at all (over budget or stale): the compilation is where those get seen. Stale is
     stale already (queues() left it out), or still queued with no slot and going stale within
-    the slots looked at; one that may still get a slot on a later run is waited for."""
+    the slots looked at; one that may still get a slot on a later run is waited for. One that kept
+    its slot from the last plan gives it up when a segment has since moved past it or lost its own
+    (not when one is only held or pending: that was so when it got the slot, or is a decision)."""
     queued = {it["key"] for it in queue["segment"]}
     let_go = {it["key"] for it in items if it.get("over")} | {
         it["key"] for it in items
         if it["kind"] == "segment" and it.get("expires") and it["key"] not in p
         and ((now is not None and not current(it, now))
              or (it["key"] in queued and (horizon_end is None or it["expires"] <= horizon_end)))}
+    waiting = {it["key"] for it in items if it["kind"] == "segment" and not it.get("bad")} - let_go
+    kept = [it for it in items if it["kind"] == "compilation" and it["key"] in p
+            and p.entries[it["key"]]["source"] == "auto" and p.entries[it["key"]]["status"] != "uploaded"]
+    for it in reversed(kept):
+        when = datetime.fromisoformat(p.entries[it["key"]]["publish_at"])
+        if any(k in waiting if k not in p else datetime.fromisoformat(p.entries[k]["publish_at"]) >= when
+               for k in it["segment_keys"]):
+            p.unplace(it["key"])
+            queue["compilation"].insert(0, it)   # it had a slot: first in line for the next
     for it in list(queue["compilation"]):
         keys = it["segment_keys"]
         if any(k not in p and k not in let_go for k in keys):

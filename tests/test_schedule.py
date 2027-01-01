@@ -377,6 +377,25 @@ def test_an_earlier_slot_inside_a_longer_lead_is_given_up(sc, source, kept):
     assert "s/a" in p
 
 
+@pytest.mark.parametrize("source, lead_h, at", [
+    ("auto", 30, "Wed 14:00"),      # its segment moved to Tuesday 16:00, after it: the next one
+    ("auto", 1, "Mon 17:00"),       # nothing moved
+    ("pinned", 30, "Mon 17:00"),    # yours
+])
+def test_a_kept_compilation_moves_when_a_segment_moves_past_it(sc, source, lead_h, at):
+    sc = {**sc, "horizon_days": 5, "compilation_days": ["mon", "wed"]}
+
+    def was(key, kind, hour, source="auto"):
+        return {"key": key, "stream": "s", "kind": kind, "id": key, "title": "", "file": "", "source": source,
+                "publish_at": NOW.replace(hour=hour).isoformat(), "status": "scheduled"}
+    old = {"s/a": was("s/a", "segment", 11), "s/comp": was("s/comp", "compilation", 17, source)}
+    items = [item("s/a", lead=timedelta(hours=lead_h)),
+             item("s/comp", "compilation", segment_keys=["s/a"],
+                  override_text="2026-11-02 17:00" if source == "pinned" else "")]
+    _, _, when = plan(items, sc, old)
+    assert when["s/comp"] == at
+
+
 def test_number():
     assert schedule.number("6.5") == 6.5 and schedule.number(7) == 7.0
     assert schedule.number("") is None and schedule.number(None) is None and schedule.number("x") is None

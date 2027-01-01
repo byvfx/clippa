@@ -91,6 +91,53 @@ def test_the_join_lists_the_parts_and_the_sidecar_keeps_the_overrides(tmp_path, 
     assert side["part_music"] == [[], []]
 
 
+@pytest.mark.parametrize("change", ["row", "part"])
+def test_a_join_that_was_overtaken_puts_nothing_in_place(tmp_path, monkeypatch, defaults, change):
+    """Its video and sidecar go in together, under the sidecar's lock, and only if they're still current:
+    a newer join's were overwritten by the older one's chapters and music fixes."""
+    _, _, segs = setup(tmp_path, monkeypatch, None)
+    for s in segs:
+        jsonstate.write((tmp_path / "segments" / s["file"]).with_suffix(".json"), s)
+    comp = {"topic": "X", "segments": ["s1", "s2"], "file": "x.mp4", "title": "t", "description": "d"}
+    jsonstate.write(tmp_path / "segments.json", {"segments": segs, "compilations": [comp]})
+    out, locked = tmp_path / "compilations", []
+
+    def run(cmd, check):
+        Path(cmd[-1]).write_bytes(b"older")
+        (out / "x.mp4").write_bytes(b"newer")
+        jsonstate.write(out / "x.json", {"title": "newer"})
+        if change == "row":
+            jsonstate.write(tmp_path / "segments.json", {"segments": segs, "compilations": [{**comp, "title": "newer"}]})
+        else:
+            (tmp_path / "segments" / "s1_a.mp4").write_bytes(b"cut again")
+    monkeypatch.setattr(cut.subprocess, "run", run)
+    monkeypatch.setattr(cut, "media_format", lambda p: cut.Format("h264", "aac", 48000, 2))
+    monkeypatch.setattr(cut, "file_clock", lambda p: cut.Clock(0.0, 0.0, 0.0, 0.0))
+    by_id = {s["id"]: s for s in segs}
+    assert cut.join_compilation(tmp_path, defaults, comp, by_id) is False
+    assert (out / "x.mp4").read_bytes() == b"newer" and jsonstate.load(out / "x.json") == {"title": "newer"}
+    assert not [p for p in out.iterdir() if atomic.is_temp(p.name)]
+    monkeypatch.setattr(cut.subprocess, "run", lambda cmd, check: Path(cmd[-1]).write_bytes(b"joined"))
+    real = cut.write_sidecar
+    monkeypatch.setattr(cut, "write_sidecar", lambda p, d: locked.append(
+        ((out / "x.json.lock").exists(), p.read_bytes())) or real(p, d))
+    assert cut.join_compilation(tmp_path, defaults, cut.compilation_row(tmp_path, "x.mp4"), by_id)
+    assert locked == [(True, b"joined")]
+
+
+def test_a_part_another_cut_is_writing_stays(tmp_path, monkeypatch):
+    _, _, segs = setup(tmp_path, monkeypatch, None)
+    out = tmp_path / "compilations"
+    parts = out / cut.PARTS_DIR
+    parts.mkdir()
+    live = atomic.beside(parts / "x.s1.mp4", ".mp4")
+    for p in (live, parts / "x.s9.mp4"):
+        p.write_bytes(b"x")
+    cut.override_parts(tmp_path, {}, {"topic": "X", "segments": ["s1", "s2"], "file": "x.mp4"}, segs,
+                       tmp_path / "segments", out)
+    assert live.exists() and not (parts / "x.s9.mp4").exists()   # an override that's gone
+
+
 def test_a_part_records_its_fixes_from_its_keyframe_as_a_segment_does(tmp_path, monkeypatch):
     """The Music list places a fix by the file's start (cut_start_s), the keyframe before a."""
     asked = []

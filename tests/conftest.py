@@ -25,20 +25,31 @@ CACHES = {".git", ".venv", ".pytest_cache", ".ruff_cache", "__pycache__"}
 _WRITES: list[str] | None = None   # this test's writes in the checkout; None between tests
 # which arguments of an event are paths it changes, each with the one that holds its folder's descriptor
 CHANGES = {"os.mkdir": ((0, 2),), "os.remove": ((0, 1),), "os.rmdir": ((0, 1),), "os.rename": ((0, 2), (1, 3)),
-           "shutil.rmtree": ((0, 1),)}   # rmtree before it starts: what is in it goes before the folder does
+           "shutil.rmtree": ((0, 1),),   # before it starts: what is in it goes before the folder does
+           "os.link": ((1, 3),), "os.symlink": ((1, 2),), "_winapi.CreateJunction": ((1, None),)}
 _ALLOWED = ""                      # pytest's own temp folder, wherever --basetemp puts it
 
 
-def in_checkout(path) -> bool:
-    """Whether a write to `path` would land in the checkout (its caches don't count)."""
+def in_checkout(path, contents: bool = True) -> bool:
+    """Whether a write to `path` would land in the checkout (its caches don't count), also through a
+    link. contents: what is written is the file itself, so a link at `path` is followed; moving,
+    removing or making one changes the name, so only its folder is."""
     try:
         full = os.path.abspath(os.fsdecode(path))
     except TypeError:   # an open file's number
         return False
-    root = os.path.normcase(str(ROOT)) + os.sep
-    if not os.path.normcase(full).startswith(root) or (_ALLOWED and os.path.normcase(full).startswith(_ALLOWED)):
+    real = (os.path.realpath(full) if contents else
+            os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full)))
+    return _inside(full) or _inside(real)
+
+
+def _inside(full: str) -> bool:
+    root, low = os.path.normcase(str(ROOT)), os.path.normcase(full)
+    if low == root:
+        return True
+    if not low.startswith(root + os.sep) or (_ALLOWED and low.startswith(_ALLOWED)):
         return False
-    return not CACHES & set(Path(full[len(root):]).parts)
+    return not CACHES & set(Path(full[len(root) + 1:]).parts)
 
 
 def _in_folder(path, fd):
@@ -76,9 +87,10 @@ def _watch(event: str, args: tuple) -> None:
     elif event == "sqlite3.connect":
         paths = [_database(args[0])]
     else:
-        paths = [_in_folder(args[i], args[fd] if fd < len(args) else -1) for i, fd in CHANGES.get(event, ())]
+        paths = [_in_folder(args[i], args[fd] if fd is not None and fd < len(args) else -1)
+                 for i, fd in CHANGES.get(event, ())]
     for path in paths:
-        if path is not None and in_checkout(path):
+        if path is not None and in_checkout(path, contents=event not in CHANGES):
             _WRITES.append(f"{event} {path}")
             raise PermissionError(f"a test may not write in the checkout: {path} (use tmp_path)")
 

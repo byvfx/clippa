@@ -37,7 +37,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import jsonstate, stages
+from . import atomic, jsonstate, stages
 from .config import base, for_stream, show_args, show_of_channel
 from .errors import KEY_REJECTED, OUT_OF_CREDITS, ClipperError
 from .llm import keys_fingerprint
@@ -62,7 +62,8 @@ def setup_logging() -> None:
 
 
 def cut_videos(stream_dir: Path, subs=("segments", "clips", "compilations")) -> list[Path]:
-    return [v for sub in subs for v in (stream_dir / sub).glob("*.mp4")]
+    return [v for sub in subs for v in (stream_dir / sub).glob("*.mp4")
+            if not atomic.is_temp(v.name)]
 
 
 def write_json(path: Path, data: dict) -> None:

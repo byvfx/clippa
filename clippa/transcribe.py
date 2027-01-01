@@ -418,8 +418,8 @@ MODAL_MULTIPART = 1024**3   # Modal's client uploads this and more in parts (mod
 def modal_encode(wav: Path, fmt: str) -> tuple[bytes, str]:
     """The wav encoded for the Modal upload ([transcribe] modal_audio): its bytes and suffix."""
     suffix, codec = MODAL_CODECS[fmt]
-    enc = wav.with_name(f"audio.modal{suffix}")
-    _drop_link(enc, wav.parent.name)  # a link the encode would follow and truncate what it names
+    enc = atomic.beside(wav, suffix)   # its own: nothing is there yet, no link to follow either
+    atomic.sweep(wav)
     try:
         # -protocol_whitelist file: a cached audio.wav (or one beside no source) never went
         # through extract_audio's decode, so a playlist under that name must not send ffmpeg to a
@@ -428,10 +428,7 @@ def modal_encode(wav: Path, fmt: str) -> tuple[bytes, str]:
                    "-i", str(wav), *codec, str(enc)], f"encode {wav.parent.name}'s audio for Modal")
         return enc.read_bytes(), suffix
     finally:  # never leave a GB of audio beside the stream, a failed encode included
-        try:  # best effort: the error that brought us here is the one to report
-            enc.unlink(missing_ok=True)
-        except OSError:
-            pass
+        atomic.drop(enc)
 
 
 def too_big_for_flac(tc: dict, fmt: str, size: int) -> bool:

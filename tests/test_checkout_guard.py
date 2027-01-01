@@ -65,6 +65,35 @@ def test_a_folder_of_the_checkout_is_not_emptied_first(caught):
     assert caught[0].startswith("shutil.rmtree")
 
 
+def test_the_checkout_itself_is_in_it(caught, tmp_path):
+    with pytest.raises(PermissionError, match="use tmp_path"):
+        sys.audit("shutil.rmtree", str(conftest.ROOT), None)   # not rmtree: this is the real one
+    with pytest.raises(PermissionError, match="use tmp_path"):
+        sys.audit("os.rename", str(conftest.ROOT), str(tmp_path / "gone"), -1, -1)
+    assert len(caught) == 2
+
+
+@pytest.mark.parametrize("make", [os.link, os.symlink])
+def test_a_link_made_in_the_checkout_is_stopped(caught, tmp_path, make):
+    (tmp_path / "a").write_text("x")
+    with pytest.raises(PermissionError, match="use tmp_path"):
+        make(tmp_path / "a", conftest.ROOT / "left-by-a-test")
+    assert len(caught) == 1
+
+
+def test_a_write_through_a_link_into_the_checkout_is_stopped(caught, tmp_path, request):
+    link = tmp_path / "repo"
+    maker = "junction_or_skip" if os.name == "nt" else "link_or_skip"
+    request.getfixturevalue(maker)(conftest.ROOT, link, directory=True)
+    for change in (lambda: (link / "left-by-a-test").write_text("x"), lambda: (link / "no-such-file").unlink(),
+                   lambda: os.replace(link / "no-such-file", tmp_path / "b")):
+        with pytest.raises(PermissionError, match="use tmp_path"):
+            change()
+    assert len(caught) == 3
+    link.rmdir() if os.name == "nt" else link.unlink()   # the link is the test's own
+    assert len(caught) == 3 and (conftest.ROOT / "pyproject.toml").exists()
+
+
 @pytest.mark.parametrize("query, stopped", [("", True), ("?mode=rwc", True), ("?mode=rw", True),
                                             ("?mode=ro", False), ("?mode=memory", False), ("?immutable=1", False)])
 def test_a_sqlite_address_is_stopped_unless_it_only_reads(caught, query, stopped):

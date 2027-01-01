@@ -232,6 +232,22 @@ def test_an_unreadable_stretch_is_left_unmatched_and_a_dry_run_reads_nothing(lib
     assert not (lib["paths"]["music_refs"] / f"{ref['id']}.fp{fp.VERSION}.npy").exists()   # the dry run made none
 
 
+def test_learning_stops_without_ffmpeg(lib, monkeypatch):
+    """Each claim was skipped with the same message, and the command ended well."""
+    write_wav(lib["paths"]["streams"] / "kick-1" / "segments" / "s01.wav", song(1, 30))
+    jsonstate.write(lib["paths"]["schedule"], {"entries": [
+        {"video_id": "VID", "key": "kick-1/s01", "stream": "kick-1", "file": "kick-1/segments/s01.wav"}]})
+    lib["paths"]["claims"].mkdir()
+    jsonstate.write(lib["paths"]["claims"] / "claims.json", {"videos": {
+        "VID": {"key": "kick-1/s01", "claims": [claim("Song", 0, 20)]}}})
+
+    def run(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+    monkeypatch.setattr(media.subprocess, "run", run)
+    with pytest.raises(media.ToolMissing, match="ffmpeg not found"):
+        songs.learn(lib)
+
+
 def test_without_ffmpeg_no_song_is_called_unmatched(lib, tmp_path, monkeypatch):
     """Every stretch fails then, and with strip = "identified" the claimed songs would go out."""
     sdir = lib["paths"]["streams"] / "kick-3"

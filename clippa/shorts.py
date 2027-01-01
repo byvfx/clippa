@@ -679,7 +679,7 @@ def render(src_cut: Path, dst: Path, parts: list[tuple], ass: Path | None, dur: 
         f":measured_LRA={loud['input_lra']}:measured_thresh={loud['input_thresh']}"
         f":offset={loud['target_offset']}:linear=true,aresample=48000,"
         f"afade=t=in:d={sc['fade_in_s']},afade=t=out:st={max(0.0, dur - fo):.3f}:d={fo:.3f}[aout]")
-    script = dst.with_name(dst.stem + ".graph.txt")
+    script = atomic.beside(dst, ".txt")
     script.write_text(";\n".join(graph), encoding="utf-8")
     try:
         with atomic.replacing(dst, ".mp4") as tmp:
@@ -689,7 +689,7 @@ def render(src_cut: Path, dst: Path, parts: list[tuple], ass: Path | None, dur: 
                        "-t", f"{dur:.3f}", *encode_args(codec, sc["crf"]),
                        "-movflags", "+faststart", str(tmp)], f"render {dst.name}")
     finally:
-        script.unlink(missing_ok=True)
+        atomic.drop(script)
     return {"input_lufs": float(loud["input_i"]), "lufs": sc["lufs"]}
 
 
@@ -784,7 +784,7 @@ def save_short(stream_dir: Path, state_path: Path, dst: Path, side: dict, clip_v
     earlier title go."""
     key = side["key"]
     for old in dst.parent.glob(f"{key}_*.mp4"):  # a retitled pick leaves its old file
-        if old != dst:
+        if old != dst and not atomic.is_temp(old.name):   # one another render is writing
             old.unlink(missing_ok=True)
             old.with_suffix(".json").unlink(missing_ok=True)
             old.with_suffix(".jpg").unlink(missing_ok=True)
@@ -927,7 +927,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
                               {**{k: cfg["edit"][k] for k in tighten.KEYS}, "min_s": sc["min_s"],
                                "fps": sc["fps"], "bleep_pad": audio_bleeper.pad if audio_bleeper.on else 0.0}
                               if cut_tight else None, fixed)
-        clips = sorted((stream_dir / "clips").glob(f"{i:02d}_{p['id']}_*.mp4"))
+        clips = sorted(c for c in (stream_dir / "clips").glob(f"{i:02d}_{p['id']}_*.mp4") if not atomic.is_temp(c.name))
         clip_video = clips[0] if clips else dst
         outside_s = outside_voice_s(words, a, b, cfg["meta"]["cast"])
         wsig = words_signature(words, a, b, bleeper, audio_bleeper)

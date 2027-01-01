@@ -5,6 +5,9 @@ run killed mid-write leaves nothing the next run takes as done.
     with atomic.replacing(dst, ".mp4") as tmp:
         media.run(["ffmpeg", ..., str(tmp)])
 
+A helper file a tool reads for the length of one run (ffmpeg's list of parts, a filter graph) has a
+name of its own too: beside(dst, ".txt"), and drop() in a `finally`.
+
 Every temp name is made here (tests/test_atomic.py fails on one made by hand): a fixed
 `<name>.tmp.mp4` is shared by two processes writing the same file, and one truncates or moves away
 what the other is writing. That was found and fixed one place at a time ten times over (#117, #248,
@@ -61,19 +64,20 @@ def replacing(dst: Path, ext: str = "") -> Iterator[Path]:
     """Write the path this gives; it becomes dst when the block ends (by return or break too).
     Raise to leave dst as it was: the temp is removed. Also removes what a run killed over a day
     ago left of dst."""
-    _sweep(dst)
+    sweep(dst)
     tmp = beside(dst, ext)
     try:
         yield tmp
         replace(tmp, dst)
+        drop(tmp)   # still there on Linux when it was a hard link to what dst already was
     except BaseException:
         drop(tmp)
         raise
 
 
-def _sweep(dst: Path) -> None:
-    """A killed encode leaves its temp, gigabytes of it for a compilation. Its age is in its name:
-    a hard link's file time is the original's."""
+def sweep(dst: Path) -> None:
+    """Remove what a run killed over a day ago left of dst: a killed encode leaves its temp, gigabytes
+    of it for a compilation. Its age is in its name: a hard link's file time is the original's."""
     try:
         found = [p for p in dst.parent.iterdir() if p.name.startswith(f"{dst.name}.")]
     except OSError:

@@ -188,6 +188,8 @@ def learn(cfg: dict, dry_run: bool = False) -> dict:
                           label=c.get("label", ""), origin="claim",
                           source={"claim": cid, "video_id": vid, "key": rec.get("key"), "file": f,
                                   "start": c["start"], "dur": c["dur"]})
+            except media.ToolMissing:   # no ffmpeg: not this claim's fault, and the next would fail too
+                raise
             except ClipperError as e:
                 res["skipped"].append((vid, c, str(e)))
                 continue

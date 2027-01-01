@@ -768,22 +768,23 @@ def upload_due(cfg: dict, sched: dict, sched_path: Path, dry_run: bool, limit: i
     yc, paths = base(cfg)["youtube"], cfg["paths"]   # one channel: its caps are every show's
     tz = ZoneInfo(sched["timezone"])
     now = datetime.now(UTC)
-    due, missed = [], []
+    due, missed, last_call = [], [], {}
     for e in sched["entries"]:
         if e.get("status") != "scheduled":
             continue
         when = datetime.fromisoformat(e["publish_at"])
         scfg = for_stream(cfg, paths["streams"] / e["stream"])  # the show's lead, as upload_one
         late, horizon = schedule.upload_window(cfg, scfg, now)
+        last_call[e["key"]] = when - (late - now)   # when it's missed: its slot less its show's lead
         if e.get("source") == "asap":  # a pre-show: published as soon as it's uploaded
             due.append(e)
         elif when <= late:
             missed.append(e)
         elif when <= horizon:
             due.append(e)
-    # Pre-shows first, then by slot; at most max_per_run, and never past max_per_24h
+    # Pre-shows first, then the one missed soonest; at most max_per_run, and never past max_per_24h
     # counting everything uploaded in the last 24 h (YouTube's daily cap is per channel).
-    due.sort(key=lambda e: (e.get("source") != "asap", e["publish_at"]))
+    due.sort(key=lambda e: (e.get("source") != "asap", last_call[e["key"]]))
     # One whose file is missing goes after those that can go up: it still gets its error noted
     # when there's room, but never takes a ready one's place (with max_per_run 1 it blocked all).
     due.sort(key=lambda e: not schedule.video(for_stream(cfg, paths["streams"] / e["stream"]), e).exists())

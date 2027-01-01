@@ -478,7 +478,7 @@ def concat_previews(parts: list[Path], dst: Path, src: Path | None = None,
     if not again and dst.exists() and all(dst.stat().st_mtime >= p.stat().st_mtime
                             for p in [*parts, *([src] if src else [])]):
         return dst
-    listing = dst.with_suffix(".txt")
+    listing = atomic.beside(dst, ".txt")
     listing.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in parts),
                        encoding="utf-8")
     try:
@@ -487,7 +487,7 @@ def concat_previews(parts: list[Path], dst: Path, src: Path | None = None,
                        "-safe", "0", "-protocol_whitelist", "file", "-i", str(listing), "-c", "copy",
                        "-movflags", "+faststart", str(tmp)], f"join the preview {dst.name}")
     finally:
-        listing.unlink(missing_ok=True)
+        atomic.drop(listing)
     return dst
 
 
