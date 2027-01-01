@@ -368,7 +368,6 @@ def test_a_lowres_copy_of_a_cut_replaced_meanwhile_is_dropped(tmp_path, monkeypa
     """#33"""
     src = tmp_path / "c1.mp4"
     src.write_bytes(b"v")
-    monkeypatch.setattr(lowres, "drop_output_link", lambda *a: None)
     bump = [True]
 
     def ffmpeg(cmd, **kw):

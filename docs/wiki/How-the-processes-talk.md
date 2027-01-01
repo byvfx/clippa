@@ -27,6 +27,9 @@ Every shared JSON file (`schedule.json`, `review.json`, `review_state.json`, `ru
 and `os.replace`, so a reader sees the old file or the new one. Readers use `jsonstate.load`
 or `jsonstate.read`, which retry a file another process is replacing (Windows and the NAS share
 refuse the open for a moment); a raw `json.loads(path.read_text())` fails a test.
+Every other file a stage makes (a cut, a preview, a chat log) goes the same way, through
+`atomic.replacing` (`clippa/atomic.py`): a temp name no other process shares, moved into place when
+it is whole. One made by hand fails a test too.
 
 A change happens under `<file>.lock`, a file created exclusively beside the state file with
 the holder's name inside (host, pid, time, a uuid). A writer waits up to **60 s** for it. Nothing

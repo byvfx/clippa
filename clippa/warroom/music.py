@@ -7,9 +7,8 @@ from __future__ import annotations
 import math
 import re
 import subprocess
-import uuid
 
-from .. import actions, jsonstate, music, music_tile
+from .. import actions, atomic, jsonstate, music, music_tile
 from ..config import stream_dir
 from ..errors import ClipperError
 from .data import media_url, row_json
@@ -130,15 +129,13 @@ def music_original(cfg: dict, stream: str, sid: str, at: str = "") -> dict:
 
         src = source_file(sdir)   # a pruned source says so
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(f"{out.stem}.{uuid.uuid4().hex[:8]}.tmp.m4a")   # two plays at once
         try:
-            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}",
-                            "-protocol_whitelist", "file", "-i", str(src), "-vn", *GAPS, "-t", f"{dur:.3f}",
-                            "-ac", "2", "-c:a", "aac", "-b:a", "128k", str(tmp)],
-                           check=True, capture_output=True, timeout=120)
+            with atomic.replacing(out, ".m4a") as tmp:
+                subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}",
+                                "-protocol_whitelist", "file", "-i", str(src), "-vn", *GAPS, "-t", f"{dur:.3f}",
+                                "-ac", "2", "-c:a", "aac", "-b:a", "128k", str(tmp)],
+                               check=True, capture_output=True, timeout=120)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-            tmp.unlink(missing_ok=True)
             raise ClipperError(f"couldn't read {sid} from {src.name}: "
                                f"{(getattr(e, 'stderr', b'') or b'').decode(errors='replace').strip()[-200:]}") from None
-        tmp.replace(out)
     return {"url": media_url(sdir, out), "start_s": a}

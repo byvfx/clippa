@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import jsonstate, timeline, transcribe
+from . import atomic, jsonstate, timeline, transcribe
 from .errors import ClipperError
 from .media import link_or_raise
 
@@ -566,10 +566,9 @@ def fetch_chat(stream_dir: Path, meta: dict, cfg: dict, chunk_s: int = CHAT_CHUN
             msgs = [json.loads(line) for line in part.read_text(encoding="utf-8").splitlines()]
         else:
             msgs = _page_chunk(meta["channel_id"], c[0], c[1], ua, limiter)
-            tmp = part.with_name(f"{part.name}.{os.getpid()}.tmp")   # two fetches at once: each its own
-            tmp.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in msgs),
-                           encoding="utf-8")
-            tmp.replace(part)
+            with atomic.replacing(part) as tmp:
+                tmp.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in msgs),
+                               encoding="utf-8")
         with lock:
             done += 1
             print(f"chat chunk {done}/{len(chunks)}: {len(msgs)} msgs "
@@ -582,11 +581,9 @@ def fetch_chat(stream_dir: Path, meta: dict, cfg: dict, chunk_s: int = CHAT_CHUN
             for m in msgs:
                 seen[m["id"]] = m
     rows = sorted(seen.values(), key=lambda m: (m["ts"], m["id"]))
-    tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
+    with atomic.replacing(out) as tmp, open(tmp, "w", encoding="utf-8") as f:
         for m in rows:
             m["t"] = round(m["ts"] - t0, 3)
             f.write(json.dumps(m, ensure_ascii=False) + "\n")
-    tmp.replace(out)
     print(f"{len(rows)} chat messages -> {out}")
     return out

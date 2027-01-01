@@ -25,6 +25,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from . import atomic
+
 STALE_S = 120  # a lock older than this was left by a killed process
 WAIT_S = 60
 
@@ -68,22 +70,18 @@ def load(path: Path) -> Any:
 
 
 def write(path: Path, data: Any, indent: int | None = 2) -> None:
-    """Write JSON via a temp file beside it and os.replace."""
+    """Write JSON via a temp file beside it (clippa/atomic.py)."""
     write_text(path, json.dumps(data, indent=indent, ensure_ascii=False))
 
 
 def write_text(path: Path, text: str) -> None:
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    for attempt in range(10):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:  # a reader has it open (Windows, the NAS share)
-            if attempt == 9:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(0.2 * (attempt + 1))
+    tmp = atomic.beside(path)   # not replacing(): checkup --fix sweeps these, not every heartbeat
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        atomic.replace(tmp, path)
+    except BaseException:
+        atomic.drop(tmp)
+        raise
 
 
 def _local(lock_path: Path) -> list:

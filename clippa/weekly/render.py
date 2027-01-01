@@ -13,6 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+from .. import atomic
 from ..draw import first_font
 from ..errors import ClipperError
 from . import style as weekly_style
@@ -792,7 +793,7 @@ class Renderer:
                     img = img.resize((1080, 1080), Image.LANCZOS)
                     (self.here / "youtube").mkdir(exist_ok=True)
                 dst = self.here / ("youtube" if square else "") / f"{name}.jpg"
-                tmp = dst.with_name(dst.name + ".tmp")
+                tmp = atomic.beside(dst)
                 img.save(tmp, "JPEG", quality=92)
                 done.append((tmp, dst))
         except BaseException:
@@ -801,7 +802,7 @@ class Renderer:
             raise
         out = []
         for tmp, dst in done:
-            tmp.replace(dst)
+            atomic.replace(tmp, dst)
             out.append(dst)
             print(f"  {dst.name}")
         return out

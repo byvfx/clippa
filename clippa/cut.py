@@ -33,10 +33,10 @@ from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
-from . import audioedit, jsonstate, music, wiki
+from . import atomic, audioedit, jsonstate, music, wiki
 from .config import for_stream, show_args
 from .errors import ClipperError
-from .media import drop_output_link, source_file
+from .media import source_file
 from .segments import slug
 from .states import numbered_picks
 from .timefmt import hms
@@ -148,7 +148,6 @@ def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: 
     copy_audio_args. Returns the number of bleeped spans."""
     seek = start if keyframe is None else keyframe + 0.005
     trim = [] if keyframe is None else ["-ss", f"{start - seek:.3f}"]
-    tmp = dst.with_name(dst.stem + ".tmp.mp4")
     maps, spans, stems = ["-map", "0:v:0", "-map", "0:a:0"], [], []
     script = dst.with_name(dst.stem + ".audio.txt")
     edits, tone = [], None
@@ -174,19 +173,18 @@ def ffmpeg_cut(src: Path, dst: Path, start: float, end: float, codec: str, crf: 
         maps[maps.index("0:v:0")] = f"{1 + stems.count('-i')}:v:0"
         if "-filter_complex" not in maps:
             codecs += ["-copypriorss:a", "0"]   # copied audio: nothing from before `start` either
-    drop_output_link(tmp, src.parent.name)
     try:
-        subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *(["-ss", f"{seek:.3f}"] if seek else []),
-             "-protocol_whitelist", "file", "-i", str(src), *stems, *video, *trim, "-t", f"{end - start:.3f}", *maps,
-             *codecs, "-avoid_negative_ts", "make_zero",
-             "-movflags", "+faststart", str(tmp)],
-            check=True,
-        )
+        with atomic.replacing(dst, ".mp4") as tmp:
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *(["-ss", f"{seek:.3f}"] if seek else []),
+                 "-protocol_whitelist", "file", "-i", str(src), *stems, *video, *trim, "-t", f"{end - start:.3f}",
+                 *maps, *codecs, "-avoid_negative_ts", "make_zero",
+                 "-movflags", "+faststart", str(tmp)],
+                check=True,
+            )
     finally:
         script.unlink(missing_ok=True)
         script.with_suffix(".cmd").unlink(missing_ok=True)
-    tmp.replace(dst)
     return len(spans)
 
 
@@ -485,19 +483,20 @@ def join_compilation(stream_dir: Path, cfg: dict, comp: dict, by_id: dict[str, d
     for listing, text in zip(listings, lists):
         listing.write_text(text, encoding="utf-8")
     dst = out_dir / comp["file"]   # <slug>.mp4, or <slug>-2.mp4 (segments.py)
-    part = dst.with_name(dst.name + ".part")  # B15: a crashed join leaves no half .mp4 behind
-    drop_output_link(part, stream_dir.name)
+    part = atomic.beside(dst, ".mp4")  # B15: a crashed join leaves no half .mp4 behind
     inputs = [a for listing in listings for a in ("-f", "concat", "-safe", "0", "-protocol_whitelist", "file",
                                                   "-i", str(listing))]
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
-                    "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
-                    "-movflags", "+faststart", "-f", "mp4", str(part)], check=True)
-    for listing in listings:
-        listing.unlink()
-    if file_marks(before) != before:
-        part.unlink()
-        return False
-    part.replace(dst)
+    try:
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+                        "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+                        "-movflags", "+faststart", "-f", "mp4", str(part)], check=True)
+        for listing in listings:
+            listing.unlink()
+        if file_marks(before) != before:
+            return False
+        atomic.replace(part, dst)
+    finally:
+        atomic.drop(part)
     chapter_text = "\n".join(f"{hms(c['start_s'])} {c['title']}" for c in chapters)
     write_sidecar(dst, {**comp, "duration_s": round(t, 1), "chapters": chapters,
                         "parts": part_offsets(spans),

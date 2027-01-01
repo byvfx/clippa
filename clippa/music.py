@@ -32,7 +32,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import jsonstate, wiki
+from . import atomic, jsonstate, wiki
 from .errors import ClipperError
 from .timefmt import clock, length, now_iso
 
@@ -604,9 +604,8 @@ def split_spans(src: Path, spans: list[dict], sdir: Path, mc: dict, runs_log: Pa
 
 
 def _write_bytes(path: Path, data: bytes) -> None:
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    with atomic.replacing(path) as tmp:
+        tmp.write_bytes(data)
 
 
 def _encode_span(src: Path, start: float, dur: float, sr: int, channels: int, fmt: str) -> bytes:

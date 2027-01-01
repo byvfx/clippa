@@ -14,13 +14,11 @@ from __future__ import annotations
 import gzip
 import json
 import math
-import os
-import secrets
 import zlib
 from datetime import datetime
 from pathlib import Path
 
-from . import jsonstate
+from . import atomic, jsonstate
 from .errors import ClipperError
 from .timefmt import age_s
 
@@ -195,12 +193,10 @@ def _add(stream_dir: Path, path: Path, meta: dict, msgs: list[dict]) -> Path:
             print(f"{sid}: that chat is in already")
             return out
         raise ClipperError(f"{sid}: has a chat already; remove {sid}/chat.jsonl to put {path.name} in its place")
-    tmp = out.with_name(f"chat.{os.getpid()}-{secrets.token_hex(3)}.tmp")  # each fetch its own
     try:
-        tmp.write_text(body, encoding="utf-8")
-        tmp.replace(out)
+        with atomic.replacing(out) as tmp:
+            tmp.write_text(body, encoding="utf-8")
     except OSError as e:
-        tmp.unlink(missing_ok=True)
         raise ClipperError(f"{sid}: couldn't write chat.jsonl ({e.strerror or e})") from None
     left = len(msgs) - len(rows)
     print(f"{sid}: {len(rows)} chat messages from {path.name}"

@@ -47,7 +47,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from . import jsonstate, kick, media, ytdl
+from . import atomic, jsonstate, kick, media, ytdl
 from .archive import item_dir, load_catalog, subject_dir
 from .errors import ClipperError
 from .story import PLATFORMS
@@ -241,7 +241,7 @@ def plan(cfg: dict, slug: str, force: bool = False, claude=None) -> dict:
             "planned_at": datetime.now(UTC).isoformat(timespec="seconds"), "usd": round(claude.cost, 4)}
     sdir.mkdir(parents=True, exist_ok=True)
     if (sdir / "story.json").exists():
-        (sdir / "story.json").replace(sdir / f"story.{datetime.now():%Y%m%d-%H%M%S}.json")
+        atomic.replace(sdir / "story.json", sdir / f"story.{datetime.now():%Y%m%d-%H%M%S}.json")
     jsonstate.write(sdir / "story.json", data)
     write_meta(sdir, shc, key, data)
     print_plan(data)
@@ -384,7 +384,7 @@ def fetch(cfg: dict, p: dict, dst: Path) -> str:
     res, _ = ytdl.run_retrying(cfg, *args, url, retry_on=retry)
     if res.returncode or not tmp.exists():
         raise ClipperError(f"{p['id']} yt-dlp: {ytdl.last_error(res)}")
-    tmp.replace(dst)
+    atomic.replace(tmp, dst)
     return seen.read_text(encoding="utf-8").strip() if seen.exists() else ""
 
 
@@ -624,18 +624,16 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
                 pdir = part_dir(cfg, p)
                 # rendered beside it and moved into place whole: a failed encode leaves no
                 # partial part that the next cut would take as rendered (#9)
-                tmp = dst.with_name(dst.stem + ".rendering.mp4")
-                if p["ours"]:  # our own stream: its source video on the share, read from start
-                    bleeps[dst.name] = clip(cfg, pdir, p, media.source_file(pdir), fonts,
-                                            bug, bleeper, tmp, label="", seek=True)
-                else:
-                    bleeps[dst.name] = clip(cfg, pdir, p, src, fonts, bug, bleeper, tmp, label="")
-                tmp.replace(dst)
+                with atomic.replacing(dst, ".mp4") as tmp:
+                    if p["ours"]:  # our own stream: its source video on the share, read from start
+                        bleeps[dst.name] = clip(cfg, pdir, p, media.source_file(pdir), fonts,
+                                                bug, bleeper, tmp, label="", seek=True)
+                    else:
+                        bleeps[dst.name] = clip(cfg, pdir, p, src, fonts, bug, bleeper, tmp, label="")
                 jsonstate.write(work / "bleeps.json", bleeps)
             rendered.append(dst)
-        joined = work / f"{final.stem}.joining.mp4"   # #9: the old video stays until the new one is whole
-        join(rendered, work / "concat.txt", joined)
-        joined.replace(final)
+        with atomic.replacing(final, ".mp4") as joined:   # #9: the old video stays until the new one is whole
+            join(rendered, work / "concat.txt", joined)
         sig = signature(data, used, seq, nc, timing, lufs)   # with the channels yt-dlp filled in, so the next cut matches
     # where each piece starts in the video, from the rendered pieces' own lengths; a chapter
     # starts at each card, and at each part not set up by a card of its own
@@ -897,7 +895,7 @@ def apply_trim(cfg: dict, sdir: Path, data: dict) -> None:
     story again, without the review steps (the retake sends it for review)."""
     old = sdir / "story.json"
     if old.exists():
-        old.replace(sdir / f"story.{datetime.now(UTC):%Y%m%d-%H%M%S}.json")
+        atomic.replace(old, sdir / f"story.{datetime.now(UTC):%Y%m%d-%H%M%S}.json")
     jsonstate.write(sdir / "story.json", data)
     cut(cfg, sdir.name.removeprefix(PREFIX), review=False)
 

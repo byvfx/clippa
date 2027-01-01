@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import wiki
+from . import atomic, wiki
 from .errors import ClipperError
 
 
@@ -131,7 +131,7 @@ def source_file(stream_dir: Path) -> Path:
     """The stream's source.* video, skipping downloads still in progress (a source.ts beside
     its source.ts.ytdl is one) and a Kick download's skip tally (source.ts.skipped)."""
     for p in sorted(stream_dir.glob("source.*")):
-        if (p.suffix not in (".part", ".ytdl", ".skipped") and "Frag" not in p.name
+        if (not atomic.is_temp(p.name) and p.suffix not in (".part", ".ytdl", ".skipped") and "Frag" not in p.name
                 and not p.with_name(p.name + ".ytdl").exists()):
             return p
     from .streams import pruned_note

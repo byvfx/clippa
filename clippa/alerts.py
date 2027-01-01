@@ -39,7 +39,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from . import config, jsonstate
+from . import atomic, config, jsonstate
 from .errors import ClipperError
 
 log = logging.getLogger("clippa.alerts")
@@ -68,9 +68,8 @@ def send(cfg: dict, kind: str, text: str, key: str = "", title: str = "", short:
               **({"tone": tone} if tone else {})}
         # Sorts by time (then order within this process); unique across machines.
         name = f"{time.time_ns()}-{os.getpid()}-{next(_SEQ):06d}-{os.urandom(2).hex()}.json"
-        tmp = d / f"{name}.tmp"  # whole files only: other machines read this folder
-        tmp.write_text(json.dumps(ev, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(d / name)
+        with atomic.replacing(d / name) as tmp:  # whole files only: other machines read this folder
+            tmp.write_text(json.dumps(ev, ensure_ascii=False), encoding="utf-8")
         return True
     except OSError as e:
         log.warning("notification not queued (%s): %s", e, text)

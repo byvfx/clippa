@@ -1,0 +1,161 @@
+"""One way to put a finished file in place (clippa/atomic.py), and the scan that keeps it the
+only one."""
+import ast
+import os
+import re
+import time
+
+import pytest
+from conftest import ROOT
+
+from clippa import atomic, media
+
+# (module, function) that places a file by hand -> how many places. Each was there before the
+# scan and has a name of its own or a lock. The counts only go down: a new one uses
+# atomic.replacing, or atomic.replace for a file that is whole already.
+BEFORE = {
+    ("archive.py", "transcribe_item"): 1,
+    ("archive.py", "put_in_place"): 1,
+    ("backup.py", "_write"): 2,
+    ("kick.py", "put_in_place"): 1,
+    ("local.py", "_place"): 3,
+    ("modal_music.py", "fetch_models"): 2,
+    ("record/finalize.py", "join"): 3,
+    ("record/finalize.py", "write_chat"): 3,
+    ("timeline.py", "remux_verified"): 1,
+    ("weekly/__init__.py", "run"): 1,
+}
+TEMP = re.compile(r"\.(tmp|part)(\.|$)")
+
+
+def _text(node: ast.AST) -> str:
+    """The literal text in an expression, an f-string's pieces included."""
+    return " ".join(n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str))
+
+
+def by_hand(source: str) -> list[tuple[str, int]]:
+    """(function, line) of every file moved into place by hand, `os.replace(a, b)`, `os.rename`,
+    `a.rename(b)` or `a.replace(b)` (str.replace takes two arguments, datetime's takes keywords),
+    and every `.tmp` or `.part` name built for one (with_name, with_suffix, `folder / name`)."""
+    found: list[tuple[str, int]] = []
+
+    def visit(node: ast.AST, fn: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn = node.name
+        if isinstance(node, ast.Attribute) and ast.unparse(node) in ("os.replace", "os.rename"):
+            found.append((fn, node.lineno))   # called, or handed on to be called
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            f = node.func
+            owner = f.value.id if isinstance(f.value, ast.Name) else ""
+            if f.attr in ("replace", "rename") and len(node.args) == 1 and owner not in ("os", "atomic"):
+                found.append((fn, node.lineno))
+            elif f.attr in ("with_name", "with_suffix") and any(TEMP.search(_text(a)) for a in node.args):
+                found.append((fn, node.lineno))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and TEMP.search(_text(node.right)):
+            found.append((fn, node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, fn)
+
+    visit(ast.parse(source), "<module>")
+    return found
+
+
+def package() -> dict[tuple[str, str], list[int]]:
+    out: dict[tuple[str, str], list[int]] = {}
+    for path in sorted((ROOT / "clippa").rglob("*.py")):
+        rel = path.relative_to(ROOT / "clippa").as_posix()
+        if rel != "atomic.py":
+            for fn, line in by_hand(path.read_text(encoding="utf-8")):
+                out.setdefault((rel, fn), []).append(line)
+    return out
+
+
+def test_files_are_put_in_place_through_atomic():
+    found = package()
+    more = [f"clippa/{m}:{n} ({fn})" for (m, fn), ns in found.items() if len(ns) > BEFORE.get((m, fn), 0) for n in ns]
+    assert not more, ("write a file with `with atomic.replacing(dst, \".mp4\") as tmp:` (clippa/atomic.py), "
+                      "or move one that is whole with atomic.replace(src, dst): " + ", ".join(more))
+    fewer = {k: len(found.get(k, [])) for k, n in BEFORE.items() if len(found.get(k, [])) < n}
+    assert not fewer, f"fewer by hand now: lower BEFORE in tests/test_atomic.py to {fewer}"
+
+
+@pytest.mark.parametrize("code, flagged", [
+    ('tmp = dst.with_name(dst.stem + ".tmp.mp4")', True),     # cut, review, shorts, notify, lowres until 2027-01
+    ('part = dest.with_name(f"{dest.name}.part")', True),     # local.py in #466
+    ('tmp = p.with_suffix(".tmp.npy")', True),                # songs.py in #472
+    ('tmp = d / f"{name}.tmp"', True),                        # faces.py in #117
+    ("tmp.replace(dst)", True),
+    ("os.replace(tmp, dst)", True),
+    ("(put or os.replace)(tmp, dst)", True),
+    ("atomic.replace(tmp, dst)", False),
+    ('text.replace("a", "b")', False),
+    ("when.replace(tzinfo=UTC)", False),
+    ('if p.suffix in (".part", ".tmp"): pass', False),
+])
+def test_the_scan_tells_a_hand_made_temp(code, flagged):
+    assert bool(by_hand(f"def f():\n    {code}\n")) is flagged
+
+
+def test_a_block_that_ends_puts_the_file_in_place(tmp_path):
+    dst = tmp_path / "s01.mp4"
+    dst.write_text("old")
+    with atomic.replacing(dst, ".mp4") as tmp:
+        assert tmp.parent == tmp_path and tmp.suffix == ".mp4" and atomic.is_temp(tmp.name)
+        tmp.write_text("new")
+        assert dst.read_text() == "old"
+    assert dst.read_text() == "new" and os.listdir(tmp_path) == ["s01.mp4"]
+
+
+def test_a_block_that_raises_leaves_the_file_as_it_was(tmp_path):
+    dst = tmp_path / "s01.mp4"
+    dst.write_text("old")
+    with pytest.raises(KeyboardInterrupt), atomic.replacing(dst, ".mp4") as tmp:
+        tmp.write_text("half")
+        raise KeyboardInterrupt
+    assert dst.read_text() == "old" and os.listdir(tmp_path) == ["s01.mp4"]
+
+
+def test_two_writers_of_one_file_never_share_a_temp(tmp_path):
+    dst = tmp_path / "s01.mp4"
+    with atomic.replacing(dst) as a, atomic.replacing(dst) as b:
+        a.write_text("a")
+        b.write_text("b")
+        assert a != b and a.read_text() == "a"
+    assert dst.read_text() in ("a", "b") and os.listdir(tmp_path) == ["s01.mp4"]
+
+
+def test_a_killed_runs_temp_goes_at_the_next_write_and_a_live_ones_stays(tmp_path):
+    dst = tmp_path / "s01.mp4"
+    old = tmp_path / f"s01.mp4.{int(time.time() - 2 * atomic.LEFT_S):x}-00000000.tmp.mp4"
+    live, other = atomic.beside(dst, ".mp4"), tmp_path / old.name.replace("s01", "s02", 1)
+    for p in (old, live, other):
+        p.write_text("x")
+    with atomic.replacing(dst, ".mp4") as tmp:
+        tmp.write_text("new")
+    assert not old.exists() and live.exists() and other.exists()
+
+
+def test_a_reader_holding_the_file_is_waited_for(tmp_path, monkeypatch):
+    real, tries = os.replace, []
+
+    def busy(a, b):
+        tries.append(a)
+        if len(tries) < 3:
+            raise PermissionError("in use")
+        real(a, b)
+    monkeypatch.setattr(atomic.os, "replace", busy)
+    monkeypatch.setattr(atomic.time, "sleep", lambda s: None)
+    with atomic.replacing(tmp_path / "x.json") as tmp:
+        tmp.write_text("{}")
+    assert len(tries) == 3 and (tmp_path / "x.json").read_text() == "{}"
+
+
+def test_names_from_before_are_temps_too():
+    assert atomic.is_temp("run.json.123.456.tmp")
+    assert not atomic.is_temp("s01.tmp.mp4") and not atomic.is_temp("notes.tmp") and not atomic.is_temp("source.ts")
+
+
+def test_a_temp_is_never_the_streams_source(tmp_path):
+    atomic.beside(tmp_path / "source.ts", ".ts").write_bytes(b"half")
+    (tmp_path / "source.ts").write_bytes(b"whole")
+    assert media.source_file(tmp_path) == tmp_path / "source.ts"

@@ -473,7 +473,7 @@ def test_two_downloads_of_one_picture_dont_share_a_temp_file(tmp_path, monkeypat
 
     class Watching(FakeResponse):
         def iter_content(self, size):
-            parts.extend(p.name for p in tmp_path.glob("*.part"))
+            parts.extend(p.name for p in tmp_path.glob("*.tmp"))
             yield b"img"
 
     monkeypatch.setattr(requests, "get", lambda url, **kw: Watching())

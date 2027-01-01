@@ -9,7 +9,7 @@ make without asking. Each repair belongs to findings by their key, and plans bef
                               so the worker runs it again on its next pass. Never for a stage a
                               signal stopped (memory: the same payload dies again, #423)
     tmp     tmp:leftover      temp files a killed write left beside a state file (jsonstate's
-                              `<file>.<pid>.<thread>.tmp`), a day old or more: deleted
+                              clippa/atomic.py's names), a day old or more: deleted
 
 Checked and left out, because a service already does it: a late release (serve replans every
 upload run), a stale run lock (the worker takes it over), a queued stream (the worker polls; when
@@ -35,7 +35,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import jsonstate
+from . import atomic, jsonstate
 from .config import for_stream
 from .errors import ClipperError
 
@@ -43,7 +43,6 @@ KEEP = 1000            # ledger entries kept (the cap reads only the last CAP_DA
 CAP_DAYS = 7           # max_repairs is per finding key in this window: a new leftover next month is new
 WOULD_EVERY_S = 86400  # a would-fix is logged once a day per finding
 TMP_AGE_S = 86400      # a temp file this old can't belong to a write in flight
-TMP_RX = re.compile(r"\.\d+\.\d+\.tmp$")
 # Where the state files are, not every folder: a stream's video folders are big over the share.
 TMP_GLOBS = ("*.tmp", "*/*.tmp", "*/live/*.tmp", "*/metadata/*/*.tmp")
 
@@ -158,7 +157,7 @@ def leftover_tmp(cfg: dict, now_s: float | None = None) -> dict[Path, float]:
         for pattern in TMP_GLOBS if base == root else ("*.tmp",):
             for p in base.glob(pattern):
                 try:
-                    if TMP_RX.search(p.name) and p.is_file() and now_s - (t := p.stat().st_mtime) >= TMP_AGE_S:
+                    if atomic.is_temp(p.name) and p.is_file() and now_s - (t := p.stat().st_mtime) >= TMP_AGE_S:
                         found[p] = t
                 except OSError:
                     continue

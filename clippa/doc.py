@@ -46,7 +46,7 @@ import wave
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import jsonstate, wiki
+from . import atomic, jsonstate, wiki
 from .errors import ClipperError
 
 PLAN, BANNED = "plan.toml", "banned.txt"
@@ -448,27 +448,27 @@ def process_take(raw: Path, dst: Path, dc: dict, keep: float) -> float:
     mono. Returns its length."""
     import numpy as np
 
-    tmp = dst.with_suffix(".tmp.wav")
-    part = dst.with_suffix(".part.wav")   # the take whole or not at all: voice() skips one that exists
-    _run(["ffmpeg", "-v", "error", "-y",
-          "-protocol_whitelist", "file", "-i", str(raw), *(["-af", dc["vo_filter"]] if dc["vo_filter"] else []),
-          "-ar", str(RATE), "-ac", "1", "-c:a", "pcm_s16le", str(tmp)])
-    log = _run(["ffmpeg", "-hide_banner", "-protocol_whitelist", "file", "-i", str(tmp), "-af",
-                f"silencedetect=noise={dc['silence_db']}dB:d={dc['silence_min_s']}", "-f", "null", "-"]).stderr
-    with wave.open(str(tmp)) as w:
-        x = np.frombuffer(w.readframes(w.getnframes()), np.int16)
-    tmp.unlink()
+    tmp = atomic.beside(dst, ".wav")
+    try:
+        _run(["ffmpeg", "-v", "error", "-y",
+              "-protocol_whitelist", "file", "-i", str(raw), *(["-af", dc["vo_filter"]] if dc["vo_filter"] else []),
+              "-ar", str(RATE), "-ac", "1", "-c:a", "pcm_s16le", str(tmp)])
+        log = _run(["ffmpeg", "-hide_banner", "-protocol_whitelist", "file", "-i", str(tmp), "-af",
+                    f"silencedetect=noise={dc['silence_db']}dB:d={dc['silence_min_s']}", "-f", "null", "-"]).stderr
+        with wave.open(str(tmp)) as w:
+            x = np.frombuffer(w.readframes(w.getnframes()), np.int16)
+    finally:
+        atomic.drop(tmp)
     parts, at = [], 0
     for a, b in pause_cuts(parse_silences(log), len(x) / RATE, keep):
         parts.append(x[at:int(a * RATE)])
         at = int(b * RATE)
     y = np.concatenate([*parts, x[at:]])
-    with wave.open(str(part), "wb") as w:
+    with atomic.replacing(dst) as part, wave.open(str(part), "wb") as w:   # whole or not at all: voice() skips one that exists
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(RATE)
         w.writeframes(y.tobytes())
-    os.replace(part, dst)
     return len(y) / RATE
 
 

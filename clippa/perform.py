@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import jsonstate, media
+from . import atomic, jsonstate, media
 from .errors import ClipperError
 
 SR = 8000  # analysis sample rate for take detection
@@ -114,7 +114,7 @@ def set_aside_renders(out: Path, old: dict | None, new: dict) -> None:
     keep = out / "old-renders" / time.strftime("%Y%m%d-%H%M%S")
     keep.mkdir(parents=True, exist_ok=True)
     for f in renders:
-        f.replace(keep / f.name)
+        atomic.replace(f, keep / f.name)
     print(f"  {len(renders)} render(s) of the earlier pieces moved to {keep}")
 
 

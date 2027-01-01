@@ -18,7 +18,7 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import jsonstate, media, ytdl
+from . import atomic, jsonstate, media, ytdl
 from .errors import ClipperError
 
 GQL = "https://gql.twitch.tv/gql"
@@ -173,9 +173,8 @@ def fetch_chat(stream_dir: Path, meta: dict, cfg: dict) -> Path:
             if len(rows) // 5000 != before // 5000:
                 print(f"chat: {len(rows)} msgs ({offset / end:.0%})" if end else f"chat: {len(rows)} msgs", flush=True)
     ordered = sorted(rows.values(), key=lambda m: (m["ts"], m["id"]))
-    tmp = out.with_suffix(".tmp")
-    tmp.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in ordered), encoding="utf-8")
-    tmp.replace(out)
+    with atomic.replacing(out) as tmp:
+        tmp.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in ordered), encoding="utf-8")
     partial.unlink(missing_ok=True)
     if dense:
         print(f"chat: warning: {dense} second(s) had more messages than one page; "

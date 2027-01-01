@@ -48,7 +48,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import jsonstate
+from . import atomic, jsonstate
 from .errors import ClipperError
 from .timefmt import hms
 
@@ -92,10 +92,8 @@ def ensure_models(cfg: dict) -> Path:
         r.raise_for_status()
         if hashlib.sha256(r.content).hexdigest() != sha:
             raise ClipperError(f"{name}: downloaded file doesn't match its pinned hash")
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=f"{name}.", suffix=".tmp")  # one per download
-        with os.fdopen(fd, "wb") as f:
-            f.write(r.content)
-        os.replace(tmp, p)
+        with atomic.replacing(p) as tmp:
+            tmp.write_bytes(r.content)
     return d
 
 
@@ -459,7 +457,7 @@ def scan(sdir: Path, cfg: dict) -> dict:
     for old_sheet in out.glob("F*.jpg"):
         old_sheet.unlink()
     for p in stage.glob("*.jpg"):
-        os.replace(p, out / p.name)
+        atomic.replace(p, out / p.name)
     stage.rmdir()
     print(f"{len(rows)} faces -> {len(groups)} groups of {fc['min_faces']}+")
     return apply(sdir, cfg)

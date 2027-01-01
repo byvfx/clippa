@@ -33,7 +33,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import jsonstate, timeline, wiki
+from . import atomic, jsonstate, timeline, wiki
 from .errors import ClipperError, exit_code
 from .media import drop_output_link, is_link, link_or_raise, source_file, try_duration
 
@@ -270,7 +270,7 @@ def extract_audio(stream_dir: Path, *, trust_mtime: bool = True) -> Path:
             # and so does a marker that run wrote: that one is about the wav, not this tmp.
             raise ClipperError(f"{stream_dir.name}: its source changed while its audio was being "
                                f"decoded; run it again")
-        tmp.replace(wav)
+        atomic.replace(tmp, wav)
         clear_stale(stream_dir)  # a marker from an earlier failed drop must not hold this wav back
         _write_stamp(stream_dir, decoding)  # which file this wav is of (#448); equal to decoded here
     finally:  # a decode that failed midway leaves no partial wav to be read as one
@@ -283,8 +283,8 @@ def extract_audio(stream_dir: Path, *, trust_mtime: bool = True) -> Path:
 
 def decode_tmp(wav: Path) -> Path:
     """This decode's own temp beside audio.wav: a hand run during the worker's must not write
-    into the same file (audio.<pid>-<random>.tmp.wav)."""
-    return wav.with_name(f"{wav.stem}.{os.getpid()}-{os.urandom(4).hex()}.tmp.wav")
+    into the same file."""
+    return atomic.beside(wav, ".wav")
 
 
 def check_audio_timeline(stream_dir: Path) -> None:

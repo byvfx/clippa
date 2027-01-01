@@ -36,7 +36,7 @@ import time
 from itertools import pairwise
 from pathlib import Path
 
-from . import jsonstate, media, music, tighten
+from . import atomic, jsonstate, media, music, tighten
 from .bleep import Bleeper
 from .config import DEFAULTS, for_stream
 from .cut import encode_args, ffmpeg_cut, keyframe_before
@@ -680,17 +680,15 @@ def render(src_cut: Path, dst: Path, parts: list[tuple], ass: Path | None, dur: 
         f"afade=t=in:d={sc['fade_in_s']},afade=t=out:st={max(0.0, dur - fo):.3f}:d={fo:.3f}[aout]")
     script = dst.with_name(dst.stem + ".graph.txt")
     script.write_text(";\n".join(graph), encoding="utf-8")
-    tmp = dst.with_name(dst.stem + ".tmp.mp4")
-    media.drop_output_link(tmp, dst.parent.name)
     try:
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                        "-protocol_whitelist", "file", "-i", str(src_cut),
-                        "-/filter_complex", str(script), "-map", "[vout]", "-map", "[aout]",
-                        "-t", f"{dur:.3f}", *encode_args(codec, sc["crf"]),
-                        "-movflags", "+faststart", str(tmp)], check=True)
+        with atomic.replacing(dst, ".mp4") as tmp:
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                            "-protocol_whitelist", "file", "-i", str(src_cut),
+                            "-/filter_complex", str(script), "-map", "[vout]", "-map", "[aout]",
+                            "-t", f"{dur:.3f}", *encode_args(codec, sc["crf"]),
+                            "-movflags", "+faststart", str(tmp)], check=True)
     finally:
         script.unlink(missing_ok=True)
-    tmp.replace(dst)
     return {"input_lufs": float(loud["input_i"]), "lufs": sc["lufs"]}
 
 

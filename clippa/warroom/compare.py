@@ -6,10 +6,9 @@ from __future__ import annotations
 
 import logging
 import os
-import uuid
 from pathlib import Path
 
-from .. import actions, jsonstate, retake, review
+from .. import actions, atomic, jsonstate, retake, review
 from ..config import for_stream
 from ..errors import ClipperError
 from ..timefmt import length
@@ -46,12 +45,8 @@ def kitsu_before(cfg: dict, sdir: Path, key: str, st: dict, rev: int) -> tuple[P
         f = max(files, key=lambda f: (f["revision"], f.get("created_at") or ""))
         dst = folder / f"{key}.r{f['revision']}.mp4"
         folder.mkdir(parents=True, exist_ok=True)
-        tmp = dst.with_name(f"{dst.name}.{uuid.uuid4().hex[:8]}.tmp")   # two pages at once: one file each
-        try:
+        with atomic.replacing(dst) as tmp:
             gazu.files.download_preview_movie(f, str(tmp))
-            tmp.replace(dst)
-        finally:
-            tmp.unlink(missing_ok=True)
     return dst, f["revision"]
 
 

@@ -27,13 +27,12 @@ import hashlib
 import json
 import re
 import shutil
-import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from . import broll, jsonstate, wiki
+from . import atomic, broll, jsonstate, wiki
 from .errors import ClipperError
 
 INDEX = "clipart.json"
@@ -352,22 +351,18 @@ def download(url: str, stem: Path, max_mb: float, timeout: int) -> Path:
         if (size := int(r.headers.get("Content-Length") or 0)) > max_mb * 1e6:
             raise TooBig(f"{host}: {size / 1e6:.0f} MB, over [clipart] max_mb ({max_mb})")
         dst = stem.with_suffix(ext)
-        tmp = stem.with_name(f"{stem.name}.{uuid.uuid4().hex[:12]}{ext}.part")  # its own: two finds may race
         got = 0
         try:
-            with tmp.open("wb") as f:
+            with atomic.replacing(dst) as tmp, tmp.open("wb") as f:
                 for chunk in r.iter_content(1 << 16):
                     got += len(chunk)
                     if got > max_mb * 1e6:
                         raise TooBig(f"{host}: over [clipart] max_mb ({max_mb} MB)")
                     f.write(chunk)
-            tmp.replace(dst)
         except requests.RequestException as e:
             raise ClipperError(f"{host}: {type(e).__name__}") from e
         except OSError as e:  # the share or the disk
             raise ClipperError(f"{dst.name}: {e.strerror or type(e).__name__}") from e
-        finally:
-            tmp.unlink(missing_ok=True)  # gone already when replaced
         return dst
 
 

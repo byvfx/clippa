@@ -35,7 +35,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import config, doctor, jsonstate, wiki
+from . import atomic, config, doctor, jsonstate, wiki
 from .config import base
 from .errors import ClipperError
 
@@ -788,7 +788,7 @@ def save_discord_token(cfg: dict, path: Path, value: str) -> None:
     new.write_text(value + "\n", encoding="utf-8")
     good, msg = check_key("discord", {**cfg, "paths": {**cfg["paths"], "discord_token": new}})
     if good or not path.exists():
-        new.replace(path)
+        atomic.replace(new, path)
         say(f"{msg}. Saved in {path}." if good else f"saved in {path}, but: {msg}")
     else:
         say(f"not saved: {msg}. {path} is unchanged; the token you typed is in {new}")

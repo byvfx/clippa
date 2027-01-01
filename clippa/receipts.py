@@ -48,7 +48,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import audioedit, jsonstate, media, wiki, ytdl
+from . import atomic, audioedit, jsonstate, media, wiki, ytdl
 from .archive import subject_dir
 from .bleep import Bleeper
 from .config import for_stream
@@ -206,7 +206,7 @@ def find(sdir: Path, cfg: dict, only: list[str] | None = None) -> None:
 
     p = out_dir(sdir) / "receipts.json"
     if p.exists():
-        p.replace(p.with_name(f"receipts.{datetime.now():%Y%m%d-%H%M%S}.json"))
+        atomic.replace(p, p.with_name(f"receipts.{datetime.now():%Y%m%d-%H%M%S}.json"))
     data = {"stream": sdir.name, "subject": subject, "show": cfg["meta"]["show_name"],
             "found_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "cost_usd": round(claude.cost, 3), "title": "", "description": "", "stories": result}
@@ -306,7 +306,7 @@ def download(cfg: dict, r: dict, dst: Path) -> None:
     res, _ = ytdl.run_retrying(cfg, *args, retry_on=ytdl.AGE)
     if res.returncode or not tmp.exists():
         raise ClipperError(f"{r['id']} yt-dlp: {ytdl.last_error(res)}")
-    tmp.replace(dst)
+    atomic.replace(tmp, dst)
 
 
 def still(work: Path, name: str, lines: list[tuple], rc: dict, bug: str, dst: Path,
