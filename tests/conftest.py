@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,58 @@ ROOT = Path(__file__).resolve().parent.parent
 # Importing modal (clippa/modal_music.py does, where the modal extra is installed) switches
 # Windows to the selector event loop, which can't run subprocesses: serve's tests need this one.
 _LOOP_POLICY = asyncio.get_event_loop_policy()
+
+# A test that writes in the checkout passes here and leaves files there (an undo log, blinds.sqlite, a
+# streams folder), or passes only because this machine has them. So it is stopped and failed.
+CACHES = {".git", ".venv", ".pytest_cache", ".ruff_cache", "__pycache__"}
+_WRITES: list[str] | None = None   # this test's writes in the checkout; None between tests
+_ALLOWED = ""                      # pytest's own temp folder, wherever --basetemp puts it
+
+
+def in_checkout(path) -> bool:
+    """Whether a write to `path` would land in the checkout (its caches don't count)."""
+    try:
+        full = os.path.abspath(os.fsdecode(path))
+    except TypeError:   # an open file's number
+        return False
+    root = os.path.normcase(str(ROOT)) + os.sep
+    if not os.path.normcase(full).startswith(root) or (_ALLOWED and os.path.normcase(full).startswith(_ALLOWED)):
+        return False
+    return not CACHES & set(Path(full[len(root):]).parts)
+
+
+def _watch(event: str, args: tuple) -> None:
+    if _WRITES is None:
+        return
+    if event == "open":
+        path, mode, flags = args
+        writes = (set(mode) & set("wax+") if isinstance(mode, str)
+                  else (flags or 0) & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
+    elif event in ("os.mkdir", "os.remove", "os.rmdir"):
+        path, writes = args[0], True
+    elif event == "sqlite3.connect":   # not ":memory:", nor a read-only file: address
+        path, writes = args[0], not str(args[0]).startswith((":", "file:")) and bool(args[0])
+    elif event == "os.rename":   # os.replace too
+        path, writes = args[1], True
+    else:
+        return
+    if writes and in_checkout(path):
+        _WRITES.append(f"{event} {path}")
+        raise PermissionError(f"a test may not write in the checkout: {path} (use tmp_path)")
+
+
+sys.addaudithook(_watch)
+
+
+@pytest.fixture(autouse=True)
+def checkout_untouched(tmp_path_factory):
+    """Fails a test that wrote (or tried to) in the checkout, also when the code under test caught it."""
+    global _WRITES, _ALLOWED
+    _ALLOWED = os.path.normcase(str(tmp_path_factory.getbasetemp())) + os.sep
+    _WRITES = []
+    yield
+    wrote, _WRITES = _WRITES, None
+    assert not wrote, f"this test writes in the checkout, not under tmp_path (the `defaults` fixture's paths are): {wrote}"
 
 
 @pytest.fixture(autouse=True)
@@ -37,14 +91,10 @@ def clean_env(monkeypatch):
 
 @pytest.fixture
 def defaults(tmp_path):
-    """The built-in defaults, as `clippa` loads them with no clipper.toml; people.json (which
-    story and investigate read) in tmp_path, never this checkout's own; the war room's undo log
-    and news/ (blinds.sqlite) too, which a test would otherwise leave in the checkout."""
-    cfg = config.load(tmp_path / "clipper.toml", use_local=False)
-    cfg["paths"]["people"] = tmp_path / "people.json"
-    cfg["paths"]["warroom_undo"] = tmp_path / "logs" / "warroom_undo.json"
-    cfg["paths"]["news"] = tmp_path / "news"
-    return cfg
+    """The built-in defaults, as `clippa` loads them with no clipper.toml, in an install of its own:
+    every path (streams, secrets, logs, people.json, ...) is under tmp_path, never the checkout's."""
+    with contextlib.chdir(tmp_path):   # with no clipper.toml, paths start from the current folder
+        return config.load(tmp_path / "clipper.toml", use_local=False)
 
 
 @pytest.fixture
