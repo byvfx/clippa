@@ -33,6 +33,7 @@ same schedule.json works on every machine that sees the streams; read it with vi
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -502,8 +503,10 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
     later_start = bool(sc["start"]) and start > now.date()
     all_slots = slots(sc, tz, min(start, now.date()) if (jump or sc["stale_days"]) and not later_start
                       else start)
-    fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now, lead)
-    after_segments(p, items, queue, skipped, now, all_slots[-1][0] if all_slots else now)
+    released = release_compilations(p, items, queue)
+    fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now, lead, released)
+    after_segments(p, items, queue, skipped, now, all_slots[-1][0] if all_slots else now, released)
+    give_back(p, queue, released, sc)
     fill(p, queue, all_slots, ("compilation",), sc, now, lead)
     for kind, rest in queue.items():
         skipped += [{"key": it["key"], "reason":
@@ -668,46 +671,75 @@ def soonest(it: dict, now: datetime, lead: timedelta) -> datetime:
 
 
 def fill(p: Placed, queue: dict[str, list[dict]], all_slots: list[tuple[datetime, str]],
-         kinds: tuple[str, ...], sc: dict, now: datetime, lead: timedelta = timedelta(0)) -> None:
+         kinds: tuple[str, ...], sc: dict, now: datetime, lead: timedelta = timedelta(0),
+         released: dict[str, tuple[datetime, list[str]]] | None = None) -> None:
     """Open slots of these kinds, in time order, each to the first queued item allowed
-    and still current then."""
+    and still current then. released (release_compilations): times only those segments may take."""
+    def allowed(it: dict, when: datetime) -> bool:
+        kept = [t for t, segments in (released or {}).values() if it["key"] not in segments]
+        return not kept or (when not in kept and fits(when, p.taken + kept, sc))
+
     for when, kind in all_slots:
         if kind not in kinds or when <= now or not queue[kind] or when in p.taken or not fits(when, p.taken, sc):
             continue
         pick = next((it for it in queue[kind]
-                     if it["earliest"] <= when and soonest(it, now, lead) < when and current(it, when)), None)
+                     if it["earliest"] <= when and soonest(it, now, lead) < when and current(it, when)
+                     and allowed(it, when)), None)
         if pick:
             queue[kind].remove(pick)
             p.place(pick, when, "auto")
 
 
+def release_compilations(p: Placed, items: list[dict], queue: dict[str, list[dict]]
+                         ) -> dict[str, tuple[datetime, list[str]]]:
+    """Automatic compilations that kept their slot from the last plan, with a segment that now goes out
+    at or after it or needs a slot again: out of the plan and first in line. Returns the slots they had,
+    with their segments. Before the segments are placed: a compilation must not take the day its own
+    segment needs; fill keeps the slot from everything else until give_back."""
+    needs_slot = {it["key"] for it in queue["segment"]}
+    released = {}
+    for it in items:
+        e = p.entries.get(it["key"])
+        if it["kind"] != "compilation" or not e or e["source"] != "auto" or e["status"] == "uploaded":
+            continue
+        when = datetime.fromisoformat(e["publish_at"])
+        if any(k in needs_slot or (k in p and datetime.fromisoformat(p.entries[k]["publish_at"]) >= when)
+               for k in it["segment_keys"]):
+            p.unplace(it["key"])
+            queue["compilation"].insert(len(released), it)
+            released[it["key"]] = (when, it["segment_keys"])
+    return released
+
+
+def give_back(p: Placed, queue: dict[str, list[dict]], released: dict[str, tuple[datetime, list[str]]],
+              sc: dict) -> None:
+    """A released compilation gets its slot back if its segments (after_segments) and the spacing rules
+    still allow it; the others stay in line for a new one."""
+    for it in [it for it in queue["compilation"] if it["key"] in released]:
+        when = released[it["key"]][0]
+        if when >= it["earliest"] and when not in p.taken and fits(when, p.taken, sc):
+            queue["compilation"].remove(it)
+            p.place(it, when, "auto")
+
+
 def after_segments(p: Placed, items: list[dict], queue: dict[str, list[dict]],
                    skipped: list[dict], now: datetime | None = None,
-                   horizon_end: datetime | None = None) -> None:
+                   horizon_end: datetime | None = None, released: Collection[str] = ()) -> None:
     """Compilations go out only after every one of their segments has, except segments that
     won't go at all (over budget or stale): the compilation is where those get seen. Stale is
     stale already (queues() left it out), or still queued with no slot and going stale within
-    the slots looked at; one that may still get a slot on a later run is waited for. One that kept
-    its slot from the last plan gives it up when a segment has since moved past it or lost its own
-    (not when one is only held or pending: that was so when it got the slot, or is a decision)."""
+    the slots looked at; one that may still get a slot on a later run is waited for. A released
+    one (release_compilations) doesn't wait for a segment that's held or pending: it had its slot
+    without it."""
     queued = {it["key"] for it in queue["segment"]}
     let_go = {it["key"] for it in items if it.get("over")} | {
         it["key"] for it in items
         if it["kind"] == "segment" and it.get("expires") and it["key"] not in p
         and ((now is not None and not current(it, now))
              or (it["key"] in queued and (horizon_end is None or it["expires"] <= horizon_end)))}
-    waiting = {it["key"] for it in items if it["kind"] == "segment" and not it.get("bad")} - let_go
-    kept = [it for it in items if it["kind"] == "compilation" and it["key"] in p
-            and p.entries[it["key"]]["source"] == "auto" and p.entries[it["key"]]["status"] != "uploaded"]
-    for it in reversed(kept):
-        when = datetime.fromisoformat(p.entries[it["key"]]["publish_at"])
-        if any(k in waiting if k not in p else datetime.fromisoformat(p.entries[k]["publish_at"]) >= when
-               for k in it["segment_keys"]):
-            p.unplace(it["key"])
-            queue["compilation"].insert(0, it)   # it had a slot: first in line for the next
     for it in list(queue["compilation"]):
         keys = it["segment_keys"]
-        if any(k not in p and k not in let_go for k in keys):
+        if any(k not in p and k not in let_go and (k in queued or it["key"] not in released) for k in keys):
             queue["compilation"].remove(it)
             skipped.append({"key": it["key"], "reason": "a segment has no slot yet"})
             continue

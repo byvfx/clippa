@@ -396,6 +396,52 @@ def test_a_kept_compilation_moves_when_a_segment_moves_past_it(sc, source, lead_
     assert when["s/comp"] == at
 
 
+def kept(key, kind, at):
+    return {"key": key, "stream": "s", "kind": kind, "id": key, "title": "", "file": "", "source": "auto",
+            "publish_at": at.isoformat(), "status": "scheduled"}
+
+
+def test_a_kept_compilation_lets_go_before_its_segment_is_placed(sc):
+    """It took the day its own segment needed, so the segment came after it and it had no slot left."""
+    sc = {**sc, "horizon_days": 2, "max_per_day": 1, "compilation_days": ["tue", "wed"]}
+    old = {"s/comp": kept("s/comp", "compilation", datetime(2026, 11, 3, 17, 0, tzinfo=TZ))}
+    _, skipped, when = plan([item("s/a"), item("s/comp", "compilation", segment_keys=["s/a"])], sc, old)
+    assert when["s/a"].startswith("Tue") and when["s/comp"].startswith("Wed") and not skipped
+
+
+def test_a_kept_compilation_gets_its_slot_back_when_it_still_fits(sc):
+    """Its segment got another slot, and an earlier compilation slot is free: it stays where it was."""
+    sc = {**sc, "horizon_days": 5, "compilation_days": ["wed", "fri"]}
+    at = datetime(2026, 11, 6, 15, 0, tzinfo=TZ)   # no slot of today's settings either
+    _, skipped, when = plan([item("s/a"), item("s/comp", "compilation", segment_keys=["s/a"])], sc,
+                            {"s/comp": kept("s/comp", "compilation", at)})
+    assert when["s/a"] == "Tue 16:00" and when["s/comp"] == "Fri 15:00" and not skipped
+
+
+def test_a_released_slot_is_only_for_the_compilations_own_segments(sc):
+    """s/b finds no slot before it goes stale, so the compilation goes without it: its day is still its own,
+    not a new Short's."""
+    sc = {**sc, "horizon_days": 2, "max_per_day": 1, "segment_days": ["mon"], "compilation_days": ["tue", "wed"]}
+    old = {"s/comp": kept("s/comp", "compilation", datetime(2026, 11, 3, 17, 0, tzinfo=TZ))}
+    _, _, when = plan([item("s/b", expires=datetime(2026, 11, 4, 9, 0, tzinfo=TZ)), item("k/new", "short"),
+                       item("s/comp", "compilation", segment_keys=["s/b"])], sc, old)
+    assert when == {"s/comp": "Tue 17:00", "k/new": "Wed 10:00"}
+
+
+def test_a_moved_compilation_still_goes_without_a_held_segment(sc):
+    """It had its slot with s/held held or pending; s/a moving past it is no reason to drop it. A new one
+    still waits for both."""
+    sc = {**sc, "horizon_days": 5, "compilation_days": ["mon", "wed"]}
+    old = {"s/a": kept("s/a", "segment", NOW.replace(hour=11)),
+           "s/comp": kept("s/comp", "compilation", NOW.replace(hour=17))}
+    items = lambda: [item("s/a", lead=timedelta(hours=30)),
+                     item("s/comp", "compilation", segment_keys=["s/a", "s/held"])]
+    _, _, when = plan(items(), sc, old)
+    assert when["s/a"] == "Tue 16:00" and when["s/comp"] == "Wed 14:00"
+    _, skipped, when = plan(items(), sc, {"s/a": old["s/a"]})
+    assert "s/comp" not in when and skipped["s/comp"] == "a segment has no slot yet"
+
+
 def test_number():
     assert schedule.number("6.5") == 6.5 and schedule.number(7) == 7.0
     assert schedule.number("") is None and schedule.number(None) is None and schedule.number("x") is None
