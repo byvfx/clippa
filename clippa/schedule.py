@@ -654,6 +654,13 @@ def upload_window(cfg: dict, scfg: dict, now: datetime) -> tuple[datetime, datet
     return missed, missed + timedelta(hours=base(cfg)["youtube"]["upload_ahead_hours"])
 
 
+def upload_order(e: dict, scfg: dict) -> tuple[bool, datetime]:
+    """The order entries go up in: pre-shows (asap) first, then the one missed soonest (its slot less its
+    own stream's min_lead_minutes). scfg: that stream's config."""
+    return (e.get("source") != "asap",
+            datetime.fromisoformat(e["publish_at"]) - timedelta(minutes=scfg["youtube"]["min_lead_minutes"]))
+
+
 def soonest(it: dict, now: datetime, lead: timedelta) -> datetime:
     """A new slot for this item has to be later than this: its own show's lead, as the upload checks
     it. Never the longest of every show's: that held the others back until they were stale."""

@@ -319,11 +319,11 @@ def upload_status(cfg: dict, sched: dict) -> dict:
                     and now - datetime.fromisoformat(e["uploaded_at"]) < timedelta(hours=24))
     cap = yc["max_per_24h"]
     frees = recent[len(recent) - cap] + timedelta(hours=24) if cap and len(recent) >= cap else None
-    # as `clippa upload` takes them: pre-shows (asap) first, and a slot inside min_lead is missed
-    nxt = sorted((e for e in sched.get("entries", []) if e.get("status") == "scheduled"),
-                 key=lambda e: (e.get("source") != "asap", e["publish_at"]))[:6]
-    window = {s: schedule.upload_window(cfg, _stream_cfg(cfg, cfg["paths"]["streams"] / s), now)   # its show's lead
-              for s in {e["stream"] for e in nxt}}
+    # as `clippa upload` takes them: in its order, and a slot inside its show's min_lead is missed
+    waiting = [e for e in sched.get("entries", []) if e.get("status") == "scheduled"]
+    scfg = {s: _stream_cfg(cfg, cfg["paths"]["streams"] / s) for s in {e["stream"] for e in waiting}}
+    nxt = sorted(waiting, key=lambda e: schedule.upload_order(e, scfg[e["stream"]]))[:6]
+    window = {s: schedule.upload_window(cfg, c, now) for s, c in scfg.items()}
     missed = lambda e: e.get("source") != "asap" and datetime.fromisoformat(e["publish_at"]) <= window[e["stream"]][0]
     return {"last_24h": len(recent), "max_per_24h": cap, "room": max(0, cap - len(recent)),
             "frees_at": frees.isoformat() if frees else "",
