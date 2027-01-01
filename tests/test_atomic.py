@@ -206,6 +206,63 @@ def test_the_scan_tells_a_shared_helper_file(name, flagged):
     assert bool(helpers(code)) is flagged
 
 
+# (module, function) with a glob that could pick up a temp and no is_temp beside it -> why it may.
+GLOBS = {
+    ("archive.py", "transcribe_item"): "audio.*: yt-dlp's download, one run an item",
+    ("archive.py", "keep_video"): "download.*: the same",
+    ("backup.py", "_write"): "a zip is written as .zip.part",
+    ("backup.py", "newest"): "a zip is written as .zip.part",
+    ("faces.py", "scan"): "its own sheets and crops, not written through atomic",
+    ("local.py", "fetch"): "drops links only",
+    ("local.py", "_new_folder"): "reads what a stopped import left: a temp is that too",
+    ("shorts.py", "sample_frames"): "its own frames, not written through atomic",
+    ("songs.py", "remove"): "everything of that song",
+    ("story.py", "status"): "folders",
+    ("thumbs/frames.py", "frames"): "its own frames, not written through atomic",
+    ("weekly/__init__.py", "issue_pages"): "a page's temp has no ending",
+}
+
+
+def globs(source: str) -> list[tuple[str, int]]:
+    """(function, line) of every glob a temp's name would match (`x*.mp4`, `x.*`; not `*.json`, whose temps have
+    no ending) in a function that never asks is_temp."""
+    found: list[tuple[str, int]] = []
+
+    def visit(node: ast.AST, fn: str, asks: bool) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn, asks = node.name, asks or "is_temp(" in ast.unparse(node)
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("glob", "rglob") and node.args and not asks):
+            last = _text(node.args[0]).split("/")[-1]
+            if last != "*" and re.search(r"\*(\.(mp4|mov|mkv|wav|flac|m4a|mp3|npy|jpg|png|zip))?$", last):
+                found.append((fn, node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, fn, asks)
+
+    visit(ast.parse(source), "<module>", False)
+    return found
+
+
+def test_a_glob_for_videos_skips_the_ones_being_written():
+    found = {(path.relative_to(ROOT / "clippa").as_posix(), fn): line for path in sorted((ROOT / "clippa").rglob("*.py"))
+             for fn, line in globs(path.read_text(encoding="utf-8"))}
+    more = [f"clippa/{m}:{line} ({fn})" for (m, fn), line in found.items() if (m, fn) not in GLOBS]
+    assert not more, ("leave out the files another run is writing (`if not atomic.is_temp(p.name)`), or this moves, "
+                      "deletes or reads one: " + ", ".join(more))
+    assert not (gone := set(GLOBS) - set(found)), f"no longer needed in GLOBS in tests/test_atomic.py: {gone}"
+
+
+@pytest.mark.parametrize("body, flagged", [
+    ('return sorted(out.glob("render*.mp4"))', True),      # perform.set_aside_renders until 2027-01
+    ('return [p for p in out.glob(f"{key}.r*")]', True),   # retake.prune_before
+    ('return [p for p in out.glob("render*.mp4") if not atomic.is_temp(p.name)]', False),
+    ('return sorted(out.glob("v*.json"))', False),
+    ('return sorted(out.glob("*.master.mp4"))', False),
+])
+def test_the_scan_tells_a_glob_that_sees_temps(body, flagged):
+    assert bool(globs(f"def f(out, key):\n    {body}\n")) is flagged
+
+
 def test_a_link_to_the_same_file_leaves_no_second_name(tmp_path, monkeypatch):
     """On Linux, replacing one link to a file with another does nothing, and keeps both names."""
     src, dst = tmp_path / "a.mp4", tmp_path / "kept.mp4"
@@ -252,9 +309,27 @@ def test_a_killed_runs_temp_goes_at_the_next_write_and_a_live_ones_stays(tmp_pat
     live, other = atomic.beside(dst, ".mp4"), tmp_path / old.name.replace("s01", "s02", 1)
     for p in (old, live, other):
         p.write_text("x")
+    for p in (old, other):
+        os.utime(p, (time.time() - 2 * atomic.LEFT_S,) * 2)
     with atomic.replacing(dst, ".mp4") as tmp:
         tmp.write_text("new")
     assert not old.exists() and live.exists() and other.exists()
+
+
+def test_an_encode_running_for_over_a_day_keeps_its_temp(tmp_path):
+    """The name says when it began, the file when it was last written to. A link made now has the old
+    file's time, so neither alone tells."""
+    dst, day = tmp_path / "s01.mp4", 2 * atomic.LEFT_S
+    running = tmp_path / f"s01.mp4.{int(time.time() - day):x}-00000000.tmp.mp4"
+    running.write_text("still going")
+    link = atomic.beside(dst, ".mp4")
+    link.write_text("x")
+    os.utime(link, (time.time() - day,) * 2)
+    atomic.sweep(dst)
+    assert running.exists() and link.exists()
+    os.utime(running, (time.time() - day,) * 2)
+    atomic.sweep(dst)
+    assert not running.exists() and link.exists()
 
 
 def test_a_reader_holding_the_file_is_waited_for(tmp_path, monkeypatch):

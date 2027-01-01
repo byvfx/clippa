@@ -65,7 +65,7 @@ once its mistake can't be made. The checks are tests, so `pytest -q` and CI run 
 
 | Rule | Enforced by |
 |---|---|
-| A file is put in place with `atomic.replacing(dst)`, never a temp name of your own; a helper file for one run (a parts list, a filter graph) is `atomic.beside(dst, ".txt")`, and ffmpeg writes to a temp | `tests/test_atomic.py` (its `BEFORE` and `DIRECT` lists only shrink); a glob for `*.mp4` has to skip `atomic.is_temp` itself |
+| A file is put in place with `atomic.replacing(dst)`, never a temp name of your own; a helper file for one run (a parts list, a filter graph) is `atomic.beside(dst, ".txt")`, and ffmpeg writes to a temp | `tests/test_atomic.py` (its `BEFORE` and `DIRECT` lists only shrink; a glob that a temp's name matches has to ask `atomic.is_temp`) |
 | A tool is run with `media.run(cmd, what)`: one line on a failure, no traceback with share paths | `tests/test_errors.py` |
 | A stream's settings come from `config.for_stream(cfg, sdir)`, the install's from `config.base(cfg)` | `tests/test_stream_config.py`, in a function that finds the stream itself; `cfg` passed on to another function isn't seen |
 | A JSON file is changed with `jsonstate.update` or `merge`, not a read and a write | `tests/test_jsonstate_writeback.py` (its `BEFORE` list only shrinks); under `jsonstate.locked`, the lock is that file's own and the read is inside it too |

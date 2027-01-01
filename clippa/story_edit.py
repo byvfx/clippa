@@ -548,7 +548,7 @@ def retire(sdir: Path, keep: str) -> None:
     draft: meta, thumbs and review read every sidecar there."""
     for d in (sdir / "segments", sdir / "metadata" / "segments"):
         for f in d.glob("s00_*"):
-            if f.stem.split(".")[0] != keep:
+            if f.stem.split(".")[0] != keep and not atomic.is_temp(f.name):
                 f.unlink()
 
 

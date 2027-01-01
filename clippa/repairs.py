@@ -42,7 +42,7 @@ from .errors import ClipperError
 KEEP = 1000            # ledger entries kept (the cap reads only the last CAP_DAYS)
 CAP_DAYS = 7           # max_repairs is per finding key in this window: a new leftover next month is new
 WOULD_EVERY_S = 86400  # a would-fix is logged once a day per finding
-TMP_AGE_S = 86400      # a temp file this old can't belong to a write in flight
+TMP_AGE_S = atomic.LEFT_S
 # Where the state files are, not every folder: a stream's video folders are big over the share.
 TMP_GLOBS = ("*.tmp", "*/*.tmp", "*/live/*.tmp", "*/metadata/*/*.tmp")
 
@@ -143,7 +143,7 @@ _scanned: dict[tuple, dict[Path, float]] = {}   # the last scan, so the check an
 
 
 def leftover_tmp(cfg: dict, now_s: float | None = None) -> dict[Path, float]:
-    """jsonstate temp files TMP_AGE_S old -> their mtime: in the streams folder, a stream's folder
+    """jsonstate temp files last written to TMP_AGE_S ago -> when: in the streams folder, a stream's folder
     (with live/ and metadata/<folder>/ in it), and beside schedule.json. One scan per now_s."""
     root: Path = cfg["paths"]["streams"]
     now_s = now_s or time.time()
@@ -157,7 +157,7 @@ def leftover_tmp(cfg: dict, now_s: float | None = None) -> dict[Path, float]:
         for pattern in TMP_GLOBS if top == root else ("*.tmp",):
             for p in top.glob(pattern):
                 try:
-                    if atomic.is_temp(p.name) and p.is_file() and now_s - (t := p.stat().st_mtime) >= TMP_AGE_S:
+                    if atomic.is_temp(p.name) and p.is_file() and now_s - (t := atomic.last_written(p)) >= TMP_AGE_S:
                         found[p] = t
                 except OSError:
                     continue

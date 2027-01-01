@@ -22,7 +22,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-LEFT_S = 86400  # a temp this old is a killed run's, not one being written
+LEFT_S = 86400  # a temp nothing has written to for this long is a killed run's
 # <name>.<made at, hex>-<random>.tmp<ext>, and jsonstate's <name>.<pid>.<thread>.tmp from before this
 TMP_RX = re.compile(r"\.(?:([0-9a-f]+)-[0-9a-f]{8}|\d+\.\d+)\.tmp(?:\.\w+)?$")
 
@@ -62,8 +62,8 @@ def drop(tmp: Path) -> None:
 @contextmanager
 def replacing(dst: Path, ext: str = "") -> Iterator[Path]:
     """Write the path this gives; it becomes dst when the block ends (by return or break too).
-    Raise to leave dst as it was: the temp is removed. Also removes what a run killed over a day
-    ago left of dst."""
+    Raise to leave dst as it was: the temp is removed. Also removes what a killed run left of dst
+    (sweep)."""
     sweep(dst)
     tmp = beside(dst, ext)
     try:
@@ -75,14 +75,25 @@ def replacing(dst: Path, ext: str = "") -> Iterator[Path]:
         raise
 
 
+def last_written(tmp: Path) -> float:
+    """When a temp was made or last written to, whichever is later. An encode still running writes to
+    its temp all the time, however long ago it began; a hard link made just now has the original's
+    time, so the one in its name counts too. Raises OSError when it is gone."""
+    m = TMP_RX.search(tmp.name)
+    return max(int(m[1], 16) if m and m[1] else 0, tmp.stat().st_mtime)
+
+
 def sweep(dst: Path) -> None:
-    """Remove what a run killed over a day ago left of dst: a killed encode leaves its temp, gigabytes
-    of it for a compilation. Its age is in its name: a hard link's file time is the original's."""
+    """Remove what a killed run left of dst (an encode's temp, gigabytes of it for a compilation):
+    the temps nothing has written to for LEFT_S."""
     try:
         found = [p for p in dst.parent.iterdir() if p.name.startswith(f"{dst.name}.")]
     except OSError:
         return
     for p in found:
-        m = TMP_RX.search(p.name)
-        if m and m[1] and time.time() - int(m[1], 16) > LEFT_S:
+        try:
+            left = is_temp(p.name) and time.time() - last_written(p) > LEFT_S
+        except OSError:
+            continue   # its run just put it in place
+        if left:
             drop(p)

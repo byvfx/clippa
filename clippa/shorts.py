@@ -786,10 +786,12 @@ def save_short(stream_dir: Path, state_path: Path, dst: Path, side: dict, clip_v
     key = side["key"]
     for old in dst.parent.glob(f"{key}_*.mp4"):  # a retitled pick leaves its old file
         if old != dst and not atomic.is_temp(old.name):   # one another render is writing
-            old.unlink(missing_ok=True)
-            old.with_suffix(".json").unlink(missing_ok=True)
-            old.with_suffix(".jpg").unlink(missing_ok=True)
-    jsonstate.write(dst.with_suffix(".json"), side)
+            with jsonstate.locked(old.with_suffix(".json")):   # refresh_unchanged may be changing it
+                old.unlink(missing_ok=True)
+                old.with_suffix(".json").unlink(missing_ok=True)
+                old.with_suffix(".jpg").unlink(missing_ok=True)
+    with jsonstate.locked(dst.with_suffix(".json")):
+        jsonstate.write(dst.with_suffix(".json"), side)
     write_draft(stream_dir, clip_video, dst, pick, sc)
     multi = {"scenes": side["scenes"]} if "scenes" in side else {}
     # The pauses cut, in stream seconds: a retake reads them to place a note's times.
@@ -821,12 +823,14 @@ def refresh_unchanged(stream_dir: Path, state_path: Path, prev: dict, key: str, 
     picked the same one owns it now)."""
     write_draft(stream_dir, clip_video, dst, pick, sc)
     side_path = dst.with_suffix(".json")
-    side = jsonstate.read_or(side_path, {}) or {}
-    if side and (side.get("source_audio_s") != outside_s or side.get("layout_by") != how):
-        jsonstate.merge(side_path, {"source_audio_s": outside_s, "layout_by": how}, ("source_audio_s", "layout_by"))
+    now = {"source_audio_s": outside_s, "layout_by": how}
+    with jsonstate.locked(side_path):   # read under the lock: another render's new title may have removed it
+        side = jsonstate.read_or(side_path, {}) or {}
+        if side and {**side, **now} != side:
+            jsonstate.write(side_path, {**side, **now})
     if prev.get("layout_by") != how or prev.get("words_sig") != words_sig:
         with jsonstate.update(state_path, {}) as state:
-            if key in state:
+            if key in state and state[key].get("file") == prev.get("file"):   # not that render's row
                 state[key].update(layout_by=how, words_sig=words_sig)
 
 

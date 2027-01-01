@@ -1482,7 +1482,8 @@ def restore_cut(cfg: dict, sdir: Path, key: str, st: dict, kept: dict, layout: b
     # leaves the retake's video beside the old cut's record, which the stage would take as current
     keep_file(video, dst, link=True)
     os.utime(dst, (t, t))
-    keep_file(side, dst.with_suffix(".json"), link=False)
+    with jsonstate.locked(dst.with_suffix(".json")):   # shorts.refresh_unchanged may be changing it
+        keep_file(side, dst.with_suffix(".json"), link=False)
     if st["kind"] == "short":
         with jsonstate.update(sdir / "shorts.json", {}) as data:
             cur = data.get(short_key(st)) or {}
@@ -1551,7 +1552,7 @@ def prune_before(sdir: Path, key: str, keep: dict) -> None:
     mine = {keep.get("preview"), keep.get("cover"), keep.get("story"), (keep.get("clip_thumb") or {}).get("file"),
             (keep.get("cut") or {}).get("video"), (keep.get("cut") or {}).get("side")}
     for old in (sdir / BEFORE_DIR).glob(f"{key}.r*"):
-        if old.relative_to(sdir).as_posix() not in mine:
+        if old.relative_to(sdir).as_posix() not in mine and not atomic.is_temp(old.name):
             old.unlink(missing_ok=True)
 
 

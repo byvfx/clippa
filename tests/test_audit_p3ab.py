@@ -530,6 +530,36 @@ def test_an_unchanged_short_still_gets_its_draft_voice_and_layout_owner(defaults
     assert jsonstate.load(state)["v01_t20"] == {"layout": "watch", "layout_by": "cli", "sig": "s", "words_sig": "w1"}
 
 
+def test_a_short_retitled_meanwhile_gets_no_half_a_sidecar(defaults, tmp_path, monkeypatch):
+    """Another render's new title removed it between the read and the write: merge made it again with two
+    fields, and review.items failed on the missing ones."""
+    from clippa import shorts
+
+    dst = tmp_path / "shorts" / "v01_t20_old.mp4"
+    dst.parent.mkdir()
+    dst.write_bytes(b"x")
+    jsonstate.write(dst.with_suffix(".json"), {"key": "v01_t20", "layout_by": "model"})
+    state = tmp_path / "shorts.json"
+    jsonstate.write(state, {"v01_t20": {"file": "shorts/v01_t20_old.mp4", "layout_by": "model", "sig": "s"}})
+    prev = jsonstate.load(state)["v01_t20"]
+    side = {"key": "v01_t20", "in_s": 1.0, "out_s": 9.0, "layout": "watch", "layout_by": "model"}
+    real = jsonstate.locked
+    other = []
+
+    def locked(path, *a, **kw):   # the other render finishes just before this one has the lock
+        if not other:
+            other.append(1)
+            shorts.save_short(tmp_path, state, dst.with_name("v01_t20_new.mp4"), side, dst, {"title": "New"},
+                              defaults["shorts"], "s2", "w2")
+        return real(path, *a, **kw)
+    monkeypatch.setattr(jsonstate, "locked", locked)
+    shorts.refresh_unchanged(tmp_path, state, prev, "v01_t20", dst, dst, {"title": "Old"}, defaults["shorts"],
+                             "cli", 12.5, "w1")
+    assert other and sorted(p.name for p in dst.parent.iterdir()) == ["v01_t20_new.json"]
+    row = jsonstate.load(state)["v01_t20"]
+    assert (row["file"], row["layout_by"], row["words_sig"]) == ("shorts/v01_t20_new.mp4", "model", "w2")
+
+
 # ---------- worker, auto-approve ----------
 
 def test_a_short_reframed_after_faces_goes_to_review(tmp_path, defaults, monkeypatch):   # #64

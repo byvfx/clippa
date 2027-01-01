@@ -27,6 +27,9 @@ Developing#releases.
   of the video they came with.
 - 01-01: A failed or killed encode no longer leaves half a file under the finished name: the smaller copy for X,
   `clippa doc`'s sounds, stills and master, `clippa perform`'s pieces, and a voiced line, which was then used for good.
+- 01-01: A video still being written is no longer moved or deleted by another run of `clippa perform`, a retake or a
+  story, nor by the clean-up of old temp files when it has been encoding for over a day. A Short given a new title
+  while its old one is being refreshed no longer leaves a broken sidecar, which stopped the review.
 - 01-01: A failed stage's reason in the DM and the war room no longer has this install's folders in it.
 
 ### 2026-12

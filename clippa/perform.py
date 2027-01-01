@@ -107,7 +107,7 @@ def set_aside_renders(out: Path, old: dict | None, new: dict) -> None:
         return (m.get("recording"), m.get("read"), m.get("take_start"),
                 [(p["start"], p["end"]) for p in m.get("pieces", [])])
 
-    renders = sorted(out.glob("render*.mp4"))
+    renders = sorted(f for f in out.glob("render*.mp4") if not atomic.is_temp(f.name))   # a lip-sync's, being written
     if not renders or (old and shape(old) == shape(new)):
         return
     keep = out / "old-renders" / time.strftime("%Y%m%d-%H%M%S")
