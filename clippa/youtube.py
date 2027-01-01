@@ -51,7 +51,7 @@ from zoneinfo import ZoneInfo
 
 from . import jsonstate, schedule, ytquota
 from .bleep import Bleeper
-from .config import for_stream
+from .config import base, for_stream
 from .errors import ClipperError
 from .review import THUMB_COL, draft_fields, full_title, hashtag_line
 from .states import split_key
@@ -765,7 +765,7 @@ def _run(cfg: dict, sched_path: Path, dry_run: bool, limit: int | None, thumbnai
 def upload_due(cfg: dict, sched: dict, sched_path: Path, dry_run: bool, limit: int | None):  # noqa: C901
     """Upload what's due; returns the YouTube client if it made one, and "key: error" for
     each upload that failed."""
-    yc, paths = cfg["youtube"], cfg["paths"]
+    yc, paths = base(cfg)["youtube"], cfg["paths"]   # one channel: its caps are every show's
     tz = ZoneInfo(sched["timezone"])
     now = datetime.now(UTC)
     horizon = now + timedelta(hours=yc["upload_ahead_hours"])
@@ -953,7 +953,7 @@ def retitle(cfg: dict, key: str, text: str, yt=None) -> dict:
     if spare(cfg) < RETITLE_UNITS:
         if e.get("youtube_title") == title:   # our last rename set it: a retry after Kitsu failed
             return e                           # finishes Kitsu's half without the quota
-        raise ClipperError(f"no spare YouTube quota today ({ytquota.summary(cfg['youtube'], cfg['paths']['youtube_quota'])}; "
+        raise ClipperError(f"no spare YouTube quota today ({ytquota.summary(base(cfg)['youtube'], cfg['paths']['youtube_quota'])}; "
                            "the rest is kept for uploads): try tomorrow")
     yt = yt or service(cfg["paths"])
     with snippet_lock(cfg):  # a link backfill mustn't land between the read and the write

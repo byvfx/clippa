@@ -205,7 +205,7 @@ def plan(cfg: dict, slug: str, force: bool = False, claude=None) -> dict:
     told = (f"Timeline:\n{timeline or '(none)'}\n\nConflicts:\n{conflicts or '(none)'}\n\n") if narrated else ""
     user = (f"Story: {b['brief']}\nShow: {show_name}\n\nSummary: {dossier.get('summary') or '(no dossier)'}\n\n"
             f"{told}Angles:\n{angles or '(none)'}\n\n<moments>\n{ms}\n</moments>")
-    budget = Budget(cfg["story"]["budget_usd"], claude, spent_before=claude.cost)
+    budget = Budget(sc["budget_usd"], claude, spent_before=claude.cost)
     out = story.ask(cfg, claude, budget, sc["edit_model"], sc["edit_effort"],
                     prompts.get("story_edit", max_minutes=f"{sc['max_minutes']:g}",
                                 part_s=f"{(sc['lead_s'] + sc['tail_s'] + 15):.0f}-{sc['max_clip_s']}"),

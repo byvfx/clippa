@@ -14,6 +14,9 @@ Developing#releases.
 
 - 01-01: When ffmpeg fails in any stage, the log, the DM and the war room say so in one line
   ("ffmpeg couldn't cut s01.mp4 (exit 1)"), not a traceback with the whole command in it.
+- 01-01: A show's own `[youtube] min_lead_minutes` counts when slots are planned, so a video no longer gets
+  one its upload would call missed. A cast grab in the war room and a preview from the bot's `/item` use
+  the stream's settings too.
 
 ### 2026-12
 

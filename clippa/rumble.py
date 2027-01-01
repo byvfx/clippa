@@ -232,13 +232,14 @@ def prepare(cfg: dict, e: dict, kitsu: list) -> dict:
 
 def push_kitsu(cfg: dict, updates: list[tuple[dict, dict]]) -> None:
     """Set Rumble / Rumble URL columns; adds the columns to the production if missing."""
-    if not cfg["rumble"]["kitsu"] or not updates:
-        return
     from . import review
-    from .config import for_stream
+    from .config import base, for_stream
+
+    if not base(cfg)["rumble"]["kitsu"] or not updates:
+        return
 
     try:
-        gazu = review.connect(cfg["review"])
+        gazu = review.connect(base(cfg)["review"])   # one Kitsu; a production per show
         fmaps: dict[str, dict] = {}  # per Kitsu production, i.e. per show
         states: dict[Path, dict] = {}
         for e, values in updates:

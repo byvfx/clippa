@@ -29,7 +29,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import actions, costs, jsonstate, llm
-from .config import for_stream
+from .config import base, for_stream
 from .errors import ClipperError
 
 READ, WRITE, SPEND = "read", "write", "spend"
@@ -229,7 +229,7 @@ def stream_named(cfg: dict, text: str, whole: bool = False) -> tuple[str | None,
     show_at = next((i for i, w in enumerate(low) if names.show_of(w)), None)
     show = names.show_of(low[show_at]) if show_at is not None else None
     name_end = names.end(low, show_at) if show_at is not None else -1
-    tz = ZoneInfo(cfg["schedule"]["timezone"])
+    tz = ZoneInfo(base(cfg)["schedule"]["timezone"])
     today = datetime.now(tz).date()
     used = set(range(show_at, name_end)) if show else set()
     day = None
@@ -376,7 +376,7 @@ def stream_label(cfg: dict, stream: str) -> str:
         at = datetime.fromisoformat(jsonstate.read(sdir / "meta.json", {}).get("started_at") or "")
     except ValueError:
         return stream
-    return f"{name} {at.astimezone(ZoneInfo(cfg['schedule']['timezone'])):%m-%d}" if name else stream
+    return f"{name} {at.astimezone(ZoneInfo(base(cfg)['schedule']['timezone'])):%m-%d}" if name else stream
 
 
 def short_line(cfg: dict, row: dict, label: bool = True, kind: bool = True) -> str:

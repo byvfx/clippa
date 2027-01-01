@@ -36,7 +36,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import atomic, jsonstate
-from .config import for_stream
+from .config import base, for_stream
 from .errors import ClipperError
 
 KEEP = 1000            # ledger entries kept (the cap reads only the last CAP_DAYS)
@@ -129,7 +129,7 @@ def plan_retry(cfg: dict, f: dict, now: datetime) -> Plan | None:
     failed = _when(run.get("updated")) or _mtime(d / "run.json") or now
     after = failed + timedelta(hours=ck["retry_after_hours"])
     if now < after:
-        tz = ZoneInfo(cfg["schedule"]["timezone"])
+        tz = ZoneInfo(base(cfg)["schedule"]["timezone"])
         return Plan("retry", False, f"one more attempt after {after.astimezone(tz):%m-%d %H:%M} "
                                     f"(the error says {cause!r})")
     planned = (error, run.get("updated"))
@@ -151,11 +151,11 @@ def leftover_tmp(cfg: dict, now_s: float | None = None) -> dict[Path, float]:
     if key in _scanned:
         return dict(_scanned[key])
     found: dict[Path, float] = {}
-    for base in {root, cfg["paths"]["schedule"].parent}:
-        if not base.is_dir():
+    for top in {root, cfg["paths"]["schedule"].parent}:
+        if not top.is_dir():
             continue
-        for pattern in TMP_GLOBS if base == root else ("*.tmp",):
-            for p in base.glob(pattern):
+        for pattern in TMP_GLOBS if top == root else ("*.tmp",):
+            for p in top.glob(pattern):
                 try:
                     if atomic.is_temp(p.name) and p.is_file() and now_s - (t := p.stat().st_mtime) >= TMP_AGE_S:
                         found[p] = t

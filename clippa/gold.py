@@ -231,7 +231,7 @@ def run(cfg: dict, model: str, effort: str = "", prompt_version: str = "", budge
         jobs.append((sdir, scfg, prompts, windows, words, sig, len(want) - len(windows)))
         rebuilt |= {(name, w.get("id") or f"w{w['rank']:02d}") for w in windows}
     missing = sum(j[-1] for j in jobs)
-    version = prompt_version or cfg["scoring"]["prompt_version"]
+    version = prompt_version or "/".join(sorted({j[1]["scoring"]["prompt_version"] for j in jobs}))
     print(f"gold {model}" + (f" @{effort}" if effort else "") + f" (prompt {version}): {len(gold) - missing} "
           f"labelled windows in {len(jobs)} streams" + (f" ({missing} not rebuilt)" if missing else "")
           + f"; estimate ${est:.3f}")

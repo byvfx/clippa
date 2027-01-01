@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 
 from . import jsonstate, stages
-from .config import for_stream, show_args, show_of_channel
+from .config import base, for_stream, show_args, show_of_channel
 from .errors import KEY_REJECTED, OUT_OF_CREDITS, ClipperError
 from .llm import keys_fingerprint
 from .states import PRESHOW_PREFIX, is_preshow
@@ -466,7 +466,7 @@ def local_ready(cfg: dict, root: Path) -> list[Path]:
 
 def pending(cfg: dict) -> list[Path]:
     """Finished recordings whose run isn't done, oldest first, minus ones to wait on."""
-    wc = cfg["worker"]
+    wc = base(cfg)["worker"]
     root: Path = cfg["paths"]["streams"]
     ready = []
     for state_path in sorted(root.glob("*/live/state.json")):

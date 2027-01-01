@@ -56,6 +56,7 @@ from . import (
     alerts,
     blinds,
     cardsync,
+    config,
     daemon,
     digest,
     news,
@@ -936,7 +937,8 @@ def register_commands(bot: Bot) -> None:  # noqa: C901
         def load():
             it = actions.resolve(cfg, item)
             row = actions.refresh(cfg, it)
-            files = [notify.discord_preview(row, cfg["discord"])[0]] if preview else []
+            dc = config.for_stream(cfg, it.stream_dir)["discord"]   # its show's preview size, as its card had
+            files = [notify.discord_preview(row, dc)[0]] if preview else []
             return row, files + ([row["thumbnail"]] if row["thumbnail"] else [])
         try:
             row, files = await bot.blocking(load)
@@ -956,14 +958,15 @@ def register_commands(bot: Bot) -> None:  # noqa: C901
             entries = await bot.blocking(schedule.upcoming, cfg, days)
         except UserError as e:
             return await fail(interaction, e)
-        tz = ZoneInfo(cfg["schedule"]["timezone"])
+        zone = config.base(cfg)["schedule"]["timezone"]
+        tz = ZoneInfo(zone)
         lines = [f"`{datetime.fromisoformat(e['publish_at']).astimezone(tz):%a %m-%d %H:%M}` "
                  f"{e['kind']} · {e['title'][:80]}"
                  + (" · uploaded" if e.get("status") == "uploaded" else "")
                  + (" · pinned" if e.get("source") == "pinned" else "") for e in entries]
         for i, group in enumerate(message_groups(chunks(lines or ["Nothing scheduled."]))):
             await interaction.followup.send(embeds=[
-                discord.Embed(title=f"Next {days} days ({cfg['schedule']['timezone']})" if i + j == 0 else None,
+                discord.Embed(title=f"Next {days} days ({zone})" if i + j == 0 else None,
                               description=p, color=notify.COLORS["accent"]) for j, p in enumerate(group)])
 
     @tree.command(description="Post a stream's review cards to the review channel")

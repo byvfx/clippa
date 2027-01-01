@@ -399,7 +399,7 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
         items, skipped = candidates(cfg, streams_dir, sc, tz)
         old, platforms = previous(out_path)
         placed, skipped = plan(items, skipped, old, platforms, sc, tz, now, start, reshuffle,
-                               lead=timedelta(minutes=cfg["youtube"]["min_lead_minutes"]))
+                               lead=longest_lead(cfg, items))
         entries = sorted(placed.values(), key=lambda e: e["publish_at"])
         result = {"timezone": sc["timezone"], "generated_at": now.isoformat(timespec="seconds"),
                   "entries": entries, "unscheduled": skipped}
@@ -413,6 +413,15 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
     for e in entries:
         print(f"  {entry_line(e, tz)}")
     return result
+
+
+def longest_lead(cfg: dict, items: list[dict]) -> timedelta:
+    """The soonest a new slot may be from now: [youtube] min_lead_minutes, the longest of these
+    items' shows (the upload checks each video against its own show's)."""
+    from .config import for_stream
+
+    cfgs = [cfg, *(for_stream(cfg, cfg["paths"]["streams"] / s) for s in {it["stream"] for it in items})]
+    return timedelta(minutes=max(c["youtube"]["min_lead_minutes"] for c in cfgs))
 
 
 def first_day(sc: dict, now: datetime) -> date:
@@ -435,7 +444,7 @@ def with_pins(cfg: dict, pins: dict[str, str]) -> tuple[dict, list]:
             it["override_text"] = pins[it["key"]]
     old, platforms = previous(cfg["paths"]["schedule"])
     return plan(items, skipped, old, platforms, sc, tz, now, first_day(sc, now), False,
-                lead=timedelta(minutes=cfg["youtube"]["min_lead_minutes"]))
+                lead=longest_lead(cfg, items))
 
 
 def previous(out_path: Path) -> tuple[dict, dict]:
@@ -818,7 +827,7 @@ def push_to_kitsu(cfg: dict, items: list[dict], placed: dict, tz: ZoneInfo,
     call. A value someone typed into the column is put right once a sync has read it.
     every: read every item's column from Kitsu and write the ones that differ."""
     from . import review
-    from .config import for_stream
+    from .config import base, for_stream
 
     by_entity = {it["entity"]: it for it in items if it["entity"]}
     # Also clear entities that were scheduled before but are no longer eligible.
@@ -843,7 +852,7 @@ def push_to_kitsu(cfg: dict, items: list[dict], placed: dict, tz: ZoneInfo,
             todo.append((etype, eid, it["key"], value))
     if not todo:
         return
-    gazu = review.connect(cfg["review"])
+    gazu = review.connect(base(cfg)["review"])
     # Column ids differ per Kitsu production, and each show has its own production.
     fmaps: dict[str, dict] = {}
 

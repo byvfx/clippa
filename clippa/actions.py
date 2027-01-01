@@ -833,7 +833,7 @@ def status(cfg: dict, sync: bool = False, links: bool = True, now: datetime | No
             review.sync(d, cfg, quiet=True)
         streams.append(stream_counts(cfg, d, links=links, now=now))
     data = jsonstate.read(cfg["paths"]["schedule"], {}) or {}
-    tz = ZoneInfo(cfg["schedule"]["timezone"])
+    tz = ZoneInfo(base(cfg)["schedule"]["timezone"])
     now = (now or datetime.now(UTC)).astimezone(tz)   # a caller's now (a test) for the schedule too
     upcoming = [e for e in data.get("entries", [])
                 if now <= datetime.fromisoformat(e["publish_at"]) <= now + timedelta(days=7)]

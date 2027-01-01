@@ -39,7 +39,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import alerts, daemon, jsonstate, repairs, services, streams, worker
-from .config import for_stream
+from .config import base, for_stream
 from .errors import ClipperError
 
 BAD, WARN = "bad", "warn"
@@ -106,7 +106,7 @@ def _waiting_since(d: Path, run: dict) -> str:
 def check_streams(cfg: dict, now: datetime) -> list[dict]:
     """[worker] from the base config, as the worker reads it; [checkup] per stream (a show's or the
     stream's own config.toml may allow a longer stage)."""
-    wc = cfg["worker"]
+    wc = base(cfg)["worker"]
     root: Path = cfg["paths"]["streams"]
     if not root.is_dir():
         return [finding("streams:unreadable", "streams", BAD, f"can't read the streams folder {root}")]
@@ -447,13 +447,13 @@ def check_approvals(cfg: dict, now: datetime) -> list[dict]:
     """An item approved (review.json, which mirrors Kitsu) at least [checkup] approved_hours ago
     that the plan neither scheduled nor skipped with a reason: the replan never saw it. And a plan
     older than approved_hours while serve should replan hourly (0 = off)."""
-    hours = cfg["checkup"]["approved_hours"]
+    hours = base(cfg)["checkup"]["approved_hours"]
     path: Path = cfg["paths"]["schedule"]
     if not hours:
         return []
     plan = jsonstate.load(path) if path.exists() else {}   # no plan yet: every approval is unplanned
     out = []
-    every = cfg["youtube"]["auto_upload_minutes"]
+    every = base(cfg)["youtube"]["auto_upload_minutes"]
     made = _age_s(plan.get("generated_at"), now)
     if plan and every and made > max(hours * 3600, 2 * every * 60):
         out.append(finding("approvals:plan", "approvals", BAD,

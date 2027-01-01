@@ -296,7 +296,7 @@ def health(cfg: dict) -> dict:
     """The services from their heartbeats (clippa/daemon.py), from any machine."""
     root = cfg["paths"]["streams"]
     out: dict = {"services": {}, "retake_running": (root / ".retake.lock").exists(),
-                 "auto_upload_minutes": cfg["youtube"]["auto_upload_minutes"],
+                 "auto_upload_minutes": base(cfg)["youtube"]["auto_upload_minutes"],
                  "sync": SYNC, "tailnet": TAILNET["served"]}
     for name, label in (("serve", "clippa serve"), ("bot", "Discord bot")):
         hb = daemon.heartbeat(cfg, name)
@@ -387,7 +387,8 @@ def views_by_video(cfg: dict) -> dict[str, int | None]:
     return {vid: v.get("views") for vid, v in a.items() if isinstance(v, dict)}
 
 def overview(cfg: dict) -> dict:
-    tz = ZoneInfo(cfg["schedule"]["timezone"])
+    sc = base(cfg)["schedule"]
+    tz = ZoneInfo(sc["timezone"])
     now = datetime.now(tz)
     streams_dir: Path = cfg["paths"]["streams"]
     streams = _streams(cfg)
@@ -406,7 +407,6 @@ def overview(cfg: dict) -> dict:
     sched = jsonstate.read_or(cfg["paths"]["schedule"], {}) or {}
     by_ref = {r["ref"]: r for r in rows}
     entries, views = [], views_by_video(cfg)
-    sc = cfg["schedule"]
     # #20: the open slots (drop targets) go as far ahead as the scheduler plans, at least 14 days
     # (the Week view pages through them), so the entries must reach at least as far, or a taken
     # slot past the cutoff would show as open.
@@ -441,8 +441,8 @@ def overview(cfg: dict) -> dict:
             "streams": infos[:20],
             "items": rows, "schedule": entries, "schedule_generated_at": sched.get("generated_at"),
             "retakes": newest_and_open(hs), "retake_cost": {**retake_cost(hs, now.strftime("%Y-%m"), tz),
-                                                "auto": bool(cfg["retake"]["auto"]),
-                                                "confirm": bool(cfg["retake"]["confirm"])},
+                                                "auto": bool(base(cfg)["retake"]["auto"]),
+                                                "confirm": bool(base(cfg)["retake"]["confirm"])},
             "health": health(cfg), "stages": worker.STAGES,
             "uploads": upload_status(cfg, sched)}
 
