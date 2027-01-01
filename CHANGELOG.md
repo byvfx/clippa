@@ -17,6 +17,7 @@ Developing#releases.
 - 01-01: A show's own `[youtube] min_lead_minutes` counts when slots are planned, so a video no longer gets
   one its upload would call missed. A cast grab in the war room and a preview from the bot's `/item` use
   the stream's settings too.
+- 01-01: A speaker you name while `clippa speakers` is matching voices keeps your name.
 
 ### 2026-12
 

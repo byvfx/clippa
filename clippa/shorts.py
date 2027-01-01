@@ -822,7 +822,7 @@ def refresh_unchanged(stream_dir: Path, state_path: Path, prev: dict, key: str, 
     side_path = dst.with_suffix(".json")
     side = jsonstate.read_or(side_path, {}) or {}
     if side and (side.get("source_audio_s") != outside_s or side.get("layout_by") != how):
-        jsonstate.write(side_path, {**side, "source_audio_s": outside_s, "layout_by": how})
+        jsonstate.merge(side_path, {"source_audio_s": outside_s, "layout_by": how}, ("source_audio_s", "layout_by"))
     if prev.get("layout_by") != how or prev.get("words_sig") != words_sig:
         with jsonstate.update(state_path, {}) as state:
             if key in state:

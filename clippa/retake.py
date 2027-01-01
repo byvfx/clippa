@@ -1218,13 +1218,12 @@ def rewrite_draft(cfg: dict, path: Path, chapters: list[dict]) -> None:
 
     if not path.exists():
         return
-    d = jsonstate.read(path, {})
     bc = cfg["bleep"]
     mask = Bleeper({**bc, "patterns": bc["patterns"] if bc["mode"] != "off" else []}).mask
-    d["chapters"] = chapters
-    d["description"] = mask(description(d["lead"], d["body"], chapters, d["credit"],
-                                        d["hashtags"]))
-    jsonstate.write(path, d)
+    with jsonstate.update(path, {}) as d:
+        d["chapters"] = chapters
+        d["description"] = mask(description(d["lead"], d["body"], chapters, d["credit"],
+                                            d["hashtags"]))
 
 
 def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
