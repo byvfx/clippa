@@ -52,6 +52,41 @@ def test_a_name_inside_an_open_folder_is_that_folders(caught, tmp_path):
         assert len(caught) == stopped
 
 
+CHANGE_IN_PLACE = [lambda p: os.truncate(p, 0), lambda p: os.utime(p, (0, 0)), lambda p: os.chmod(p, 0o600)]
+
+
+@pytest.mark.parametrize("change", CHANGE_IN_PLACE, ids=["truncate", "utime", "chmod"])
+def test_a_file_of_the_checkout_changed_in_place_is_stopped(caught, tmp_path, change):
+    (mine := tmp_path / "a").write_text("x")
+    change(mine)
+    assert not caught
+    with pytest.raises(PermissionError, match="use tmp_path"):
+        change(conftest.ROOT / "no-such-file")
+    assert len(caught) == 1
+
+
+@pytest.mark.parametrize("change", CHANGE_IN_PLACE, ids=["truncate", "utime", "chmod"])
+def test_a_file_of_the_checkout_changed_through_a_link_is_stopped(caught, tmp_path, change, link_or_skip):
+    link_or_skip(conftest.ROOT / "no-such-file", tmp_path / "link")
+    with pytest.raises(PermissionError, match="use tmp_path"):
+        change(tmp_path / "link")
+    assert len(caught) == 1
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="descriptors are looked up in /proc")
+def test_an_open_file_or_folders_descriptor_is_followed(caught):
+    folder, file = os.open(conftest.ROOT, os.O_RDONLY), os.open(conftest.ROOT / "pyproject.toml", os.O_RDONLY)
+    try:
+        for event, args in (("os.utime", ("no-such-file", None, None, folder)), ("os.chmod", ("no-such-file", 0o600, folder)),
+                            ("os.truncate", (file, 0)), ("os.chmod", (file, 0o600, -1))):
+            with pytest.raises(PermissionError, match="use tmp_path"):
+                sys.audit(event, *args)
+    finally:
+        os.close(folder)
+        os.close(file)
+    assert len(caught) == 4
+
+
 def test_a_file_moved_out_of_the_checkout_is_stopped(caught, tmp_path):
     with pytest.raises(PermissionError, match="use tmp_path"):
         os.replace(conftest.ROOT / "no-such-file", tmp_path / "a")

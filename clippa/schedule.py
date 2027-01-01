@@ -34,7 +34,7 @@ same schedule.json works on every machine that sees the streams; read it with vi
 from __future__ import annotations
 
 from collections.abc import Collection
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -656,13 +656,19 @@ def queues(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: Zone
     return queue
 
 
+def after(now: datetime, wait: timedelta) -> datetime:
+    """That much real time from now, in UTC. Python adds to a local time on the wall clock: an hour out
+    when the clocks change in between."""
+    return now.astimezone(UTC) + wait
+
+
 def upload_window(cfg: dict, scfg: dict, now: datetime) -> tuple[datetime, datetime]:
     """(missed up to, due up to) for a slot of a stream with config scfg: its own [youtube]
     min_lead_minutes, and the channel's upload_ahead_hours before that. Counted from the lead, every
     show has as long to upload in, a day's full cap (max_per_24h) included, however long its lead."""
     from .config import base
 
-    missed = now + timedelta(minutes=scfg["youtube"]["min_lead_minutes"])
+    missed = after(now, timedelta(minutes=scfg["youtube"]["min_lead_minutes"]))
     return missed, missed + timedelta(hours=base(cfg)["youtube"]["upload_ahead_hours"])
 
 
@@ -676,7 +682,7 @@ def upload_order(e: dict, scfg: dict) -> tuple[bool, datetime]:
 def soonest(it: dict, now: datetime, lead: timedelta) -> datetime:
     """A new slot for this item has to be later than this: its own show's lead, as the upload checks
     it. Never the longest of every show's: that held the others back until they were stale."""
-    return now + it.get("lead", lead)
+    return after(now, it.get("lead", lead))
 
 
 def fill(p: Placed, queue: dict[str, list[dict]], all_slots: list[tuple[datetime, str]],

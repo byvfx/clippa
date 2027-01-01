@@ -549,13 +549,14 @@ def test_a_short_retitled_meanwhile_gets_no_half_a_sidecar(defaults, tmp_path, m
     def locked(path, *a, **kw):   # the other render finishes just before this one has the lock
         if not other:
             other.append(1)
-            shorts.save_short(tmp_path, state, dst.with_name("v01_t20_new.mp4"), side, dst, {"title": "New"},
+            (made := tmp_path / "made.mp4").write_bytes(b"x")
+            shorts.save_short(tmp_path, state, made, dst.with_name("v01_t20_new.mp4"), side, dst, {"title": "New"},
                               defaults["shorts"], "s2", "w2")
         return real(path, *a, **kw)
     monkeypatch.setattr(jsonstate, "locked", locked)
     shorts.refresh_unchanged(tmp_path, state, prev, "v01_t20", dst, dst, {"title": "Old"}, defaults["shorts"],
                              "cli", 12.5, "w1")
-    assert other and sorted(p.name for p in dst.parent.iterdir()) == ["v01_t20_new.json"]
+    assert other and sorted(p.name for p in dst.parent.iterdir()) == ["v01_t20_new.json", "v01_t20_new.mp4"]
     row = jsonstate.load(state)["v01_t20"]
     assert (row["file"], row["layout_by"], row["words_sig"]) == ("shorts/v01_t20_new.mp4", "model", "w2")
 

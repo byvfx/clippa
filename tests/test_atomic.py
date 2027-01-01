@@ -109,7 +109,7 @@ DIRECT = {
     ("receipts.py", "clip"): 1,                 # both callers hand it a temp, as they do join's
     ("receipts.py", "join"): 1,
     ("record/finalize.py", "join"): 1,          # the recorder's own, one process a stream
-    ("shorts.py", "sample_frames"): 1,          # a run of frames, cleared first
+    ("shorts.py", "sample_frames"): 1,          # into a temp folder
     ("thumbs/frames.py", "grab"): 1,            # a frame, made again each time
     ("timeline.py", "_remux"): 1,               # handed a temp
     ("transcribe.py", "extract_audio"): 1,      # decode_tmp is atomic.beside
@@ -135,7 +135,7 @@ def direct(source: str) -> list[tuple[str, int]]:
         elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "ffmpeg":
             args = node.args
         out = args[-1] if args else None
-        if (out is not None and not isinstance(out, (ast.Constant, ast.Starred))   # "-", and a list added to
+        if (out is not None and getattr(out, "value", None) != "-"   # stdout
                 and not {n.id for n in ast.walk(out) if isinstance(n, ast.Name)} & temps
                 and "-i" in [getattr(a, "value", None) for a in args]):
             found.append((fn, node.lineno))
@@ -164,6 +164,8 @@ def test_ffmpeg_writes_to_a_temp():
     ('with atomic.replacing(out, ".mp4") as tmp:\n        run(["ffmpeg", "-i", a, str(out)])', True),
     ('t = atomic.beside(out)\n    run(["ffmpeg", "-i", a, str(t)])', False),
     ('run(["ffmpeg", "-i", a, "-f", "null", "-"])', False),
+    ('run(["ffmpeg", "-i", a, "out.mp4"])', True),
+    ('run(["ffmpeg", "-i", a, *rest])', True),                                # can't be told: write it out
 ])
 def test_the_scan_tells_an_encode_to_the_finished_name(body, flagged):
     assert bool(direct(f"def f(a, d, out):\n    {body}\n")) is flagged
@@ -215,7 +217,7 @@ GLOBS = {
     ("faces.py", "scan"): "its own sheets and crops, not written through atomic",
     ("local.py", "fetch"): "drops links only",
     ("local.py", "_new_folder"): "reads what a stopped import left: a temp is that too",
-    ("shorts.py", "sample_frames"): "its own frames, not written through atomic",
+    ("shorts.py", "sample_frames"): "a temp folder's frames",
     ("songs.py", "remove"): "everything of that song",
     ("story.py", "status"): "folders",
     ("thumbs/frames.py", "frames"): "its own frames, not written through atomic",

@@ -27,6 +27,8 @@ _WRITES: list[str] | None = None   # this test's writes in the checkout; None be
 CHANGES = {"os.mkdir": ((0, 2),), "os.remove": ((0, 1),), "os.rmdir": ((0, 1),), "os.rename": ((0, 2), (1, 3)),
            "shutil.rmtree": ((0, 1),),   # before it starts: what is in it goes before the folder does
            "os.link": ((1, 3),), "os.symlink": ((1, 2),), "_winapi.CreateJunction": ((1, None),)}
+# those that change the file itself: a link at the path is followed
+INSIDE = {"os.truncate": ((0, None),), "os.utime": ((0, 3),), "os.chmod": ((0, 2),), "os.chown": ((0, 3),)}
 _ALLOWED = ""                      # pytest's own temp folder, wherever --basetemp puts it
 
 
@@ -54,7 +56,13 @@ def _inside(full: str) -> bool:
 
 def _in_folder(path, fd):
     """path as the call means it: a name given with an open folder's descriptor (shutil.rmtree on Linux)
-    is in that folder, not in the current one. None when the folder can't be told."""
+    is in that folder, not in the current one. A descriptor for a path is that open file's. None when
+    it can't be told."""
+    if isinstance(path, int):
+        try:
+            return os.readlink(f"/proc/self/fd/{path}")
+        except OSError:
+            return None
     if not isinstance(fd, int) or fd < 0 or os.path.isabs(os.fsdecode(path)):
         return path
     try:
@@ -88,7 +96,7 @@ def _watch(event: str, args: tuple) -> None:
         paths = [_database(args[0])]
     else:
         paths = [_in_folder(args[i], args[fd] if fd is not None and fd < len(args) else -1)
-                 for i, fd in CHANGES.get(event, ())]
+                 for i, fd in (CHANGES.get(event) or INSIDE.get(event, ()))]
     for path in paths:
         if path is not None and in_checkout(path, contents=event not in CHANGES):
             _WRITES.append(f"{event} {path}")

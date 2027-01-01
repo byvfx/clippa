@@ -373,14 +373,17 @@ def own_file(seg: dict, a: float, b: float) -> bool:
 
 
 def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], seg_dir: Path,
-                   out_dir: Path) -> list[dict]:
+                   out_dir: Path) -> list[dict] | None:
     """The compilation's parts: each segment's sidecar with "path" (the file joined) and
     "file_end_s" (where that file ends). #306: a part in the compilation's parts_override
     ({segment id: [start_s, end_s]}, written by a retake of the compilation, or to keep it as it
     was when one of its segments is retaken) is its own file, cut from the stream like a
     segment, so the compilation and the segment never change each other. An override that only
-    ends a part earlier needs no file of its own: the join stops it there."""
+    ends a part earlier needs no file of its own: the join stops it there. None when its row in
+    segments.json changed meanwhile: a join of the newer row may have cut these parts, so they are
+    put in place and removed only while that file is locked, and the row in it is still comp."""
     over = comp.get("parts_override") or {}
+    rows = stream_dir / "segments.json"
     src = bleep = fx = None
     out = []
     for s in segs:
@@ -398,15 +401,28 @@ def override_parts(stream_dir: Path, cfg: dict, comp: dict, segs: list[dict], se
         if not (dst.exists() and side.get("start_s") == a and side.get("end_s") == b
                 and (side.get("music") or []) == fixed):   # cut again only when it moved
             dst.parent.mkdir(parents=True, exist_ok=True)
-            k, _ = copy_cut(stream_dir, src, dst, a, b, bleep, fx)
-            side = {"id": s["id"], "start_s": a, "end_s": b, "cut_start_s": k, "music": fixed}
-            write_sidecar(dst, side)
+            atomic.sweep(dst)
+            made = atomic.beside(dst, ".mp4")
+            try:
+                k, _ = copy_cut(stream_dir, src, made, a, b, bleep, fx)
+                side = {"id": s["id"], "start_s": a, "end_s": b, "cut_start_s": k, "music": fixed}
+                with jsonstate.locked(rows):
+                    if compilation_row(stream_dir, comp["file"]) != comp:
+                        return None
+                    dst.with_suffix(".json").unlink(missing_ok=True)   # never beside the other cut's video
+                    atomic.replace(made, dst)
+                    write_sidecar(dst, side)
+            finally:
+                atomic.drop(made)
         out.append({**s, "path": dst, "start_s": a, "end_s": b, "cut_start_s": side["cut_start_s"],
                     "file_end_s": b})
     keep = {f"{Path(comp['file']).stem}.{i}" for i in over}
-    for f in (out_dir / PARTS_DIR).glob(f"{Path(comp['file']).stem}.*"):   # an override that's gone
-        if f.name.removesuffix(".json").removesuffix(".mp4") not in keep and not atomic.is_temp(f.name):
-            f.unlink(missing_ok=True)
+    with jsonstate.locked(rows):
+        if compilation_row(stream_dir, comp["file"]) != comp:
+            return None
+        for f in (out_dir / PARTS_DIR).glob(f"{Path(comp['file']).stem}.*"):   # an override that's gone
+            if f.name.removesuffix(".json").removesuffix(".mp4") not in keep and not atomic.is_temp(f.name):
+                f.unlink(missing_ok=True)
     return out
 
 
@@ -479,6 +495,8 @@ def join_compilation(stream_dir: Path, cfg: dict, comp: dict, by_id: dict[str, d
     segs = [jsonstate.load((seg_dir / s["file"]).with_suffix(".json"))
             for s in segs]
     parts = override_parts(stream_dir, cfg, comp, segs, seg_dir, out_dir)
+    if parts is None:
+        return False
     before = {**file_marks([x["path"] for x in parts]), **before}
     part_files = [Path(os.path.relpath(x["path"], stream_dir)).as_posix() for x in parts]
     check_alike(stream_dir, comp, parts, part_files)

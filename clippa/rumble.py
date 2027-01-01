@@ -154,9 +154,8 @@ def release_time(e: dict, cfg: dict) -> str:
     rc, tz = cfg["rumble"], ZoneInfo(cfg["schedule"]["timezone"])
     if rc["schedule"] != "youtube":
         return "publish now"
-    when = datetime.fromisoformat(e["publish_at"]).astimezone(tz) + timedelta(
-        minutes=rc["offset_minutes"])
-    if when <= datetime.now(tz) + timedelta(minutes=15):
+    when = schedule.after(datetime.fromisoformat(e["publish_at"]), timedelta(minutes=rc["offset_minutes"])).astimezone(tz)
+    if when <= schedule.after(datetime.now(UTC), timedelta(minutes=15)):
         return "publish now (its slot has passed)"
     return f"Scheduled: {when:%Y-%m-%d %H:%M %Z} ({when:%a})"
 

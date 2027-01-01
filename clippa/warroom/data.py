@@ -428,7 +428,7 @@ def overview(cfg: dict) -> dict:
     taken = {e["publish_at"][:16] for e in entries if not schedule.yields(e)}  # backfill gives way (#483)
     free = [{"at": when.isoformat(), "kind": kind}
             for when, kind in schedule.slots({**sc, "horizon_days": horizon}, tz, now.date())
-            if when > now + timedelta(minutes=30) and when.isoformat()[:16] not in taken]
+            if when > schedule.after(now, timedelta(minutes=30)) and when.isoformat()[:16] not in taken]
     hs, hue = all_retakes(cfg), show_hues(cfg)
     return {"generated_at": now.isoformat(), "timezone": sc["timezone"],
             "free_slots": free, "rules": {"max_per_day": sc["max_per_day"], "min_gap_minutes": sc["min_gap_minutes"],

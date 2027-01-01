@@ -289,7 +289,7 @@ def slot_plan(cfg: dict, refs: list[str] | None = None, kind: str = "") -> dict:
                 sdir = cfg["paths"]["streams"] / stream
                 earliest, expires = schedule.release_window(cfg, sdir, jsonstate.read_or(sdir / "meta.json", {}))
                 # the show's own lead, as the upload checks it: a slot sooner than that is missed
-                lead = now + timedelta(minutes=for_stream(cfg, sdir)["youtube"]["min_lead_minutes"])
+                lead = schedule.after(now, timedelta(minutes=for_stream(cfg, sdir)["youtube"]["min_lead_minutes"]))
                 windows[stream] = max(lead, earliest), expires
             earliest, expires = windows[stream]
             when = schedule.next_free(k, taken, sc, tz, earliest)

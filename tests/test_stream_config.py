@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from clippa import cast, jsonstate, schedule, warroom
+from clippa import cast, jsonstate, rumble, schedule, warroom
 
 CLIPPA = Path(__file__).resolve().parents[1] / "clippa"
 # calls that turn an id into a stream's folder, or list the folders
@@ -178,6 +178,40 @@ def test_next_slot_waits_for_its_own_shows_lead(slow_lead, monkeypatch):
     monkeypatch.setattr(schedule, "release_window", lambda c, sdir, meta: (now - timedelta(days=1), None))
     at = {p["ref"]: datetime.fromisoformat(p["at"]) for p in warroom.slot_plan(slow_lead, ["a/x", "b/x"])["plan"]}
     assert at["a/x"] >= now + timedelta(days=5) > at["b/x"]
+
+
+def test_a_lead_over_the_spring_clock_change_is_not_an_hour_short(slow_lead, monkeypatch):
+    """Local time plus five days is 119 hours that week, and the upload counts 120: it called the slot missed."""
+    tz = ZoneInfo("America/Los_Angeles")
+    now = datetime(2027, 3, 13, 12, 0, tzinfo=tz)   # the clocks change on the 14th
+    sc = {**slow_lead["schedule"], "timezone": str(tz), "horizon_days": 7, "min_gap_minutes": 0, "max_per_day": 10,
+          **{f"{k}_times": ["12:30", "18:00"] for k in ("short", "segment")}, "stale_days": 0,
+          **{f"{k}_days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] for k in ("short", "segment")}}
+    it = {"kind": "short", "show": "", "title": "", "stream": "a", "id": "x", "file": "", "earliest": now, "expires": None,
+          "lead": timedelta(minutes=7200), "key": "a/x"}
+    p = schedule.Placed({}, {})
+    schedule.fill(p, {"short": [it]}, schedule.slots(sc, tz, now.date()), ("short",), sc, now)
+    planned = datetime.fromisoformat(p.entries["a/x"]["publish_at"])
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+    monkeypatch.setattr(warroom.review, "datetime", Clock)
+    monkeypatch.setattr(warroom.review, "all_rows", lambda c: [{
+        "kind": "segment", "decision": "approved", "hold": False, "scheduled": "", "uploaded": False, "ref": "a/x",
+        "stream": "a", "title": "a"}])
+    monkeypatch.setattr(schedule, "with_pins", lambda c, pins: ({}, []))
+    monkeypatch.setattr(schedule, "release_window", lambda c, sdir, meta: (now - timedelta(days=1), None))
+    row = warroom.slot_plan({**slow_lead, "schedule": sc}, ["a/x"])["plan"][0]
+    missed, _ = schedule.upload_window(slow_lead, {"youtube": {"min_lead_minutes": 7200}}, now)
+    assert planned == datetime.fromisoformat(row["at"]) == datetime(2027, 3, 18, 18, 0, tzinfo=tz) > missed
+
+
+def test_a_rumble_offset_over_the_spring_clock_change(defaults):
+    cfg = {**defaults, "schedule": {**defaults["schedule"], "timezone": "America/Los_Angeles"},
+           "rumble": {**defaults["rumble"], "schedule": "youtube", "offset_minutes": 60}}
+    assert "03:30 PDT" in rumble.release_time({"publish_at": "2099-03-08T01:30:00-08:00"}, cfg)
 
 
 def test_a_cast_grab_uses_its_streams_config(slow_lead, monkeypatch):

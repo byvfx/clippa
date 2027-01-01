@@ -30,6 +30,11 @@ Developing#releases.
 - 01-01: A video still being written is no longer moved or deleted by another run of `clippa perform`, a retake or a
   story, nor by the clean-up of old temp files when it has been encoding for over a day. A Short given a new title
   while its old one is being refreshed no longer leaves a broken sidecar, which stopped the review.
+- 01-01: Two renders of a Short at once, or two joins of a compilation, no longer remove each other's finished video
+  or put the older cut over the newer one. A Short whose title, points or layout change while it renders is rendered
+  again as it is now.
+- 01-01: In the week the clocks go forward, a slot is no longer planned up to an hour inside the upload's lead time,
+  where the upload then called it missed. Rumble's offset counts real time too.
 - 01-01: A failed stage's reason in the DM and the war room no longer has this install's folders in it.
 
 ### 2026-12

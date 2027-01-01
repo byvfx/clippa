@@ -39,11 +39,10 @@ ALIGN = 1           # frames: offsets this close count as one
 
 def decode(path: Path, start: float = 0.0, dur: float | None = None) -> np.ndarray:
     """Mono float32 samples at SR from any file ffmpeg reads (start/dur in seconds)."""
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, start):.3f}",
-           "-protocol_whitelist", "file", "-i", str(path), "-vn", "-af", "aresample=async=1:first_pts=0"]
-    if dur is not None:
-        cmd += ["-t", f"{dur:.3f}"]
-    raw = media.run([*cmd, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], f"read {path.name}",
+    length = [] if dur is None else ["-t", f"{dur:.3f}"]
+    raw = media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, start):.3f}",
+                     "-protocol_whitelist", "file", "-i", str(path), "-vn", "-af", "aresample=async=1:first_pts=0",
+                     *length, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], f"read {path.name}",
                     capture_output=True).stdout
     return np.frombuffer(raw, dtype=np.float32)
 
