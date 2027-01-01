@@ -428,6 +428,30 @@ def test_a_released_slot_is_only_for_the_compilations_own_segments(sc):
     assert when == {"s/comp": "Tue 17:00", "k/new": "Wed 10:00"}
 
 
+def test_a_slot_the_compilation_cant_have_back_goes_to_others(sc):
+    """Its segment is pinned a day later: a Short that can only go on Tuesday was left out, and Tuesday
+    stayed empty."""
+    sc = {**sc, "horizon_days": 3, "max_per_day": 1, "compilation_days": ["tue", "thu"]}
+    old = {"s/comp": kept("s/comp", "compilation", datetime(2026, 11, 3, 17, 0, tzinfo=TZ))}
+    short = lambda: item("k/tue", "short", expires=datetime(2026, 11, 4, 9, 0, tzinfo=TZ))
+    comp = lambda: item("s/comp", "compilation", segment_keys=["s/a"])
+    _, _, when = plan([item("s/a", override_text="2026-11-04 16:00"), short(), comp()], sc, old)
+    assert when == {"s/a": "Wed 16:00", "k/tue": "Tue 10:00", "s/comp": "Thu 14:00"}
+    # only known once its segment is placed, after Tuesday was passed over
+    late = datetime(2026, 11, 4, 0, 0, tzinfo=TZ)
+    _, _, when = plan([item("s/a", earliest=late), short(), comp()], sc, old)
+    assert when == {"s/a": "Wed 16:00", "k/tue": "Tue 10:00", "s/comp": "Thu 14:00"}
+
+
+def test_a_segment_in_its_compilations_slot_counts_once(sc):
+    """The Tuesday slot the segment took still counted as the compilation's too, so the day looked full."""
+    sc = {**sc, "horizon_days": 2, "max_per_day": 2, "segment_times": ["16:00", "19:00"],
+          "compilation_days": ["wed"]}
+    old = {"s/comp": kept("s/comp", "compilation", datetime(2026, 11, 3, 16, 0, tzinfo=TZ))}
+    _, _, when = plan([item("s/a"), item("t/b"), item("s/comp", "compilation", segment_keys=["s/a"])], sc, old)
+    assert when["s/a"] == "Tue 16:00" and when["t/b"] == "Tue 19:00"
+
+
 def test_a_moved_compilation_still_goes_without_a_held_segment(sc):
     """It had its slot with s/held held or pending; s/a moving past it is no reason to drop it. A new one
     still waits for both."""

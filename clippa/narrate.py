@@ -32,7 +32,7 @@ from pathlib import Path
 
 import requests
 
-from . import media, wiki
+from . import atomic, media, wiki
 from .errors import ClipperError
 
 API = "https://api.elevenlabs.io"
@@ -84,13 +84,14 @@ def save(data: bytes, fmt: str, out: Path) -> Path:
     if fmt.startswith("pcm_"):
         data = wav_from_pcm(data, fmt)
     if out.suffix.lstrip(".").lower() == ext(fmt):
-        out.write_bytes(data)
+        with atomic.replacing(out) as part:   # paid for, and kept by its name: never half of one
+            part.write_bytes(data)
         return out
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory() as td, atomic.replacing(out, out.suffix) as part:
         tmp = Path(td) / f"audio.{ext(fmt)}"
         tmp.write_bytes(data)
         media.run(["ffmpeg", "-v", "error", "-y",
-                   "-protocol_whitelist", "file", "-i", str(tmp), str(out)], f"convert the voice to {out.name}")
+                   "-protocol_whitelist", "file", "-i", str(tmp), str(part)], f"convert the voice to {out.name}")
     return out
 
 
@@ -145,12 +146,13 @@ def voice(take: Path, nc: dict, voice_id: str = "", out: Path | None = None) -> 
         voiced = save(data, fmt, Path(td) / f"voiced.{ext(fmt)}")
         if is_video:
             # Picture copied untouched; the new voice replaces the take's audio, same start.
-            media.run(["ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file", "-i", str(take),
-                       "-protocol_whitelist", "file", "-i", str(voiced),
-                       "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                       # a voice a little shorter is padded with silence: the picture runs whole
-                       "-af", "apad", "-shortest", "-movflags", "+faststart", str(out)],
-                      f"put the voice on {take.name}")
+            with atomic.replacing(out, out.suffix) as part:
+                media.run(["ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file", "-i", str(take),
+                           "-protocol_whitelist", "file", "-i", str(voiced),
+                           "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                           # a voice a little shorter is padded with silence: the picture runs whole
+                           "-af", "apad", "-shortest", "-movflags", "+faststart", str(part)],
+                          f"put the voice on {take.name}")
         else:
             save(data, fmt, out)
     print(f"{out}  ({dur:.1f} s, voice {voice_id})")
@@ -187,7 +189,7 @@ def read(nc: dict, text: str, folder: Path) -> Path | None:
     sig = json.dumps([text, nc["voice_id"], nc["tts_model"], nc["tts_settings"]], sort_keys=True)
     name = hashlib.sha1(sig.encode()).hexdigest()[:12]
     # a read voiced before the format changed is still that read: reuse it rather than pay again
-    old = sorted(folder.glob(f"{name}.*"))
+    old = sorted(f for f in folder.glob(f"{name}.*") if not atomic.is_temp(f.name))
     out = old[0] if old else folder / f"{name}.{ext(nc['output_format'])}"
     if not out.exists():
         folder.mkdir(parents=True, exist_ok=True)

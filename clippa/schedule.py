@@ -503,9 +503,18 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
     later_start = bool(sc["start"]) and start > now.date()
     all_slots = slots(sc, tz, min(start, now.date()) if (jump or sc["stale_days"]) and not later_start
                       else start)
+    horizon_end = all_slots[-1][0] if all_slots else now
     released = release_compilations(p, items, queue)
-    fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now, lead, released)
-    after_segments(p, items, queue, skipped, now, all_slots[-1][0] if all_slots else now, released)
+    reserved = released
+    while True:   # again when a slot turns out not to be the compilation's any more: others can have it
+        fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now, lead, reserved)
+        waiting = {it["key"] for it in queue["segment"]} - let_go_of(p, items, queue, now, horizon_end)
+        still = {k: (t, segs) for k, (t, segs) in reserved.items()
+                 if can_return(p, t, segs, sc) and not waiting & set(segs)}
+        if len(still) == len(reserved):
+            break
+        reserved = still
+    after_segments(p, items, queue, skipped, now, horizon_end, released)
     give_back(p, queue, released, sc)
     fill(p, queue, all_slots, ("compilation",), sc, now, lead)
     for kind, rest in queue.items():
@@ -672,11 +681,13 @@ def soonest(it: dict, now: datetime, lead: timedelta) -> datetime:
 
 def fill(p: Placed, queue: dict[str, list[dict]], all_slots: list[tuple[datetime, str]],
          kinds: tuple[str, ...], sc: dict, now: datetime, lead: timedelta = timedelta(0),
-         released: dict[str, tuple[datetime, list[str]]] | None = None) -> None:
+         reserved: dict[str, tuple[datetime, list[str]]] | None = None) -> None:
     """Open slots of these kinds, in time order, each to the first queued item allowed
-    and still current then. released (release_compilations): times only those segments may take."""
+    and still current then. reserved (release_compilations): times only those segments may take, while
+    the compilation can still have them back."""
     def allowed(it: dict, when: datetime) -> bool:
-        kept = [t for t, segments in (released or {}).values() if it["key"] not in segments]
+        kept = [t for t, segments in (reserved or {}).values()
+                if it["key"] not in segments and can_return(p, t, segments, sc)]
         return not kept or (when not in kept and fits(when, p.taken + kept, sc))
 
     for when, kind in all_slots:
@@ -711,32 +722,45 @@ def release_compilations(p: Placed, items: list[dict], queue: dict[str, list[dic
     return released
 
 
+def can_return(p: Placed, when: datetime, segments: list[str], sc: dict) -> bool:
+    """Whether a released compilation could go back to its slot, as the plan stands."""
+    return (when not in p.taken and fits(when, p.taken, sc)
+            and all(datetime.fromisoformat(p.entries[k]["publish_at"]) < when for k in segments if k in p))
+
+
 def give_back(p: Placed, queue: dict[str, list[dict]], released: dict[str, tuple[datetime, list[str]]],
               sc: dict) -> None:
     """A released compilation gets its slot back if its segments (after_segments) and the spacing rules
     still allow it; the others stay in line for a new one."""
     for it in [it for it in queue["compilation"] if it["key"] in released]:
-        when = released[it["key"]][0]
-        if when >= it["earliest"] and when not in p.taken and fits(when, p.taken, sc):
+        when, segments = released[it["key"]]
+        if can_return(p, when, segments, sc):
             queue["compilation"].remove(it)
             p.place(it, when, "auto")
+
+
+def let_go_of(p: Placed, items: list[dict], queue: dict[str, list[dict]], now: datetime | None,
+              horizon_end: datetime | None) -> set[str]:
+    """The segments a compilation goes out without: over budget, stale already (queues() left it out),
+    or still queued with no slot and going stale within the slots looked at."""
+    queued = {it["key"] for it in queue["segment"]}
+    return {it["key"] for it in items if it.get("over")} | {
+        it["key"] for it in items
+        if it["kind"] == "segment" and it.get("expires") and it["key"] not in p
+        and ((now is not None and not current(it, now))
+             or (it["key"] in queued and (horizon_end is None or it["expires"] <= horizon_end)))}
 
 
 def after_segments(p: Placed, items: list[dict], queue: dict[str, list[dict]],
                    skipped: list[dict], now: datetime | None = None,
                    horizon_end: datetime | None = None, released: Collection[str] = ()) -> None:
     """Compilations go out only after every one of their segments has, except segments that
-    won't go at all (over budget or stale): the compilation is where those get seen. Stale is
-    stale already (queues() left it out), or still queued with no slot and going stale within
-    the slots looked at; one that may still get a slot on a later run is waited for. A released
+    won't go at all (let_go_of): the compilation is where those get seen. One that may still get
+    a slot on a later run is waited for. A released
     one (release_compilations) doesn't wait for a segment that's held or pending: it had its slot
     without it."""
     queued = {it["key"] for it in queue["segment"]}
-    let_go = {it["key"] for it in items if it.get("over")} | {
-        it["key"] for it in items
-        if it["kind"] == "segment" and it.get("expires") and it["key"] not in p
-        and ((now is not None and not current(it, now))
-             or (it["key"] in queued and (horizon_end is None or it["expires"] <= horizon_end)))}
+    let_go = let_go_of(p, items, queue, now, horizon_end)
     for it in list(queue["compilation"]):
         keys = it["segment_keys"]
         if any(k not in p and k not in let_go and (k in queued or it["key"] not in released) for k in keys):

@@ -1,6 +1,7 @@
 """Fixes from the 2026-12-13 audit, part 3 (schedule, X, review, retake, scoring, Shorts, ...)."""
 
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -38,6 +39,24 @@ def run_plan(items, sc, old=None, skipped=None):
     placed, left = schedule.plan(items, list(skipped or []), old or {}, {}, sc, TZ, NOW, START,
                                  reshuffle=False)
     return placed, {s["key"]: s["reason"] for s in left}
+
+
+# ---------- x ----------
+
+def test_a_failed_copy_for_x_leaves_the_old_one(tmp_path, monkeypatch):
+    from clippa import xpost
+
+    (tmp_path / "x").mkdir()
+    (old := tmp_path / "x" / "v.mp4").write_bytes(b"the copy from before")
+
+    def full(cmd, what, **kw):
+        Path(cmd[-1]).write_bytes(b"half")
+        raise ClipperError("ffmpeg: No space left on device")
+    monkeypatch.setattr(xpost.media, "size", lambda p: (1920, 1080))
+    monkeypatch.setattr(xpost.media, "run", full)
+    with pytest.raises(ClipperError):
+        xpost.fit(tmp_path / "v.mp4", tmp_path, 720)
+    assert old.read_bytes() == b"the copy from before" and list((tmp_path / "x").iterdir()) == [old]
 
 
 # ---------- schedule ----------
@@ -605,12 +624,12 @@ def test_a_failed_story_render_keeps_the_old_video(story, monkeypatch):   # #9
         return 0
     monkeypatch.setattr(receipts, "clip", good_clip)
     monkeypatch.setattr(receipts, "first_font", lambda paths: ROOT)
-    monkeypatch.setattr(receipts, "join", lambda parts, lst, dst: dst.write_bytes(b"whole video"))
+    monkeypatch.setattr(receipts, "join", lambda parts, dst: dst.write_bytes(b"whole video"))
     monkeypatch.setattr(story_edit, "fetch", lambda cfg, p, dst: dst.write_bytes(b"s") and "")
     monkeypatch.setattr(media, "duration", lambda p: 20.0)
     final = story_edit.cut(cfg, slug, review=False)
 
-    def disk_full(parts, lst, dst):
+    def disk_full(parts, dst):
         dst.write_bytes(b"half")
         raise ClipperError("ffmpeg: No space left on device")
     monkeypatch.setattr(receipts, "join", disk_full)

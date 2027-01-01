@@ -96,6 +96,79 @@ def test_the_scan_tells_a_hand_made_temp(code, flagged):
     assert bool(by_hand(f"def f():\n    {code}\n")) is flagged
 
 
+# (module, function) whose ffmpeg writes a file that isn't a temp of atomic's -> how many, and why it may.
+# The counts only go down, as BEFORE's.
+DIRECT = {
+    ("archive.py", "_encode_flac"): 1,          # sent to Modal and removed, a failed one too
+    ("doc.py", "heard_words"): 1,               # the same, named for its process
+    ("faces.py", "grab"): 1,                    # a frame, made again each time
+    ("faces.py", "scan_frames"): 1,             # into a temp folder
+    ("modal_app.py", "transcribe_url"): 1,      # Modal's own disk
+    ("narrate.py", "voice"): 1,                 # into a temp folder
+    ("perform.py", "lipsync"): 1,               # into a temp folder
+    ("receipts.py", "clip"): 1,                 # both callers hand it a temp, as they do join's
+    ("receipts.py", "join"): 1,
+    ("record/finalize.py", "join"): 1,          # the recorder's own, one process a stream
+    ("shorts.py", "sample_frames"): 1,          # a run of frames, cleared first
+    ("thumbs/frames.py", "grab"): 1,            # a frame, made again each time
+    ("timeline.py", "_remux"): 1,               # handed a temp
+    ("transcribe.py", "extract_audio"): 1,      # decode_tmp is atomic.beside
+}
+
+
+def direct(source: str) -> list[tuple[str, int]]:
+    """(function, line) of every ffmpeg whose output isn't a name from atomic.replacing or atomic.beside: a
+    killed encode leaves half a file under that name, and the next run takes it as done."""
+    found: list[tuple[str, int]] = []
+
+    def visit(node: ast.AST, fn: str, temps: frozenset) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn = node.name
+            temps = frozenset(ast.unparse(n.targets[0]) for n in ast.walk(node) if isinstance(n, ast.Assign)
+                              and ast.unparse(n.value).startswith("atomic.beside("))
+        elif isinstance(node, ast.With):
+            temps |= {ast.unparse(i.optional_vars) for i in node.items if i.optional_vars
+                      and ast.unparse(i.context_expr).startswith("atomic.replacing(")}
+        args = []
+        if isinstance(node, ast.List) and node.elts and getattr(node.elts[0], "value", None) == "ffmpeg":
+            args = node.elts
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "ffmpeg":
+            args = node.args
+        out = args[-1] if args else None
+        if (out is not None and not isinstance(out, (ast.Constant, ast.Starred))   # "-", and a list added to
+                and not {n.id for n in ast.walk(out) if isinstance(n, ast.Name)} & temps
+                and "-i" in [getattr(a, "value", None) for a in args]):
+            found.append((fn, node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, fn, temps)
+
+    visit(ast.parse(source), "<module>", frozenset())
+    return found
+
+
+def test_ffmpeg_writes_to_a_temp():
+    found: dict[tuple[str, str], list[int]] = {}
+    for path in sorted((ROOT / "clippa").rglob("*.py")):
+        for fn, line in direct(path.read_text(encoding="utf-8")):
+            found.setdefault((path.relative_to(ROOT / "clippa").as_posix(), fn), []).append(line)
+    more = [f"clippa/{m}:{n} ({fn})" for (m, fn), ns in found.items() if len(ns) > DIRECT.get((m, fn), 0) for n in ns]
+    assert not more, ('encode into `with atomic.replacing(dst, ".mp4") as tmp:` (clippa/atomic.py), so a failed or '
+                      "killed one leaves nothing under the finished name: " + ", ".join(more))
+    fewer = {k: len(found.get(k, [])) for k, n in DIRECT.items() if len(found.get(k, [])) < n}
+    assert not fewer, f"fewer now: lower DIRECT in tests/test_atomic.py to {fewer}"
+
+
+@pytest.mark.parametrize("body, flagged", [
+    ('out = d / "x.mp4"\n    run(["ffmpeg", "-i", a, str(out)])', True),     # xpost, doc, perform until 2027-01
+    ('with atomic.replacing(out, ".mp4") as tmp:\n        run(["ffmpeg", "-i", a, str(tmp)])', False),
+    ('with atomic.replacing(out, ".mp4") as tmp:\n        run(["ffmpeg", "-i", a, str(out)])', True),
+    ('t = atomic.beside(out)\n    run(["ffmpeg", "-i", a, str(t)])', False),
+    ('run(["ffmpeg", "-i", a, "-f", "null", "-"])', False),
+])
+def test_the_scan_tells_an_encode_to_the_finished_name(body, flagged):
+    assert bool(direct(f"def f(a, d, out):\n    {body}\n")) is flagged
+
+
 def helpers(source: str) -> list[tuple[str, int]]:
     """(function, line) of each file named after another (with_name, with_suffix) that the same function
     removes in a `finally`: what a tool reads for one run, which a second run at once would share."""

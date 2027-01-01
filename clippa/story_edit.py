@@ -364,14 +364,13 @@ def fetch(cfg: dict, p: dict, dst: Path) -> str:
     uploader yt-dlp saw ("" when it didn't say), kept beside the section."""
     seen = dst.with_name(dst.name.removesuffix(".src.mp4") + ".channel.txt")
     if dst.exists():
-        return seen.read_text(encoding="utf-8").strip() if seen.exists() else ""
+        return channel_seen(seen)
     fmt = {"youtube": cfg["receipts"]["format"], "kick": cfg["story"]["kick_format"],
            "odysee": cfg["story"]["odysee_format"]}.get(p["source"])
     if not fmt:
         raise ClipperError(f"{p['id']}: can't download from {p['source']} ({p['url']})")
-    tmp = dst.with_name(dst.stem + ".dl.mp4")
     args = ["--download-sections", f"*{p['start']:.2f}-{p['end']:.2f}", "--force-keyframes-at-cuts",
-            "-f", fmt, "--merge-output-format", "mp4", "--no-playlist", "-o", str(tmp),
+            "-f", fmt, "--merge-output-format", "mp4", "--no-playlist",
             "--print-to-file", "%(channel,uploader|)s", str(seen)]
     if p["source"] == "kick":
         args += ["--referer", "https://kick.com/", "--hls-use-mpegts"]
@@ -381,11 +380,16 @@ def fetch(cfg: dict, p: dict, dst: Path) -> str:
     if p.get("channel_id"):  # yt-dlp can't read a Kick VOD page
         url = kick.vod_address(p["id"], p["channel_id"], p["started_at"], cfg)
     retry = ytdl.AGE + ytdl.BOT if cfg["story"]["youtube_bot_retry"] else ytdl.AGE
-    res, _ = ytdl.run_retrying(cfg, *args, url, retry_on=retry)
-    if res.returncode or not tmp.exists():
-        raise ClipperError(f"{p['id']} yt-dlp: {ytdl.last_error(res)}")
-    atomic.replace(tmp, dst)
-    return seen.read_text(encoding="utf-8").strip() if seen.exists() else ""
+    with ytdl.saving(dst) as tmp:
+        res, _ = ytdl.run_retrying(cfg, *args, "-o", str(tmp), url, retry_on=retry)
+        if res.returncode or not tmp.exists():
+            raise ClipperError(f"{p['id']} yt-dlp: {ytdl.last_error(res)}")
+    return channel_seen(seen)
+
+
+def channel_seen(seen: Path) -> str:
+    """The last line: --print-to-file adds one for each try."""
+    return (seen.read_text(encoding="utf-8").strip().splitlines() or [""])[-1] if seen.exists() else ""
 
 
 def part_words(cfg: dict, p: dict, at: float, seg0: int) -> tuple[list[dict], int]:
@@ -603,7 +607,7 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
                 vo = read(nc, x["text"], sdir / "vo") if nc else None
                 dst = work / f"{x['card']}.mp4"
                 shown = {**x, "header": bleeper.mask(x["header"]), "title": bleeper.mask(x.get("title", ""))}
-                still(work, x["card"], card_lines(fonts, shown), rc, bug, dst, vo,
+                still(card_lines(fonts, shown), rc, bug, dst, vo,
                       min_s=0.0 if vo else reading_s(x, sc["read_wpm"]), extra=":text_align=C")
                 rendered.append(dst)
                 continue
@@ -633,7 +637,7 @@ def cut(cfg: dict, slug: str, force: bool = False, review: bool = True) -> Path:
                 jsonstate.write(work / "bleeps.json", bleeps)
             rendered.append(dst)
         with atomic.replacing(final, ".mp4") as joined:   # #9: the old video stays until the new one is whole
-            join(rendered, work / "concat.txt", joined)
+            join(rendered, joined)
         sig = signature(data, used, seq, nc, timing, lufs)   # with the channels yt-dlp filled in, so the next cut matches
     # where each piece starts in the video, from the rendered pieces' own lengths; a chapter
     # starts at each card, and at each part not set up by a card of its own

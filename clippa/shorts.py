@@ -432,10 +432,11 @@ def save_example(stream_dir: Path, cfg: dict, name: str, at: float) -> Path:
         raise ClipperError(f"no layout {name!r}; this show has {', '.join(layouts_of(cfg['shorts']))}")
     out = example_dir(cfg) / f"{name}.jpg"
     out.parent.mkdir(parents=True, exist_ok=True)
-    media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{at:.3f}",
-               "-protocol_whitelist", "file", "-i", str(source_file(stream_dir)),
-               "-frames:v", "1", "-vf", "scale=768:-2", "-q:v", "3", str(out)],
-              f"read a frame of {stream_dir.name}")
+    with atomic.replacing(out, ".jpg") as tmp:
+        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{at:.3f}",
+                   "-protocol_whitelist", "file", "-i", str(source_file(stream_dir)),
+                   "-frames:v", "1", "-vf", "scale=768:-2", "-q:v", "3", str(tmp)],
+                  f"read a frame of {stream_dir.name}")
     print(f"{out}  (layout {name}, {stream_dir.name} at {at:.1f} s)")
     return out
 

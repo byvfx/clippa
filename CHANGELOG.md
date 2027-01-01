@@ -22,8 +22,11 @@ Developing#releases.
 - 01-01: A speaker you name while `clippa speakers` is matching voices keeps your name, in the transcript too.
 - 01-01: Without ffmpeg, matching songs stops with how to install it. Before, every song counted as unmatched, and
   `strip = "identified"` would have left them in.
-- 01-01: Two cuts, renders or joins of the same video at once no longer share a parts list, a filter graph or a
-  bleep list, and a compilation's chapters and music fixes are always those of the video they came with.
+- 01-01: Two cuts, renders or joins of the same video at once no longer share a parts list, a filter graph, a
+  label or a bleep list (stories and receipts too), and a compilation's chapters and music fixes are always those
+  of the video they came with.
+- 01-01: A failed or killed encode no longer leaves half a file under the finished name: the smaller copy for X,
+  `clippa doc`'s sounds, stills and master, `clippa perform`'s pieces, and a voiced line, which was then used for good.
 - 01-01: A failed stage's reason in the DM and the war room no longer has this install's folders in it.
 
 ### 2026-12
