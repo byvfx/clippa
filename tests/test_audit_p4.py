@@ -329,9 +329,9 @@ def test_uploads_panel_says_missed_and_puts_preshows_first(defaults):
     now = datetime.now(UTC)
     at = lambda h: (now + timedelta(hours=h)).isoformat(timespec="seconds")
     sched = {"entries": [
-        {"key": "missed", "title": "m", "kind": "short", "status": "scheduled", "publish_at": at(0.05)},
-        {"key": "due", "title": "d", "kind": "short", "status": "scheduled", "publish_at": at(2)},
-        {"key": "pre", "title": "p", "kind": "segment", "status": "scheduled", "publish_at": at(50), "source": "asap"},
+        {"key": "missed", "stream": "kick-1", "title": "m", "kind": "short", "status": "scheduled", "publish_at": at(0.05)},
+        {"key": "due", "stream": "kick-1", "title": "d", "kind": "short", "status": "scheduled", "publish_at": at(2)},
+        {"key": "pre", "stream": "kick-1", "title": "p", "kind": "segment", "status": "scheduled", "publish_at": at(50), "source": "asap"},
     ]}
     defaults["youtube"].update(min_lead_minutes=20, upload_ahead_hours=6)
     defaults["paths"]["serve_log"] = None
@@ -339,6 +339,32 @@ def test_uploads_panel_says_missed_and_puts_preshows_first(defaults):
     assert [e["key"] for e in data.upload_status(defaults, sched)["next"]][0] == "pre"
     assert nxt["pre"]["due"] and nxt["due"]["due"] and not nxt["due"]["missed"]
     assert nxt["missed"]["missed"] and not nxt["missed"]["due"]
+
+
+def test_the_uploads_panel_lists_them_as_the_upload_takes_them(defaults):
+    """A long-lead show's next upload was behind six earlier slots, so never on the panel."""
+    slow = defaults["paths"]["streams"] / "slow"
+    slow.mkdir(parents=True)
+    (slow / "config.toml").write_text("[youtube]\nmin_lead_minutes = 7200\n", encoding="utf-8")   # five days
+    at = lambda h: (datetime.now(UTC) + timedelta(hours=h)).isoformat(timespec="seconds")
+    rows = [(f"s{h}", "kick-1", h) for h in range(20, 90, 10)] + [("long", "slow", 130)]
+    sched = {"entries": [{"key": k, "stream": s, "title": k, "kind": "short", "status": "scheduled", "publish_at": at(h)}
+                         for k, s, h in rows]}
+    defaults["paths"]["serve_log"] = None
+    nxt = data.upload_status(defaults, sched)["next"]
+    assert [e["key"] for e in nxt] == ["long", "s20", "s30", "s40", "s50", "s60"] and nxt[0]["due"]
+
+
+def test_a_broken_stream_config_doesnt_take_the_uploads_panel_down(defaults):
+    """Its show's lead is read from there; the page is every show's."""
+    sdir = defaults["paths"]["streams"] / "kick-1"
+    sdir.mkdir(parents=True)
+    (sdir / "config.toml").write_text("[youtube]\nno_such_setting = 1\n", encoding="utf-8")
+    at = (datetime.now(UTC) + timedelta(hours=2)).isoformat(timespec="seconds")
+    sched = {"entries": [{"key": "a", "stream": "kick-1", "title": "a", "kind": "short", "status": "scheduled",
+                          "publish_at": at}]}
+    defaults["paths"]["serve_log"] = None
+    assert data.upload_status(defaults, sched)["next"][0]["due"]
 
 
 def test_a_dead_workers_run_shows_stale_not_running(defaults, tmp_path):
@@ -368,7 +394,6 @@ def test_a_lowres_copy_of_a_cut_replaced_meanwhile_is_dropped(tmp_path, monkeypa
     """#33"""
     src = tmp_path / "c1.mp4"
     src.write_bytes(b"v")
-    monkeypatch.setattr(lowres, "drop_output_link", lambda *a: None)
     bump = [True]
 
     def ffmpeg(cmd, **kw):

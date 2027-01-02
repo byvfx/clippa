@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import actions, jsonstate, notify, review
-from .config import for_stream
+from .config import base, for_stream
 from .errors import ClipperError
 
 log = logging.getLogger("clippa.cardsync")
@@ -37,7 +37,7 @@ def signature(embed: dict, components: list[dict]) -> str:
 
 def stream_dirs(cfg: dict) -> list[Path]:
     """Streams with posted cards, started within refresh_days (0 = all)."""
-    days = cfg["discord"]["refresh_days"]
+    days = base(cfg)["discord"]["refresh_days"]
     cutoff = datetime.now(UTC) - timedelta(days=days) if days else None
     out = []
     for d in actions.review_dirs(cfg):

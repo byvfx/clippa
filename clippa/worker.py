@@ -28,6 +28,7 @@ import copy
 import ctypes
 import logging
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -36,8 +37,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import jsonstate, stages
-from .config import for_stream, show_args, show_of_channel
+from . import atomic, jsonstate, stages
+from .config import base, for_stream, show_args, show_of_channel
 from .errors import KEY_REJECTED, OUT_OF_CREDITS, ClipperError
 from .llm import keys_fingerprint
 from .states import PRESHOW_PREFIX, is_preshow
@@ -61,7 +62,8 @@ def setup_logging() -> None:
 
 
 def cut_videos(stream_dir: Path, subs=("segments", "clips", "compilations")) -> list[Path]:
-    return [v for sub in subs for v in (stream_dir / sub).glob("*.mp4")]
+    return [v for sub in subs for v in (stream_dir / sub).glob("*.mp4")
+            if not atomic.is_temp(v.name)]
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -94,6 +96,17 @@ def exit_text(code: int) -> str:
         except ValueError:
             return f"killed by signal {-code} ({code})"
     return f"exited {code}"
+
+
+def without_roots(cfg: dict, text: str) -> str:
+    """text without the folders this install is in: ffmpeg's own error lines name their file whole,
+    the share included, and a run's error goes to the DM and the war room."""
+    roots = {str(Path(p)) for p in (cfg["paths"]["streams"], base(cfg).get("_dir")) if p}
+    forms = {f for r in roots for f in (r, r.replace("\\", "/"), r.replace("\\", "\\\\"))}
+    for f in sorted((f.rstrip("/\\") for f in forms), key=len, reverse=True):
+        if f:
+            text = re.sub(r"(?<![\w.-])" + re.escape(f) + r"[/\\]+", "", text)
+    return text
 
 
 def keep_awake(on: bool) -> None:
@@ -382,7 +395,8 @@ def run_stream(cfg: dict, stream_dir: Path, config_path: str | None = None,  # n
             if code:
                 st["status"] = "failed"
                 tail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:]
-                run.data.update(status="failed", error=f"{stage} {exit_text(code)}: " + " | ".join(tail))
+                run.data.update(status="failed", error=f"{stage} {exit_text(code)}: "
+                                + without_roots(cfg, " | ".join(tail)))
                 if code == KEY_REJECTED:
                     # The same key would only be refused again: hold the stream until a key
                     # changes (pending) and give back the attempt, which wasn't the stream's fault.
@@ -466,7 +480,7 @@ def local_ready(cfg: dict, root: Path) -> list[Path]:
 
 def pending(cfg: dict) -> list[Path]:
     """Finished recordings whose run isn't done, oldest first, minus ones to wait on."""
-    wc = cfg["worker"]
+    wc = base(cfg)["worker"]
     root: Path = cfg["paths"]["streams"]
     ready = []
     for state_path in sorted(root.glob("*/live/state.json")):

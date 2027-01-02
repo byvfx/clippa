@@ -10,6 +10,33 @@ Developing#releases.
 
 ## Unreleased
 
+### 2027-01
+
+- 01-01: When ffmpeg fails in any stage, the log, the DM and the war room say so in one line
+  ("ffmpeg couldn't cut s01.mp4 (exit 1)"), not a traceback with the whole command in it.
+- 01-01: A show's own `[youtube] min_lead_minutes` counts when slots are planned, so a video no longer gets
+  one its upload would call missed, and a slot it already had moves if the lead is now longer (and its
+  compilation's after it). `upload_ahead_hours` counts from the lead, so a long lead leaves as much time to upload
+  (before, those videos never went up), and the video missed soonest goes up first. A cast grab in the war
+  room and a preview from the bot's `/item` use the stream's settings too.
+- 01-01: A speaker you name while `clippa speakers` is matching voices keeps your name, in the transcript too.
+- 01-01: Without ffmpeg, matching songs stops with how to install it. Before, every song counted as unmatched, and
+  `strip = "identified"` would have left them in.
+- 01-01: Two cuts, renders or joins of the same video at once no longer share a parts list, a filter graph, a
+  label or a bleep list (stories and receipts too), and a compilation's chapters and music fixes are always those
+  of the video they came with.
+- 01-01: A failed or killed encode no longer leaves half a file under the finished name: the smaller copy for X,
+  `clippa doc`'s sounds, stills and master, `clippa perform`'s pieces, and a voiced line, which was then used for good.
+- 01-01: A video still being written is no longer moved or deleted by another run of `clippa perform`, a retake or a
+  story, nor by the clean-up of old temp files when it has been encoding for over a day. A Short given a new title
+  while its old one is being refreshed no longer leaves a broken sidecar, which stopped the review.
+- 01-01: Two renders of a Short at once, or two joins of a compilation, no longer remove each other's finished video
+  or put the older cut over the newer one. A Short whose title, points or layout change while it renders is rendered
+  again as it is now.
+- 01-01: In the week the clocks go forward, a slot is no longer planned up to an hour inside the upload's lead time,
+  where the upload then called it missed. Rumble's offset counts real time too.
+- 01-01: A failed stage's reason in the DM and the war room no longer has this install's folders in it.
+
 ### 2026-12
 
 - 12-28: The sound no longer drops out for a moment (or repeats) where a compilation goes from one segment to the

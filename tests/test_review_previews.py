@@ -26,7 +26,7 @@ def _fake_ffmpeg(monkeypatch, sizes):
         with open(cmd[-1], "wb") as f:
             f.truncate(sizes[len(calls) - 1])
 
-    monkeypatch.setattr(review.subprocess, "run", run)
+    monkeypatch.setattr(review.media.subprocess, "run", run)
     return calls
 
 
@@ -326,7 +326,7 @@ def _render_setup(tmp_path, monkeypatch, its, segs=()):
         calls.append(cmd)
         Path(cmd[-1]).write_bytes(b"x" * 10)
 
-    monkeypatch.setattr(review.subprocess, "run", run)
+    monkeypatch.setattr(review.media.subprocess, "run", run)
     cfg = {"review": {"preview_codec": "libx264", "preview_height": 540, "preview_quality": 23,
                       "preview_fps": 30, "max_upload_mb": 100}, "cut": {"clip_codec": "libx264"}}
     return calls, lambda: review.render_previews(tmp_path, cfg, [dict(it) for it in its])

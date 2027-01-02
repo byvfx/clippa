@@ -27,16 +27,20 @@ tabloid cover beside each new Short from its clip's thumbnail choice (thumbs.sho
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
 import json
 import re
 import statistics
 import subprocess
+import tempfile
 import time
+from collections.abc import Callable, Iterator
 from itertools import pairwise
 from pathlib import Path
 
-from . import jsonstate, media, music, tighten
+from . import atomic, jsonstate, media, music, tighten
 from .bleep import Bleeper
 from .config import DEFAULTS, for_stream
 from .cut import encode_args, ffmpeg_cut, keyframe_before
@@ -271,17 +275,13 @@ def scene_faces(layouts: dict, scenes: list[list], faces: list[dict] | None, a: 
     return [face_centers(layouts[n], faces, a + s, a + e) if faces else {} for s, e, n in scenes]
 
 
-def sample_frames(src: Path, a: float, dur: float, step: float, out_dir: Path,
-                  stem: str) -> list[tuple[float, Path]]:
-    """A small frame every step seconds of src[a, a+dur]: (time in the Short, jpg)."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob(f"{stem}_f*.jpg"):
-        old.unlink()
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}",
-                    "-t", f"{dur:.3f}",
-                    "-protocol_whitelist", "file", "-i", str(src), "-vf", f"fps=1/{step},scale=768:-2",
-                    "-q:v", "5", str(out_dir / f"{stem}_f%03d.jpg")], check=True)
-    frames = sorted(out_dir.glob(f"{stem}_f*.jpg"))
+def sample_frames(src: Path, a: float, dur: float, step: float, out_dir: Path) -> list[tuple[float, Path]]:
+    """A small frame every step seconds of src[a, a+dur], in an empty folder: (time in the Short, jpg)."""
+    media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}",
+               "-t", f"{dur:.3f}",
+               "-protocol_whitelist", "file", "-i", str(src), "-vf", f"fps=1/{step},scale=768:-2",
+               "-q:v", "5", str(out_dir / "f%03d.jpg")], f"read frames of {src.name}")
+    frames = sorted(out_dir.glob("f*.jpg"))
     return [(k * step, f) for k, f in enumerate(frames)]
 
 
@@ -386,19 +386,16 @@ def find_cut(src: Path, a: float, t0: float, t1: float, fps: int = 20) -> float:
 
 
 def detect_scenes(need_claude, prompts: Prompts, sc: dict, layouts: dict, src: Path, a: float,
-                  dur: float, work: Path, stem: str) -> tuple[list[list] | None, str]:
+                  dur: float) -> tuple[list[list] | None, str]:
     """([start, end, layout] stretches covering 0..dur, or None if labelling failed; how).
     A vision model labels a frame every scene_step_s, with the show's reference
     screenshots (layouts/<show>/<layout>.jpg) as anchors. Matching frames to those
     screenshots by pixels was tried and failed: a bright page or a webcam filling the
     screen box looked like the other layout."""
     step = sc["scene_step_s"]
-    frames = sample_frames(src, a, dur, step, work, stem)
-    try:
+    with tempfile.TemporaryDirectory(prefix="clippa-frames-") as own:   # two renders of a Short each have theirs
+        frames = sample_frames(src, a, dur, step, Path(own))
         labels = label_frames(need_claude(), prompts, sc, layouts, frames) if frames else None
-    finally:
-        for _, f in frames:
-            f.unlink(missing_ok=True)
     how = "model"
     if not labels:
         return None, how
@@ -432,9 +429,11 @@ def save_example(stream_dir: Path, cfg: dict, name: str, at: float) -> Path:
         raise ClipperError(f"no layout {name!r}; this show has {', '.join(layouts_of(cfg['shorts']))}")
     out = example_dir(cfg) / f"{name}.jpg"
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{at:.3f}",
-                    "-protocol_whitelist", "file", "-i", str(source_file(stream_dir)),
-                    "-frames:v", "1", "-vf", "scale=768:-2", "-q:v", "3", str(out)], check=True)
+    with atomic.replacing(out, ".jpg") as tmp:
+        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{at:.3f}",
+                   "-protocol_whitelist", "file", "-i", str(source_file(stream_dir)),
+                   "-frames:v", "1", "-vf", "scale=768:-2", "-q:v", "3", str(tmp)],
+                  f"read a frame of {stream_dir.name}")
     print(f"{out}  (layout {name}, {stream_dir.name} at {at:.1f} s)")
     return out
 
@@ -678,19 +677,17 @@ def render(src_cut: Path, dst: Path, parts: list[tuple], ass: Path | None, dur: 
         f":measured_LRA={loud['input_lra']}:measured_thresh={loud['input_thresh']}"
         f":offset={loud['target_offset']}:linear=true,aresample=48000,"
         f"afade=t=in:d={sc['fade_in_s']},afade=t=out:st={max(0.0, dur - fo):.3f}:d={fo:.3f}[aout]")
-    script = dst.with_name(dst.stem + ".graph.txt")
+    script = atomic.beside(dst, ".txt")
     script.write_text(";\n".join(graph), encoding="utf-8")
-    tmp = dst.with_name(dst.stem + ".tmp.mp4")
-    media.drop_output_link(tmp, dst.parent.name)
     try:
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                        "-protocol_whitelist", "file", "-i", str(src_cut),
-                        "-/filter_complex", str(script), "-map", "[vout]", "-map", "[aout]",
-                        "-t", f"{dur:.3f}", *encode_args(codec, sc["crf"]),
-                        "-movflags", "+faststart", str(tmp)], check=True)
+        with atomic.replacing(dst, ".mp4") as tmp:
+            media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                       "-protocol_whitelist", "file", "-i", str(src_cut),
+                       "-/filter_complex", str(script), "-map", "[vout]", "-map", "[aout]",
+                       "-t", f"{dur:.3f}", *encode_args(codec, sc["crf"]),
+                       "-movflags", "+faststart", str(tmp)], f"render {dst.name.split('.')[0]}")
     finally:
-        script.unlink(missing_ok=True)
-    tmp.replace(dst)
+        atomic.drop(script)
     return {"input_lufs": float(loud["input_i"]), "lufs": sc["lufs"]}
 
 
@@ -706,6 +703,29 @@ def on_short(fixed: list[dict], tl) -> list[dict]:
     return out
 
 
+@contextlib.contextmanager
+def work_files(work: Path, key: str, keep: bool) -> Iterator[tuple[Path, Path]]:
+    """(the cut, the captions) a render makes on the way, under names of its own: another render of this
+    Short has another window. They go when it is done; keep, or a render that fails, leaves them as
+    <key>.cut.mp4 and <key>.ass to look at."""
+    work.mkdir(parents=True, exist_ok=True)
+    names = [work / f"{key}.cut.mp4", work / f"{key}.ass"]
+    for name in names:
+        atomic.sweep(name)
+    mine = [atomic.beside(name, name.suffix) for name in names]
+    try:
+        yield mine[0], mine[1]
+    except BaseException:
+        keep = True
+        raise
+    finally:
+        for f, name in zip(mine, names):
+            if keep and f.exists():
+                with contextlib.suppress(OSError):   # the render's own error is the one to report
+                    atomic.replace(f, name)
+            atomic.drop(f)
+
+
 def cut_and_render(stream_dir: Path, cfg: dict, src: Path, words: list[dict], bleepers: tuple,
                    layouts: dict, scenes: list[list], a: float, b: float, work: Path,
                    key: str, dst: Path, codec: str,
@@ -719,38 +739,33 @@ def cut_and_render(stream_dir: Path, cfg: dict, src: Path, words: list[dict], bl
     sc, edit = cfg["shorts"], cfg["edit"]
     audio_bleeper, bleeper = bleepers
     dur = round(b - a, 3)
-    work.mkdir(parents=True, exist_ok=True)
-    cut = work / f"{key}.cut.mp4"
-    n_bleeps = ffmpeg_cut(src, cut, a, b, sc["cut_codec"] or cfg["cut"]["clip_codec"], sc["cut_crf"],
-                          keyframe=keyframe_before(stream_dir, src, a),
-                          bleep=(audio_bleeper, words), fixes=fixes)
-    # The music check's cut stretches go, with or without tightening; the pauses then have what's
-    # left of the room over min_s.
-    dropped = fixes.drops(a, b, words, sc["fps"], sc["min_s"]) if fixes else []
-    gone = sum(d["to"] - d["from"] for d in dropped)
-    pauses = tighten.cuts(words, a, b, tighten.quiet_spans(cut, edit), edit,
-                          audio_bleeper.pad if audio_bleeper.on else 0.0,
-                          max(0.0, dur - sc["min_s"] - gone), sc["fps"]) if tight else []
-    pauses = tighten.merge(pauses + dropped)
-    tl = tighten.Timeline(pauses, dur)
-    if pauses:  # the scenes and captions move onto the tightened clock; a scene that was all pause goes
-        faces = faces or [{}] * len(scenes)
-        kept = [(s, f) for s, f in zip(tl.scenes(scenes), faces) if s[1] > s[0]]
-        scenes, faces = [s for s, _ in kept], [f for _, f in kept]
-        # A word inside a dropped stretch (sung lyrics) goes with it, not into the captions.
-        words = tl.words([w for w in words if a - 1 <= w["start"] <= b + 1
-                          and not any(d["from"] <= w["start"] - a and w["end"] - a <= d["to"] for d in dropped)], a)
-    W, H = media.size(cut)
-    parts = [(s, e, panel_crops(layouts[n], W, H, sc["width"], sc["height"], (faces or [{}] * len(scenes))[j]))
-             for j, (s, e, n) in enumerate(scenes)]
-    ass = work / f"{key}.ass" if sc["captions"] else None
-    n_caps = write_ass(words, a, tl.length, sc, [(s, e, layouts[n]) for s, e, n in scenes],
-                       bleeper, ass) if ass else 0
-    loud = render(cut, dst, parts, ass, tl.length, sc, codec, tl.select(sc["fps"]) if pauses else "")
-    if not sc["keep_work"]:
-        cut.unlink(missing_ok=True)
-        if ass:
-            ass.unlink(missing_ok=True)
+    with work_files(work, key, sc["keep_work"]) as (cut, captions):
+        n_bleeps = ffmpeg_cut(src, cut, a, b, sc["cut_codec"] or cfg["cut"]["clip_codec"], sc["cut_crf"],
+                              keyframe=keyframe_before(stream_dir, src, a),
+                              bleep=(audio_bleeper, words), fixes=fixes)
+        # The music check's cut stretches go, with or without tightening; the pauses then have what's
+        # left of the room over min_s.
+        dropped = fixes.drops(a, b, words, sc["fps"], sc["min_s"]) if fixes else []
+        gone = sum(d["to"] - d["from"] for d in dropped)
+        pauses = tighten.cuts(words, a, b, tighten.quiet_spans(cut, edit), edit,
+                              audio_bleeper.pad if audio_bleeper.on else 0.0,
+                              max(0.0, dur - sc["min_s"] - gone), sc["fps"]) if tight else []
+        pauses = tighten.merge(pauses + dropped)
+        tl = tighten.Timeline(pauses, dur)
+        if pauses:  # the scenes and captions move onto the tightened clock; a scene that was all pause goes
+            faces = faces or [{}] * len(scenes)
+            kept = [(s, f) for s, f in zip(tl.scenes(scenes), faces) if s[1] > s[0]]
+            scenes, faces = [s for s, _ in kept], [f for _, f in kept]
+            # A word inside a dropped stretch (sung lyrics) goes with it, not into the captions.
+            words = tl.words([w for w in words if a - 1 <= w["start"] <= b + 1
+                              and not any(d["from"] <= w["start"] - a and w["end"] - a <= d["to"] for d in dropped)], a)
+        W, H = media.size(cut)
+        parts = [(s, e, panel_crops(layouts[n], W, H, sc["width"], sc["height"], (faces or [{}] * len(scenes))[j]))
+                 for j, (s, e, n) in enumerate(scenes)]
+        ass = captions if sc["captions"] else None
+        n_caps = write_ass(words, a, tl.length, sc, [(s, e, layouts[n]) for s, e, n in scenes],
+                           bleeper, ass) if ass else 0
+        loud = render(cut, dst, parts, ass, tl.length, sc, codec, tl.select(sc["fps"]) if pauses else "")
     return n_bleeps, n_caps, loud, pauses, tl.length
 
 
@@ -779,17 +794,49 @@ def write_draft(stream_dir: Path, clip_video: Path, short_video: Path, pick: dic
         jsonstate.write(out, draft)
 
 
-def save_short(stream_dir: Path, state_path: Path, dst: Path, side: dict, clip_video: Path,
-               pick: dict, sc: dict, sig: str, words_sig: str = "") -> None:
-    """A rendered Short's sidecar, upload draft and shorts.json entry; the files of an
-    earlier title go."""
+def still_wanted(stream_dir: Path, state_path: Path, key: str, pick: dict, cand: dict, prev: dict, how: str) -> bool:
+    """Whether what this render was made from still stands: the pick's number, title and points, and what a
+    retake set for the Short. Not when a rescore or a retake changed one meanwhile: another render has, or
+    will have, the Short as it is now."""
+    def chosen(row: dict) -> str | None:   # the layout a person gave it
+        return row.get("layout") if row.get("layout_by", "model") not in ("model", "only") else None
+    cands = jsonstate.load(stream_dir / "candidates.json")
+    now = next((p for i, p in numbered_picks(cands["pass_b"].get("picks", [])) if f"v{i:02d}_{p['id']}" == key), None)
+    c = next((r for r in cands["pass_a"] if r["id"] == pick["id"]), None)
+    row = jsonstate.read(state_path, {}).get(key, {})
+    return (now is not None and c is not None and now["title"] == pick["title"]
+            and all(c.get(k) == cand.get(k) for k in ("in_s", "out_s", "short_in_s", "short_out_s"))
+            and all(row.get(k) == prev.get(k) for k in ("window_override", "tighten"))
+            and (how in ("cli", "kitsu") or chosen(row) == chosen(prev)))
+
+
+def save_short(stream_dir: Path, state_path: Path, made: Path, dst: Path, side: dict, clip_video: Path,
+               pick: dict, sc: dict, sig: str, words_sig: str = "", wanted: Callable[[], bool] = lambda: True) -> bool:
+    """The rendered video `made` put in place as dst, with its sidecar, upload draft and shorts.json entry;
+    the files of an earlier title go. All of it holding shorts.json's lock, so of two renders of a Short
+    one's files and entry are left, whole. False, with nothing changed, when it isn't wanted any more."""
+    try:
+        with jsonstate.locked(state_path):
+            if not wanted():
+                return False
+            atomic.replace(made, dst)
+            _record(stream_dir, state_path, dst, side, clip_video, pick, sc, sig, words_sig)
+            return True
+    finally:
+        atomic.drop(made)
+
+
+def _record(stream_dir: Path, state_path: Path, dst: Path, side: dict, clip_video: Path,
+            pick: dict, sc: dict, sig: str, words_sig: str) -> None:
     key = side["key"]
     for old in dst.parent.glob(f"{key}_*.mp4"):  # a retitled pick leaves its old file
-        if old != dst:
-            old.unlink(missing_ok=True)
-            old.with_suffix(".json").unlink(missing_ok=True)
-            old.with_suffix(".jpg").unlink(missing_ok=True)
-    jsonstate.write(dst.with_suffix(".json"), side)
+        if old != dst and not atomic.is_temp(old.name):   # one another render is writing
+            with jsonstate.locked(old.with_suffix(".json")):   # refresh_unchanged may be changing it
+                old.unlink(missing_ok=True)
+                old.with_suffix(".json").unlink(missing_ok=True)
+                old.with_suffix(".jpg").unlink(missing_ok=True)
+    with jsonstate.locked(dst.with_suffix(".json")):
+        jsonstate.write(dst.with_suffix(".json"), side)
     write_draft(stream_dir, clip_video, dst, pick, sc)
     multi = {"scenes": side["scenes"]} if "scenes" in side else {}
     # The pauses cut, in stream seconds: a retake reads them to place a note's times.
@@ -821,12 +868,14 @@ def refresh_unchanged(stream_dir: Path, state_path: Path, prev: dict, key: str, 
     picked the same one owns it now)."""
     write_draft(stream_dir, clip_video, dst, pick, sc)
     side_path = dst.with_suffix(".json")
-    side = jsonstate.read_or(side_path, {}) or {}
-    if side and (side.get("source_audio_s") != outside_s or side.get("layout_by") != how):
-        jsonstate.write(side_path, {**side, "source_audio_s": outside_s, "layout_by": how})
+    now = {"source_audio_s": outside_s, "layout_by": how}
+    with jsonstate.locked(side_path):   # read under the lock: another render's new title may have removed it
+        side = jsonstate.read_or(side_path, {}) or {}
+        if side and {**side, **now} != side:
+            jsonstate.write(side_path, {**side, **now})
     if prev.get("layout_by") != how or prev.get("words_sig") != words_sig:
         with jsonstate.update(state_path, {}) as state:
-            if key in state:
+            if key in state and state[key].get("file") == prev.get("file"):   # not that render's row
                 state[key].update(layout_by=how, words_sig=words_sig)
 
 
@@ -834,11 +883,11 @@ def refresh_unchanged(stream_dir: Path, state_path: Path, prev: dict, key: str, 
 
 def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str | None = None,  # noqa: C901
         force: bool = False, rescene: bool = False, check: bool = False,
-        tight: bool | None = None) -> list[dict]:
+        tight: bool | None = None, tries: int = 2) -> list[dict]:
     """rescene: label the scenes again for Shorts whose layout the model chose (re-renders
     the ones that come out different). check: print each Short's scenes, render nothing.
     tight: False keeps the chosen Shorts' pauses from now on ([edit] tighten), True lifts
-    that again; None leaves it as it is."""
+    that again; None leaves it as it is. tries: how often more to render one that changed meanwhile."""
     cfg = for_stream(cfg, stream_dir)
     sc = cfg["shorts"]
     codec = sc["codec"] or cfg["cut"]["clip_codec"]
@@ -882,7 +931,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
         claude = claude or Claude(cfg)
         return claude
 
-    done = []
+    done, again = [], []
     for i, p in numbered_picks(picks):
         if ids and p["id"] not in ids and f"v{i:02d}" not in ids:
             continue
@@ -908,8 +957,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
         scenes, how = choose_layout(layout, review.get(key, {}), prev, layouts, a, b,
                                     rescene or check)
         if scenes is None:
-            scenes, how = detect_scenes(need_claude, layout_prompts, sc, pickable(layouts), src, a,
-                                        dur, work, key)
+            scenes, how = detect_scenes(need_claude, layout_prompts, sc, pickable(layouts), src, a, dur)
             if scenes is None:
                 print(f"  {key}: frame labels didn't come back whole; using {sc['default_layout']}")
                 scenes = [[0.0, dur, sc["default_layout"]]]
@@ -928,7 +976,7 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
                               {**{k: cfg["edit"][k] for k in tighten.KEYS}, "min_s": sc["min_s"],
                                "fps": sc["fps"], "bleep_pad": audio_bleeper.pad if audio_bleeper.on else 0.0}
                               if cut_tight else None, fixed)
-        clips = sorted((stream_dir / "clips").glob(f"{i:02d}_{p['id']}_*.mp4"))
+        clips = sorted(c for c in (stream_dir / "clips").glob(f"{i:02d}_{p['id']}_*.mp4") if not atomic.is_temp(c.name))
         clip_video = clips[0] if clips else dst
         outside_s = outside_voice_s(words, a, b, cfg["meta"]["cast"])
         wsig = words_signature(words, a, b, bleeper, audio_bleeper)
@@ -938,9 +986,11 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
             continue
         if dur < sc["min_s"]:  # grow_window found no whole lines to add (#77 L16)
             print(f"  {key}: {dur:.1f} s is under [shorts] min_s ({sc['min_s']} s)", flush=True)
+        atomic.sweep(dst)
+        made = atomic.beside(dst, ".mp4")   # save_short puts it in place, if it is still wanted then
         n_bleeps, n_caps, loud, pauses, length = cut_and_render(
             stream_dir, cfg, src, words, (audio_bleeper, bleeper), layouts, scenes,
-            a, b, work, key, dst, codec, in_scenes, cut_tight, fx)
+            a, b, work, key, made, codec, in_scenes, cut_tight, fx)
         if pauses:  # the review card's scene times as the tightened Short plays them
             label = scenes_label([s for s in tighten.Timeline(pauses, dur).scenes(scenes) if s[1] > s[0]])
         multi = {"scenes": scenes} if len(scenes) > 1 else {}
@@ -951,7 +1001,11 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
                 "clip": clip_video.name if clip_video != dst else "",
                 **({"tightened": {"removed_s": round(dur - length, 3), "pauses": pauses}} if pauses else {}),
                 **({"music": on_short(fixed, tighten.Timeline(pauses, dur))} if fixed else {})}
-        save_short(stream_dir, state_path, dst, side, clip_video, p, sc, sig, wsig)
+        if not save_short(stream_dir, state_path, made, dst, side, clip_video, p, sc, sig, wsig,
+                          functools.partial(still_wanted, stream_dir, state_path, key, p, c, prev, how)):
+            print(f"  {key}: its title, points or layout changed while it rendered; rendering it as it is now", flush=True)
+            again.append(p["id"])
+            continue
         done.append(side)
         tightened = f", cut {tighten.label(pauses)}" if pauses else ""
         print(f"{key}  {length:5.1f}s  {label:<8} ({how})  {n_caps} captions, {n_bleeps} bleeps"
@@ -971,6 +1025,11 @@ def run(stream_dir: Path, cfg: dict, ids: list[str] | None = None, layout: str |
             thumbs.shorts_only(stream_dir, cfg, {s["key"] for s in done})
         except Exception as e:  # noqa: BLE001  # a cover is optional; the Short is done
             print(f"  warning: Short covers: {type(e).__name__}: {e}")
+    if again and not tries:
+        raise ClipperError(f"{stream_dir.name}: {', '.join(again)} kept changing while rendered; when that is done: "
+                           f"clippa shorts {stream_dir.name} --items {','.join(again)}")
+    if again:   # not forced: the run that changed it may have rendered it already
+        done += run(stream_dir, cfg, again, layout, tries=tries - 1)
     return done
 
 

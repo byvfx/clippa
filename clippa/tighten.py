@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import math
 import re
-import subprocess
 from itertools import pairwise
 from pathlib import Path
+
+from . import media
 
 # The [edit] keys that change what tightening cuts (a Short's signature has them).
 KEYS = ("max_gap_s", "keep_gap_s", "keep_turn_s", "min_cut_s", "silence_db")
@@ -25,11 +26,11 @@ KEYS = ("max_gap_s", "keep_gap_s", "keep_turn_s", "min_cut_s", "silence_db")
 def quiet_spans(video: Path, ec: dict) -> list[tuple[float, float]]:
     """(start, end) of the stretches of `video` quieter than [edit] silence_db for at least
     min_cut_s, in seconds from its start. A silence still going at the end runs to inf."""
-    log = subprocess.run(["ffmpeg", "-hide_banner", "-nostats",
-                          "-protocol_whitelist", "file", "-i", str(video), "-vn", "-af",
-                          f"silencedetect=noise={ec['silence_db']}dB:d={ec['min_cut_s']}",
-                          "-f", "null", "-"], check=True, capture_output=True, text=True,
-                         encoding="utf-8", errors="replace").stderr
+    log = media.run(["ffmpeg", "-hide_banner", "-nostats",
+                     "-protocol_whitelist", "file", "-i", str(video), "-vn", "-af",
+                     f"silencedetect=noise={ec['silence_db']}dB:d={ec['min_cut_s']}",
+                     "-f", "null", "-"], f"read {video.name}", capture_output=True, text=True,
+                    encoding="utf-8", errors="replace").stderr
     starts = [max(0.0, float(m)) for m in re.findall(r"silence_start: (-?[\d.]+)", log)]
     ends = [float(m) for m in re.findall(r"silence_end: ([\d.]+)", log)]
     return list(zip(starts, ends + [math.inf] * (len(starts) - len(ends))))

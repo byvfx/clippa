@@ -134,3 +134,22 @@ def test_drop_output_link_that_cannot_go_is_one_line(tmp_path, junction_or_skip,
     with pytest.raises(ClipperError) as err:
         media.drop_output_link(tmp_path / "x.tmp.mp4", "kick-1")
     assert str(err.value) == "kick-1: couldn't drop the linked x.tmp.mp4 (Access is denied)"
+
+
+def test_a_failed_tool_is_one_line_without_its_command(monkeypatch, capsys):
+    def fail(cmd, **kw):
+        raise subprocess.CalledProcessError(3199971767, cmd, stderr=b"moov atom not found\n" if kw else None)
+    monkeypatch.setattr(media.subprocess, "run", fail)
+    cmd = ["ffmpeg", "-i", "//nas/share/streams/kick-1/source.ts", "out.mp4"]
+    with pytest.raises(ClipperError) as e:
+        media.run(cmd, "cut s01.mp4", capture_output=True)
+    assert str(e.value) == "ffmpeg couldn't cut s01.mp4 (exit -1094995529)"
+    assert capsys.readouterr().err == "moov atom not found\n"   # captured, so it is said here
+
+
+def test_a_missing_tool_says_where_to_get_it(monkeypatch):
+    def gone(cmd, **kw):
+        raise FileNotFoundError(2, "No such file", "ffprobe")
+    monkeypatch.setattr(media.subprocess, "run", gone)
+    with pytest.raises(ClipperError, match="ffprobe not found: put it on PATH"):
+        media.run(["ffprobe", "x.ts"], "read x.ts")

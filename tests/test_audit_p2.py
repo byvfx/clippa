@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from clippa import (
+    atomic,
     doc,
     gold,
     investigate,
@@ -236,12 +237,13 @@ def test_take_detection_finds_the_read_and_not_unrelated_sound():
 
 def test_a_new_prepare_moves_the_old_renders_aside(tmp_path):
     (tmp_path / "render1.mp4").write_bytes(b"x")
+    (live := atomic.beside(tmp_path / "render2.mp4", ".mp4")).write_bytes(b"a lip-sync still writing")
     old = {"recording": "r", "read": "a", "take_start": 1.0, "pieces": [{"start": 0, "end": 5}]}
     perform.set_aside_renders(tmp_path, old, old)
     assert (tmp_path / "render1.mp4").exists()
     perform.set_aside_renders(tmp_path, old, {**old, "take_start": 9.0})
     assert not (tmp_path / "render1.mp4").exists()
-    assert list((tmp_path / "old-renders").glob("*/render1.mp4"))
+    assert list((tmp_path / "old-renders").glob("*/render1.mp4")) and live.exists()
 
 
 # ---------- people ----------

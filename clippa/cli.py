@@ -348,10 +348,11 @@ def cmd_record(cfg: dict, args: argparse.Namespace) -> None:
     if args.action == "finalize":
         record.finalize(stream_dir(cfg, args.stream), cfg)
         return
-    chans = record.channel_list(cfg["record"])
+    rc = config.base(cfg)["record"]   # the recorder watches every show's channels
+    chans = record.channel_list(rc)
     if args.action == "now":
         known = {c["slug"]: c for c in chans}
-        chans = [known.get(args.channel) or {**cfg["record"], "slug": args.channel}]
+        chans = [known.get(args.channel) or {**rc, "slug": args.channel}]
         if args.max_s:
             chans[0]["end_grace_s"] = 0
     elif args.channel:
@@ -508,18 +509,18 @@ def cmd_cast(cfg: dict, args: argparse.Namespace) -> None:
         return cast.set_label(cfg, args.person, args.id, args.label)
     if a == "set":
         return cast.set_info(cfg, args.person, args.alias, args.channel)
-    if a == "grab":  # the stream's show may set its own [cast] (label_model, target)
-        sdir = stream_dir(cfg, args.stream)
-        cfg = config.for_stream(cfg, sdir)
+    sdir = stream_dir(cfg, args.stream) if a == "grab" else None
+    # a grab's stream's show may set its own [cast] (label_model, target); the rest have no stream
+    ccfg = config.for_stream(cfg, sdir) if sdir else cfg
     claude = None
-    if cfg["cast"]["label_model"] and not args.no_label:
+    if ccfg["cast"]["label_model"] and not args.no_label:
         from .llm import Claude
 
-        claude = Claude(cfg)
+        claude = Claude(ccfg)
     if a == "add":
         cast.add_file(cfg, args.person, args.src, claude)
     elif a == "grab":
-        print(f"{cast.grab(cfg, sdir, args.person, args.n, claude, needed=args.needed)} new photo(s)")
+        print(f"{cast.grab(ccfg, sdir, args.person, args.n, claude, needed=args.needed)} new photo(s)")
     elif a == "auto":
         print(f"{cast.auto(cfg, claude)} new photo(s)")
     elif a == "find":
@@ -987,7 +988,7 @@ def cmd_review(cfg: dict, args: argparse.Namespace) -> None:
     if args.action == "auto":
         from . import review_auto
 
-        tz = cfg["schedule"]["timezone"]
+        tz = config.base(cfg)["schedule"]["timezone"]
         if args.json:
             with to_stderr():
                 found = review_auto.run(cfg, args.stream, apply=not args.dry_run)
@@ -1231,23 +1232,30 @@ def near_stage(names, stages) -> str:
     return "; ".join(hints) if hints else f"stages: {', '.join(stages)}"
 
 
-def cmd_run(cfg: dict, args: argparse.Namespace) -> None:
+def run_stages(cfg: dict, args: argparse.Namespace) -> list[str] | None:
+    """The stages --only or --from asks for; None: the stream's defaults."""
     from . import stages as stage_table
     from . import worker
 
+    if not (args.only or args.from_):
+        return None
+    if args.from_ and args.from_ not in worker.STAGES:  # #77 L14
+        raise ClipperError(f"run: unknown stage {args.from_!r}; {near_stage([args.from_], worker.STAGES)}")
+    if args.only and args.from_:
+        raise ClipperError("run: --only or --from, not both")
+    stages = args.only.split(",") if args.only else stage_table.from_stage(args.from_, cfg["worker"])
+    bad = set(stages) - set(worker.STAGES)
+    if bad:
+        raise ClipperError(f"run: unknown stage {sorted(bad)}; {near_stage(bad, worker.STAGES)}")
+    return stages
+
+
+def cmd_run(cfg: dict, args: argparse.Namespace) -> None:
+    from . import worker
+
     worker.setup_logging()
-    stages = None
-    if args.only or args.from_:
-        if args.from_ and args.from_ not in worker.STAGES:  # #77 L14
-            raise ClipperError(f"run: unknown stage {args.from_!r}; {near_stage([args.from_], worker.STAGES)}")
-        if args.only and args.from_:
-            raise ClipperError("run: --only or --from, not both")
-        stages = args.only.split(",") if args.only else stage_table.from_stage(args.from_, cfg["worker"])
-        bad = set(stages) - set(worker.STAGES)
-        if bad:
-            raise ClipperError(f"run: unknown stage {sorted(bad)}; {near_stage(bad, worker.STAGES)}")
     try:
-        ok = worker.run_stream(cfg, stream_dir(cfg, args.stream), config_path(args), stages,
+        ok = worker.run_stream(cfg, stream_dir(cfg, args.stream), config_path(args), run_stages(cfg, args),
                                force=args.force or bool(args.from_))
     except worker.Busy as e:
         raise ClipperError(str(e)) from e

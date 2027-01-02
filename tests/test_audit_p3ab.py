@@ -1,6 +1,7 @@
 """Fixes from the 2026-12-13 audit, part 3 (schedule, X, review, retake, scoring, Shorts, ...)."""
 
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -38,6 +39,24 @@ def run_plan(items, sc, old=None, skipped=None):
     placed, left = schedule.plan(items, list(skipped or []), old or {}, {}, sc, TZ, NOW, START,
                                  reshuffle=False)
     return placed, {s["key"]: s["reason"] for s in left}
+
+
+# ---------- x ----------
+
+def test_a_failed_copy_for_x_leaves_the_old_one(tmp_path, monkeypatch):
+    from clippa import xpost
+
+    (tmp_path / "x").mkdir()
+    (old := tmp_path / "x" / "v.mp4").write_bytes(b"the copy from before")
+
+    def full(cmd, what, **kw):
+        Path(cmd[-1]).write_bytes(b"half")
+        raise ClipperError("ffmpeg: No space left on device")
+    monkeypatch.setattr(xpost.media, "size", lambda p: (1920, 1080))
+    monkeypatch.setattr(xpost.media, "run", full)
+    with pytest.raises(ClipperError):
+        xpost.fit(tmp_path / "v.mp4", tmp_path, 720)
+    assert old.read_bytes() == b"the copy from before" and list((tmp_path / "x").iterdir()) == [old]
 
 
 # ---------- schedule ----------
@@ -511,6 +530,37 @@ def test_an_unchanged_short_still_gets_its_draft_voice_and_layout_owner(defaults
     assert jsonstate.load(state)["v01_t20"] == {"layout": "watch", "layout_by": "cli", "sig": "s", "words_sig": "w1"}
 
 
+def test_a_short_retitled_meanwhile_gets_no_half_a_sidecar(defaults, tmp_path, monkeypatch):
+    """Another render's new title removed it between the read and the write: merge made it again with two
+    fields, and review.items failed on the missing ones."""
+    from clippa import shorts
+
+    dst = tmp_path / "shorts" / "v01_t20_old.mp4"
+    dst.parent.mkdir()
+    dst.write_bytes(b"x")
+    jsonstate.write(dst.with_suffix(".json"), {"key": "v01_t20", "layout_by": "model"})
+    state = tmp_path / "shorts.json"
+    jsonstate.write(state, {"v01_t20": {"file": "shorts/v01_t20_old.mp4", "layout_by": "model", "sig": "s"}})
+    prev = jsonstate.load(state)["v01_t20"]
+    side = {"key": "v01_t20", "in_s": 1.0, "out_s": 9.0, "layout": "watch", "layout_by": "model"}
+    real = jsonstate.locked
+    other = []
+
+    def locked(path, *a, **kw):   # the other render finishes just before this one has the lock
+        if not other:
+            other.append(1)
+            (made := tmp_path / "made.mp4").write_bytes(b"x")
+            shorts.save_short(tmp_path, state, made, dst.with_name("v01_t20_new.mp4"), side, dst, {"title": "New"},
+                              defaults["shorts"], "s2", "w2")
+        return real(path, *a, **kw)
+    monkeypatch.setattr(jsonstate, "locked", locked)
+    shorts.refresh_unchanged(tmp_path, state, prev, "v01_t20", dst, dst, {"title": "Old"}, defaults["shorts"],
+                             "cli", 12.5, "w1")
+    assert other and sorted(p.name for p in dst.parent.iterdir()) == ["v01_t20_new.json", "v01_t20_new.mp4"]
+    row = jsonstate.load(state)["v01_t20"]
+    assert (row["file"], row["layout_by"], row["words_sig"]) == ("shorts/v01_t20_new.mp4", "model", "w2")
+
+
 # ---------- worker, auto-approve ----------
 
 def test_a_short_reframed_after_faces_goes_to_review(tmp_path, defaults, monkeypatch):   # #64
@@ -605,12 +655,12 @@ def test_a_failed_story_render_keeps_the_old_video(story, monkeypatch):   # #9
         return 0
     monkeypatch.setattr(receipts, "clip", good_clip)
     monkeypatch.setattr(receipts, "first_font", lambda paths: ROOT)
-    monkeypatch.setattr(receipts, "join", lambda parts, lst, dst: dst.write_bytes(b"whole video"))
+    monkeypatch.setattr(receipts, "join", lambda parts, dst: dst.write_bytes(b"whole video"))
     monkeypatch.setattr(story_edit, "fetch", lambda cfg, p, dst: dst.write_bytes(b"s") and "")
     monkeypatch.setattr(media, "duration", lambda p: 20.0)
     final = story_edit.cut(cfg, slug, review=False)
 
-    def disk_full(parts, lst, dst):
+    def disk_full(parts, dst):
         dst.write_bytes(b"half")
         raise ClipperError("ffmpeg: No space left on device")
     monkeypatch.setattr(receipts, "join", disk_full)

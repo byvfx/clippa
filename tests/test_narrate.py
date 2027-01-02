@@ -4,7 +4,9 @@ from __future__ import annotations
 import io
 import wave
 
-from clippa import narrate, receipts
+import pytest
+
+from clippa import atomic, narrate, receipts
 
 
 class Resp:
@@ -71,6 +73,27 @@ def test_save_pcm_as_wav(tmp_path):
     out = narrate.save(b"\x00\x00" * 480, "pcm_48000", tmp_path / "read.wav")
     with wave.open(str(out)) as w:
         assert w.getframerate() == 48000 and w.getnframes() == 480
+
+
+def test_a_read_cut_off_while_saved_is_not_kept(tmp_path, monkeypatch):
+    """A read is kept by its name and never bought again, so half of one would be used for good. Nor is one
+    another run is still writing taken."""
+    wav = tmp_path / "vo.wav"
+    real = atomic.Path.write_bytes
+
+    def full(self, data):
+        real(self, data[:10])
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(atomic.Path, "write_bytes", full)
+    with pytest.raises(OSError):
+        narrate.save(b"\x00\x00" * 480, "pcm_48000", wav)
+    assert not list(tmp_path.iterdir())
+    monkeypatch.undo()
+    cfg = {**nc(), "voice_id": "v", "tts_model": "m", "tts_settings": {}}
+    monkeypatch.setattr(narrate, "speak", lambda text, nc, out: out.write_bytes(b"whole"))
+    first = narrate.read(cfg, "a line", tmp_path)
+    first.rename(atomic.beside(first, ".wav"))
+    assert narrate.read(cfg, "a line", tmp_path) == first
 
 
 def test_receipts_reuse_a_read_voiced_as_mp3(defaults, tmp_path, monkeypatch):

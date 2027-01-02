@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
+from .. import atomic, media
 from ..errors import ClipperError
-from ..media import drop_output_link
 from .data import CACHE, CACHE_LOCK, all_rows
 
 log = logging.getLogger("clippa.warroom")
@@ -61,40 +61,39 @@ def lowres_want(src: Path, urgent: bool = False, poster: bool = False) -> int:
 def render_lowres(src: Path, height: int) -> Path:
     dst = lowres_path(src)
     dst.parent.mkdir(exist_ok=True)
-    tmp = dst.with_name(dst.stem + ".tmp.mp4")
-    drop_output_link(tmp, src.parent.name)
     before = src.stat().st_mtime_ns
     short_side = f"scale='if(gt(iw,ih),-2,{height})':'if(gt(iw,ih),{height},-2)'"  # Shorts too
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-           "-protocol_whitelist", "file", "-i", str(src), "-vf", short_side,
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-maxrate", "700k",
-           "-bufsize", "1400k", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ac", "2",
-           "-movflags", "+faststart", str(tmp)]
-    if os.name == "nt":  # stay out of the way of the pipeline's own encodes
-        subprocess.run(cmd, check=True, creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
-    else:
-        subprocess.run(["nice", "-n", "10", *cmd], check=True)
-    if src.stat().st_mtime_ns != before:   # re-cut while it encoded: this copy is of the old cut
-        tmp.unlink(missing_ok=True)
-        raise ClipperError(f"{src.name} changed while its low-res copy was made; it is made again")
-    tmp.replace(dst)
+    with atomic.replacing(dst, ".mp4") as tmp:
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+               "-protocol_whitelist", "file", "-i", str(src), "-vf", short_side,
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-maxrate", "700k",
+               "-bufsize", "1400k", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ac", "2",
+               "-movflags", "+faststart", str(tmp)]
+        if os.name == "nt":  # stay out of the way of the pipeline's own encodes
+            media.run(cmd, f"make the low-res copy of {src.name}",
+                      creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        else:
+            media.run(["nice", "-n", "10", *cmd], f"make the low-res copy of {src.name}", tool="ffmpeg")
+        if src.stat().st_mtime_ns != before:   # re-cut while it encoded: this copy is of the old cut
+            raise ClipperError(f"{src.name} changed while its low-res copy was made; it is made again")
     return dst
 
 def render_poster(src: Path) -> Path:
     """A still of src's low-res copy (made first) at POSTER_AT_S, or its first frame when
     it is shorter than that."""
     dst = poster_path(src)
-    tmp = dst.with_name(dst.stem + ".tmp.jpg")
-    drop_output_link(tmp, src.parent.name)
-    for at in (POSTER_AT_S, 0):   # past the end, ffmpeg writes nothing and fails: then from 0
-        tmp.unlink(missing_ok=True)
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
-                        "-ss", str(at), "-i", str(lowres_path(src)), "-frames:v", "1", "-q:v", "5", str(tmp)],
-                       check=not at, capture_output=bool(at))
-        if tmp.is_file() and tmp.stat().st_size:
-            tmp.replace(dst)
-            return dst
-    raise ClipperError(f"{src.name}: no frame for a poster")
+    with atomic.replacing(dst, ".jpg") as tmp:
+        for at in (POSTER_AT_S, 0):   # past the end, ffmpeg writes nothing and fails: then from 0
+            tmp.unlink(missing_ok=True)
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
+                   "-ss", str(at), "-i", str(lowres_path(src)), "-frames:v", "1", "-q:v", "5", str(tmp)]
+            if at:
+                subprocess.run(cmd, check=False, capture_output=True)
+            else:
+                media.run(cmd, f"make a poster of {src.name}")
+            if tmp.is_file() and tmp.stat().st_size:
+                return dst
+        raise ClipperError(f"{src.name}: no frame for a poster")
 
 def forget_rows(cfg: dict, src: Path) -> None:
     """Drop src's stream from the rows cache, so its card gets the new poster on the next

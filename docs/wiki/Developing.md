@@ -22,10 +22,12 @@ this page is the short version.
   per stage. A new pipeline stage is also a row in `clippa/stages.py`, which the worker and
   `clippa run` read.
 - Stages read and write files in `streams/<id>/` and are idempotent. JSON state goes through
-  `clippa/jsonstate.py`.
+  `clippa/jsonstate.py` (a change under its lock: `update` or `merge`), any other file is put in
+  place with `atomic.replacing(dst)` (`clippa/atomic.py`), and ffmpeg runs through
+  `media.run([...], "cut s01.mp4")`, whose failure is one line.
 - Config: defaults in `clippa/config.py` < `clipper.toml` < `clipper.local.toml` < `CLIPPER_*`
   env ([Configuration](Configuration)). Use `config.for_stream(cfg, sdir)` whenever a stream is known; `config.base(cfg)` is the config
-  before any override. A two-letter section alias (`sc`, `rc`, `wc`) only in a module that reads
+  before any override, for a setting that is the whole install's. A two-letter section alias (`sc`, `rc`, `wc`) only in a module that reads
   one section; elsewhere spell the section out.
 - Model calls go through `clippa/llm.py`; the provider is the model string's prefix
   ([Model providers](Model-providers)).
@@ -41,6 +43,9 @@ this page is the short version.
   recorder log through `logging`, never `print`. The processes share state through the streams
   folder: [How the processes talk](How-the-processes-talk) lists the locks, heartbeats, the DM
   outbox and serve's API, and which log answers which question.
+
+`AGENTS.md` has a table of these rules and the test that enforces each. A test that fails for one
+names what to use instead.
 
 ## Adding a command or a stage
 

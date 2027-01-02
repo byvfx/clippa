@@ -27,15 +27,17 @@ the same PR as the change.
   `clippa run` can skip what is done. Review state is `review.json`, retakes `retakes.json`.
   JSON files go through `clippa/jsonstate.py`: `load`/`read` (retry a file mid-replace), `read_or`
   (a default for a missing or broken file: services and the page only),
-  `write` (tmp + replace), `update`/`merge` (under a lock). A test fails on a raw
-  `json.loads(path.read_text())`.
+  `write` (tmp + replace), `update`/`merge` (under a lock: any change to a file's content).
+  Any other file is put in place with `atomic.replacing(dst)` (`clippa/atomic.py`), and a tool
+  (ffmpeg, ffprobe) is run with `media.run([...], "cut s01.mp4")`.
 - Config: defaults in `clippa/defaults.toml` (commented; `config.py` loads it as `DEFAULTS`, the
   None defaults listed in `config.NONE_DEFAULTS`) < `clipper.toml` < `clipper.local.toml` (this machine's
   own values, written by `clippa setup`) < `CLIPPER_<SECTION>_<KEY>` env; the last two also win
   over show and stream overrides.
   `config.for_stream(cfg, sdir)` resolves the show from the stream's `meta.json` channel,
-  then the stream's own `streams/<id>/config.toml` if any; use it rather than the base config
-  whenever a stream is known. `config.base(cfg)` is the config before any override (the old `_root`).
+  then the stream's own `streams/<id>/config.toml` if any; use it whenever a stream is known.
+  `config.base(cfg)` is the config before any override (the old `_root`): write it for a setting
+  that is the whole install's (the schedule's timezone, the channel's daily cap).
   A two-letter section alias (`sc`, `rc`, `wc`) only in a module that reads one section; elsewhere
   spell the section out, since `sc` is scoring in one file and story or schedule in the next.
 - Shows: `[shows.<key>]` tables; a show's sub-tables override base sections. Each show has
@@ -44,7 +46,7 @@ the same PR as the change.
   model string's prefix (`openai:`, `gemini:`, `local:`, bare = Claude). Don't call an SDK directly.
 - Errors: library code raises `ClipperError` (`clippa/errors.py`) with a one-line message, never
   `SystemExit`; only `cli.main` turns it into an exit. The bot, war room and worker catch it
-  like any exception. A test fails on a new `raise SystemExit` outside cli.py.
+  like any exception.
 - Prompts are `clippa/prompts/<name>_<version>.md`, inside the package (`clippa/prompts/__init__.py` loads them;
   `[paths] prompts` adds a folder of your own, read first); the version in use is a config key, and
   `prompts.VERSIONS` says which one for each prompt (doctor and a test read it; a stage never assigns a version by
@@ -52,6 +54,34 @@ the same PR as the change.
 - Stages print, services (serve, bot, worker, recorder) log through `logging`. How the processes share
   state (locks, heartbeats, the DM outbox, serve's API) is the wiki page How-the-processes-talk; the
   six-step checklist for a new command is in Developing.
+
+## Rule table
+
+What fails when a rule is broken. Each came from the same mistake made more than once. When the user
+corrects you, fix it and add its row in the same change, enforced as high up as works: code that
+makes it impossible, then a test whose message names what to use, and words alone only for a
+judgment call. A rule already here with "nothing" beside it, broken again, needs a check. Drop a row
+once its mistake can't be made. The checks are tests, so `pytest -q` and CI run the same ones.
+
+| Rule | Enforced by |
+|---|---|
+| A file is put in place with `atomic.replacing(dst)`, never a temp name of your own; a helper file for one run (a parts list, a filter graph) is `atomic.beside(dst, ".txt")`, and ffmpeg writes to a temp | `tests/test_atomic.py` (its `BEFORE` and `DIRECT` lists only shrink; a glob that a temp's name matches has to ask `atomic.is_temp`) |
+| A tool is run with `media.run(cmd, what)`: one line on a failure, no traceback with share paths | `tests/test_errors.py` |
+| A stream's settings come from `config.for_stream(cfg, sdir)`, the install's from `config.base(cfg)` | `tests/test_stream_config.py`, in a function that finds the stream itself; `cfg` passed on to another function isn't seen |
+| A JSON file is changed with `jsonstate.update` or `merge`, not a read and a write | `tests/test_jsonstate_writeback.py` (its `BEFORE` list only shrinks); under `jsonstate.locked`, the lock is that file's own and the read is inside it too |
+| A JSON file is read with `jsonstate.load`, `read` or `read_or` | `tests/test_jsonstate_reads.py` |
+| A test writes under `tmp_path`, never in the checkout | the guard in `tests/conftest.py`; not in a program the test starts |
+| Library code raises `ClipperError`, never `SystemExit` | `tests/test_errors.py` |
+| An ffmpeg input is pinned to `-protocol_whitelist file` | `tests/test_ffmpeg_whitelist.py` |
+| A new module has a test | `tests/test_modules_have_tests.py` |
+| A new command is in `COMMAND_GROUPS`; a stage is a real command | `tests/test_cli.py` |
+| No value of this install in `defaults.toml`, the example or setup | `tests/test_config.py` |
+| A prompt is registered in `prompts.VERSIONS`; the newest ones don't say "hosts" | `tests/test_prompts.py` |
+| Wiki links, the sidebar and `wiki.page(...)` resolve | `tests/test_wiki.py` |
+| No deploy from a checkout behind `origin/main` | `deploy/mainguard.sh` |
+| A cache's key holds every input that changes its result (a setting, the source, the model) | nothing: what counts is each cache's own; check it in review |
+| Merge only once the review is in and handled, not on green CI alone | nothing: a judgment call (Checks, below) |
+| HANDOFF.md stays under ~300 lines | nothing: CI skips the root notes |
 
 ## Rules
 

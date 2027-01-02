@@ -51,7 +51,7 @@ from zoneinfo import ZoneInfo
 
 from . import jsonstate, schedule, ytquota
 from .bleep import Bleeper
-from .config import for_stream
+from .config import base, for_stream
 from .errors import ClipperError
 from .review import THUMB_COL, draft_fields, full_title, hashtag_line
 from .states import split_key
@@ -765,25 +765,26 @@ def _run(cfg: dict, sched_path: Path, dry_run: bool, limit: int | None, thumbnai
 def upload_due(cfg: dict, sched: dict, sched_path: Path, dry_run: bool, limit: int | None):  # noqa: C901
     """Upload what's due; returns the YouTube client if it made one, and "key: error" for
     each upload that failed."""
-    yc, paths = cfg["youtube"], cfg["paths"]
+    yc, paths = base(cfg)["youtube"], cfg["paths"]   # one channel: its caps are every show's
     tz = ZoneInfo(sched["timezone"])
     now = datetime.now(UTC)
-    horizon = now + timedelta(hours=yc["upload_ahead_hours"])
-    due, missed = [], []
+    due, missed, order = [], [], {}
     for e in sched["entries"]:
         if e.get("status") != "scheduled":
             continue
         when = datetime.fromisoformat(e["publish_at"])
         scfg = for_stream(cfg, paths["streams"] / e["stream"])  # the show's lead, as upload_one
+        late, horizon = schedule.upload_window(cfg, scfg, now)
+        order[e["key"]] = schedule.upload_order(e, scfg)
         if e.get("source") == "asap":  # a pre-show: published as soon as it's uploaded
             due.append(e)
-        elif when <= now + timedelta(minutes=scfg["youtube"]["min_lead_minutes"]):
+        elif when <= late:
             missed.append(e)
         elif when <= horizon:
             due.append(e)
-    # Pre-shows first, then by slot; at most max_per_run, and never past max_per_24h
+    # Pre-shows first, then the one missed soonest; at most max_per_run, and never past max_per_24h
     # counting everything uploaded in the last 24 h (YouTube's daily cap is per channel).
-    due.sort(key=lambda e: (e.get("source") != "asap", e["publish_at"]))
+    due.sort(key=lambda e: order[e["key"]])
     # One whose file is missing goes after those that can go up: it still gets its error noted
     # when there's room, but never takes a ready one's place (with max_per_run 1 it blocked all).
     due.sort(key=lambda e: not schedule.video(for_stream(cfg, paths["streams"] / e["stream"]), e).exists())
@@ -953,7 +954,7 @@ def retitle(cfg: dict, key: str, text: str, yt=None) -> dict:
     if spare(cfg) < RETITLE_UNITS:
         if e.get("youtube_title") == title:   # our last rename set it: a retry after Kitsu failed
             return e                           # finishes Kitsu's half without the quota
-        raise ClipperError(f"no spare YouTube quota today ({ytquota.summary(cfg['youtube'], cfg['paths']['youtube_quota'])}; "
+        raise ClipperError(f"no spare YouTube quota today ({ytquota.summary(base(cfg)['youtube'], cfg['paths']['youtube_quota'])}; "
                            "the rest is kept for uploads): try tomorrow")
     yt = yt or service(cfg["paths"])
     with snippet_lock(cfg):  # a link backfill mustn't land between the read and the write

@@ -296,7 +296,7 @@ def health(cfg: dict) -> dict:
     """The services from their heartbeats (clippa/daemon.py), from any machine."""
     root = cfg["paths"]["streams"]
     out: dict = {"services": {}, "retake_running": (root / ".retake.lock").exists(),
-                 "auto_upload_minutes": cfg["youtube"]["auto_upload_minutes"],
+                 "auto_upload_minutes": base(cfg)["youtube"]["auto_upload_minutes"],
                  "sync": SYNC, "tailnet": TAILNET["served"]}
     for name, label in (("serve", "clippa serve"), ("bot", "Discord bot")):
         hb = daemon.heartbeat(cfg, name)
@@ -313,18 +313,18 @@ def health(cfg: dict) -> dict:
 def upload_status(cfg: dict, sched: dict) -> dict:
     """#21: the 24 h cap like `clippa upload` counts it, the last automatic run from the
     serve log, and what's due next."""
-    yc, now = cfg["youtube"], datetime.now(UTC)
+    yc, now = base(cfg)["youtube"], datetime.now(UTC)   # one channel: its caps are every show's
     recent = sorted(datetime.fromisoformat(e["uploaded_at"]) for e in sched.get("entries", [])
                     if e.get("uploaded_at")
                     and now - datetime.fromisoformat(e["uploaded_at"]) < timedelta(hours=24))
     cap = yc["max_per_24h"]
     frees = recent[len(recent) - cap] + timedelta(hours=24) if cap and len(recent) >= cap else None
-    # as `clippa upload` takes them: pre-shows (asap) first, and a slot inside min_lead is missed
-    nxt = sorted((e for e in sched.get("entries", []) if e.get("status") == "scheduled"),
-                 key=lambda e: (e.get("source") != "asap", e["publish_at"]))[:6]
-    horizon = now + timedelta(hours=yc["upload_ahead_hours"])
-    lead = now + timedelta(minutes=yc["min_lead_minutes"])
-    missed = lambda e: e.get("source") != "asap" and datetime.fromisoformat(e["publish_at"]) <= lead
+    # as `clippa upload` takes them: in its order, and a slot inside its show's min_lead is missed
+    waiting = [e for e in sched.get("entries", []) if e.get("status") == "scheduled"]
+    scfg = {s: _stream_cfg(cfg, cfg["paths"]["streams"] / s) for s in {e["stream"] for e in waiting}}
+    nxt = sorted(waiting, key=lambda e: schedule.upload_order(e, scfg[e["stream"]]))[:6]
+    window = {s: schedule.upload_window(cfg, c, now) for s, c in scfg.items()}
+    missed = lambda e: e.get("source") != "asap" and datetime.fromisoformat(e["publish_at"]) <= window[e["stream"]][0]
     return {"last_24h": len(recent), "max_per_24h": cap, "room": max(0, cap - len(recent)),
             "frees_at": frees.isoformat() if frees else "",
             "auto_minutes": yc["auto_upload_minutes"], "last_run": last_upload_run(cfg),
@@ -332,7 +332,7 @@ def upload_status(cfg: dict, sched: dict) -> dict:
                       "publish_at": e["publish_at"], "last_error": e.get("last_error", ""),
                       "missed": missed(e),
                       "due": e.get("source") == "asap"
-                      or (not missed(e) and datetime.fromisoformat(e["publish_at"]) <= horizon)}
+                      or (not missed(e) and datetime.fromisoformat(e["publish_at"]) <= window[e["stream"]][1])}
                      for e in nxt]}
 
 # serve's logger is clippa.serve since #286 pass 2c; a log from before it says clipper.serve
@@ -387,7 +387,8 @@ def views_by_video(cfg: dict) -> dict[str, int | None]:
     return {vid: v.get("views") for vid, v in a.items() if isinstance(v, dict)}
 
 def overview(cfg: dict) -> dict:
-    tz = ZoneInfo(cfg["schedule"]["timezone"])
+    sc = base(cfg)["schedule"]
+    tz = ZoneInfo(sc["timezone"])
     now = datetime.now(tz)
     streams_dir: Path = cfg["paths"]["streams"]
     streams = _streams(cfg)
@@ -406,7 +407,6 @@ def overview(cfg: dict) -> dict:
     sched = jsonstate.read_or(cfg["paths"]["schedule"], {}) or {}
     by_ref = {r["ref"]: r for r in rows}
     entries, views = [], views_by_video(cfg)
-    sc = cfg["schedule"]
     # #20: the open slots (drop targets) go as far ahead as the scheduler plans, at least 14 days
     # (the Week view pages through them), so the entries must reach at least as far, or a taken
     # slot past the cutoff would show as open.
@@ -428,7 +428,7 @@ def overview(cfg: dict) -> dict:
     taken = {e["publish_at"][:16] for e in entries if not schedule.yields(e)}  # backfill gives way (#483)
     free = [{"at": when.isoformat(), "kind": kind}
             for when, kind in schedule.slots({**sc, "horizon_days": horizon}, tz, now.date())
-            if when > now + timedelta(minutes=30) and when.isoformat()[:16] not in taken]
+            if when > schedule.after(now, timedelta(minutes=30)) and when.isoformat()[:16] not in taken]
     hs, hue = all_retakes(cfg), show_hues(cfg)
     return {"generated_at": now.isoformat(), "timezone": sc["timezone"],
             "free_slots": free, "rules": {"max_per_day": sc["max_per_day"], "min_gap_minutes": sc["min_gap_minutes"],
@@ -441,8 +441,8 @@ def overview(cfg: dict) -> dict:
             "streams": infos[:20],
             "items": rows, "schedule": entries, "schedule_generated_at": sched.get("generated_at"),
             "retakes": newest_and_open(hs), "retake_cost": {**retake_cost(hs, now.strftime("%Y-%m"), tz),
-                                                "auto": bool(cfg["retake"]["auto"]),
-                                                "confirm": bool(cfg["retake"]["confirm"])},
+                                                "auto": bool(base(cfg)["retake"]["auto"]),
+                                                "confirm": bool(base(cfg)["retake"]["confirm"])},
             "health": health(cfg), "stages": worker.STAGES,
             "uploads": upload_status(cfg, sched)}
 

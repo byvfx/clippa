@@ -79,7 +79,7 @@ def test_story_cut_force_redoes_meta_and_thumbs(cfg, planned, monkeypatch):
 
     monkeypatch.setattr(receipts, "clip", fake_clip)
     monkeypatch.setattr(receipts, "first_font", lambda paths: test_story_edit.ROOT)
-    monkeypatch.setattr(receipts, "join", lambda parts, lst, dst: dst.write_bytes(b"v"))
+    monkeypatch.setattr(receipts, "join", lambda parts, dst: dst.write_bytes(b"v"))
     monkeypatch.setattr(story_edit, "fetch", lambda cfg, p, dst: dst.write_bytes(b"s") and "Phil Fan")
     monkeypatch.setattr(media, "duration", lambda p: 20.0)
     calls = []

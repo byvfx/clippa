@@ -11,6 +11,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .. import jsonstate
+from ..config import base
 from ..errors import ClipperError
 from ..signals import EMOTE
 
@@ -218,8 +219,8 @@ def found_faces(sdir: Path, here: Path, n: int) -> list[dict]:
 
 def gather(cfg: dict, start: datetime, end: datetime, here: Path) -> tuple[dict, dict]:
     root = Path(cfg["paths"]["streams"])
-    tz = ZoneInfo(cfg["schedule"]["timezone"])
-    wc = cfg["weekly"]
+    tz = ZoneInfo(base(cfg)["schedule"]["timezone"])
+    wc = base(cfg)["weekly"]
     streams: dict[str, dict] = {}
     users: dict[str, set] = {}     # each stream's chatters, for the week's count of different ones
     emotes: dict[str, Counter] = {}

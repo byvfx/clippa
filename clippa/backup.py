@@ -69,7 +69,7 @@ def is_archive(name: str) -> bool:
 def photo_dirs(cfg: dict) -> list[str]:
     """[thumbnail] photos of the base config, every show, and every stream with a config.toml
     of its own (kino_photos, night_photos, ...)."""
-    out = [cfg["thumbnail"].get("photos")]
+    out = [base(cfg)["thumbnail"].get("photos")]
     out += [for_show(cfg, key)["thumbnail"].get("photos") for key in cfg["shows"]]
     streams: Path = cfg["paths"]["streams"]
     for d in sorted(streams.iterdir()) if streams.is_dir() else []:

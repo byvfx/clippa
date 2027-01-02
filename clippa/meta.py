@@ -241,11 +241,10 @@ def captions_only(stream_dir: Path, cfg: dict) -> None:
                                                   encoding="utf-8")
         side = stream_dir / "metadata" / x["video"].parent.name / f"{x['video'].stem}.json"
         if side.exists():
-            d = jsonstate.load(side)
-            for k in ("title", "description", "lead", "body"):
-                d[k] = mask(d[k])
-            d["chapters"] = [{**c, "title": mask(c["title"])} for c in d["chapters"]]
-            jsonstate.write(side, d)
+            with jsonstate.update(side, {}) as d:
+                for k in ("title", "description", "lead", "body"):
+                    d[k] = mask(d[k])
+                d["chapters"] = [{**c, "title": mask(c["title"])} for c in d["chapters"]]
     print("captions rewritten" + (", text masked" if bleeper.mode != "off" else ""))
 
 

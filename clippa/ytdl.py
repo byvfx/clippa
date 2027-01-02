@@ -16,10 +16,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import jsonstate
+from . import atomic, jsonstate
 from .errors import ClipperError
 
 log = logging.getLogger("clippa.ytdl")
@@ -47,6 +49,19 @@ def run_retrying(cfg: dict, *args: str, retry_on: tuple[str, ...]) -> tuple[subp
                          browser(cfg) or cookies_file(cfg).name)
                 return run(*signed, *args), True
     return r, False
+
+
+@contextmanager
+def saving(dst: Path) -> Iterator[Path]:
+    """The `-o` for one download, which becomes dst when the block ends. Its own each time (two cuts can
+    want the same section), and yt-dlp's pieces beside it (.part, .f137.mp4) go with it."""
+    with atomic.replacing(dst, ".mp4") as tmp:
+        try:
+            yield tmp
+        finally:
+            for p in dst.parent.iterdir():
+                if p.name.startswith(tmp.stem) and p != tmp:
+                    atomic.drop(p)
 
 
 def browser(cfg: dict) -> str:

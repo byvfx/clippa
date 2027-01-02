@@ -67,7 +67,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from . import jsonstate
+from . import atomic, jsonstate
 from .archive import load_catalog, subject_dir
 from .errors import ClipperError, OpenRouterLimit, stops_run
 from .llm import Budget, OverBudget, estimate  # [investigate] budget_usd
@@ -958,9 +958,9 @@ def run_leads(cfg: dict, subject: str, about: str | None = None, since: str | No
     leads = rank(leads, max_leads or ic["max_leads"])
     p, stamp = d / "leads.json", f"{datetime.now():%Y%m%d-%H%M%S}"
     if p.exists():
-        p.replace(p.with_name(f"leads.{stamp}.json"))
+        atomic.replace(p, p.with_name(f"leads.{stamp}.json"))
     if (d / "swarm").is_dir():   # the old leads' checks go with them: lead ids start at L01 again
-        (d / "swarm").replace(d / f"swarm.{stamp}")
+        atomic.replace(d / "swarm", d / f"swarm.{stamp}")
     data = {"subject": subject, "about": about or "", "since": since or "", "before": before or "",
             "made_at": datetime.now(UTC).isoformat(timespec="seconds"), "model": ic["leads_model"],
             "candidates": len(cands), "cost_usd": round(claude.cost, 3), "leads": leads,

@@ -33,7 +33,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import jsonstate, timeline, wiki
+from . import atomic, jsonstate, media, timeline, wiki
 from .errors import ClipperError, exit_code
 from .media import drop_output_link, is_link, link_or_raise, source_file, try_duration
 
@@ -270,7 +270,7 @@ def extract_audio(stream_dir: Path, *, trust_mtime: bool = True) -> Path:
             # and so does a marker that run wrote: that one is about the wav, not this tmp.
             raise ClipperError(f"{stream_dir.name}: its source changed while its audio was being "
                                f"decoded; run it again")
-        tmp.replace(wav)
+        atomic.replace(tmp, wav)
         clear_stale(stream_dir)  # a marker from an earlier failed drop must not hold this wav back
         _write_stamp(stream_dir, decoding)  # which file this wav is of (#448); equal to decoded here
     finally:  # a decode that failed midway leaves no partial wav to be read as one
@@ -283,8 +283,8 @@ def extract_audio(stream_dir: Path, *, trust_mtime: bool = True) -> Path:
 
 def decode_tmp(wav: Path) -> Path:
     """This decode's own temp beside audio.wav: a hand run during the worker's must not write
-    into the same file (audio.<pid>-<random>.tmp.wav)."""
-    return wav.with_name(f"{wav.stem}.{os.getpid()}-{os.urandom(4).hex()}.tmp.wav")
+    into the same file."""
+    return atomic.beside(wav, ".wav")
 
 
 def check_audio_timeline(stream_dir: Path) -> None:
@@ -418,20 +418,17 @@ MODAL_MULTIPART = 1024**3   # Modal's client uploads this and more in parts (mod
 def modal_encode(wav: Path, fmt: str) -> tuple[bytes, str]:
     """The wav encoded for the Modal upload ([transcribe] modal_audio): its bytes and suffix."""
     suffix, codec = MODAL_CODECS[fmt]
-    enc = wav.with_name(f"audio.modal{suffix}")
-    _drop_link(enc, wav.parent.name)  # a link the encode would follow and truncate what it names
+    enc = atomic.beside(wav, suffix)   # its own: nothing is there yet, no link to follow either
+    atomic.sweep(wav)
     try:
         # -protocol_whitelist file: a cached audio.wav (or one beside no source) never went
         # through extract_audio's decode, so a playlist under that name must not send ffmpeg to a
         # url here either. No -f: the suffix is the wav's own.
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
-                        "-i", str(wav), *codec, str(enc)], check=True)
+        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
+                   "-i", str(wav), *codec, str(enc)], f"encode {wav.parent.name}'s audio for Modal")
         return enc.read_bytes(), suffix
     finally:  # never leave a GB of audio beside the stream, a failed encode included
-        try:  # best effort: the error that brought us here is the one to report
-            enc.unlink(missing_ok=True)
-        except OSError:
-            pass
+        atomic.drop(enc)
 
 
 def too_big_for_flac(tc: dict, fmt: str, size: int) -> bool:
@@ -651,5 +648,5 @@ def deploy() -> None:
     from . import modal_app
 
     # UTF-8: modal prints a check mark, which cp1252 can't encode when output is piped.
-    subprocess.run([sys.executable, "-m", "modal", "deploy", modal_app.__file__], check=True,
-                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    media.run([sys.executable, "-m", "modal", "deploy", modal_app.__file__], "deploy the transcribe app", tool="modal",
+              env={**os.environ, "PYTHONIOENCODING": "utf-8"})

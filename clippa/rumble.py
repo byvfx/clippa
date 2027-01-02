@@ -154,9 +154,8 @@ def release_time(e: dict, cfg: dict) -> str:
     rc, tz = cfg["rumble"], ZoneInfo(cfg["schedule"]["timezone"])
     if rc["schedule"] != "youtube":
         return "publish now"
-    when = datetime.fromisoformat(e["publish_at"]).astimezone(tz) + timedelta(
-        minutes=rc["offset_minutes"])
-    if when <= datetime.now(tz) + timedelta(minutes=15):
+    when = schedule.after(datetime.fromisoformat(e["publish_at"]), timedelta(minutes=rc["offset_minutes"])).astimezone(tz)
+    if when <= schedule.after(datetime.now(UTC), timedelta(minutes=15)):
         return "publish now (its slot has passed)"
     return f"Scheduled: {when:%Y-%m-%d %H:%M %Z} ({when:%a})"
 
@@ -232,13 +231,14 @@ def prepare(cfg: dict, e: dict, kitsu: list) -> dict:
 
 def push_kitsu(cfg: dict, updates: list[tuple[dict, dict]]) -> None:
     """Set Rumble / Rumble URL columns; adds the columns to the production if missing."""
-    if not cfg["rumble"]["kitsu"] or not updates:
-        return
     from . import review
-    from .config import for_stream
+    from .config import base, for_stream
+
+    if not base(cfg)["rumble"]["kitsu"] or not updates:
+        return
 
     try:
-        gazu = review.connect(cfg["review"])
+        gazu = review.connect(base(cfg)["review"])   # one Kitsu; a production per show
         fmaps: dict[str, dict] = {}  # per Kitsu production, i.e. per show
         states: dict[Path, dict] = {}
         for e, values in updates:

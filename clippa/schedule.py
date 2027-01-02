@@ -33,7 +33,8 @@ same schedule.json works on every machine that sees the streams; read it with vi
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from collections.abc import Collection
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -204,6 +205,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
         held = music_held(sdir)   # #396: a music fix saved in the war room, not cut yet
         stale = old_sound(sdir)   # ...or one that couldn't cut a compilation again
         mc = for_stream(cfg, sdir)["music"]
+        lead = timedelta(minutes=for_stream(cfg, sdir)["youtube"]["min_lead_minutes"])
         # #396 step 6: a known song left in, not cleared ([music] block_upload)
         songs = held_songs(sdir, mc, {key: sdir / r["file"].replace("\\", "/") for key, r in review.items()
                                       if r["decision"] == "approved" and f"{sdir.name}/{key}" not in up})
@@ -216,7 +218,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
                     "id": r["id"], "file": f"{sdir.name}/" + r["file"].replace("\\", "/"),
                     "title": fields.get("YouTube title") or key,
                     "score": float(score), "stream_start": started,
-                    "earliest": earliest, "entity": (ENTITY[r["kind"]], state[key]["entity_id"]),
+                    "earliest": earliest, "lead": lead, "entity": (ENTITY[r["kind"]], state[key]["entity_id"]),
                     "override_text": fields.get("Publish at") or "", "asap": asap,
                     "priority": priority, "budget": budget.get(kind), "expires": expires,
                     # backfill's floor: the segment's own model score, a Short's Kitsu Score
@@ -268,7 +270,7 @@ def candidates(cfg: dict, streams_dir: Path, sc: dict, tz: ZoneInfo) -> tuple[li
             items.append({"key": key, "stream": sdir.name, "show": show, "kind": "compilation",
                           "id": comp["topic"], "file": f"{sdir.name}/compilations/{comp['file']}",
                           "title": comp["title"], "score": comp_score, "stream_start": started,
-                          "earliest": earliest, "entity": None, "override_text": "",
+                          "earliest": earliest, "lead": lead, "entity": None, "override_text": "",
                           "segment_keys": seg_keys(comp), "priority": priority,
                           "budget": budget.get("compilation"), "expires": expires})
         drop_unsplit(items, skipped, sdir.name)
@@ -378,6 +380,8 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
     """reshuffle: place every automatic, not-yet-uploaded entry afresh instead of keeping
     its slot (pinned, pre-show and uploaded entries stay). kitsu_all: read every item's
     Scheduled column in Kitsu, not only the ones whose slot changed (push_to_kitsu)."""
+    from .config import base
+
     sc = schedule_config(cfg)
     tz = ZoneInfo(sc["timezone"])
     streams_dir: Path = cfg["paths"]["streams"]
@@ -399,7 +403,7 @@ def run(cfg: dict, sync_first: bool = True, write_kitsu: bool = True, dry_run: b
         items, skipped = candidates(cfg, streams_dir, sc, tz)
         old, platforms = previous(out_path)
         placed, skipped = plan(items, skipped, old, platforms, sc, tz, now, start, reshuffle,
-                               lead=timedelta(minutes=cfg["youtube"]["min_lead_minutes"]))
+                               lead=timedelta(minutes=base(cfg)["youtube"]["min_lead_minutes"]))
         entries = sorted(placed.values(), key=lambda e: e["publish_at"])
         result = {"timezone": sc["timezone"], "generated_at": now.isoformat(timespec="seconds"),
                   "entries": entries, "unscheduled": skipped}
@@ -426,6 +430,8 @@ def first_day(sc: dict, now: datetime) -> date:
 def with_pins(cfg: dict, pins: dict[str, str]) -> tuple[dict, list]:
     """What a replan would do with these items pinned ({key: Publish at text}), from the
     decisions as last synced: (entries by key, the ones left out). Writes nothing."""
+    from .config import base
+
     sc = schedule_config(cfg)
     tz = ZoneInfo(sc["timezone"])
     now = datetime.now(tz)
@@ -435,7 +441,7 @@ def with_pins(cfg: dict, pins: dict[str, str]) -> tuple[dict, list]:
             it["override_text"] = pins[it["key"]]
     old, platforms = previous(cfg["paths"]["schedule"])
     return plan(items, skipped, old, platforms, sc, tz, now, first_day(sc, now), False,
-                lead=timedelta(minutes=cfg["youtube"]["min_lead_minutes"]))
+                lead=timedelta(minutes=base(cfg)["youtube"]["min_lead_minutes"]))
 
 
 def previous(out_path: Path) -> tuple[dict, dict]:
@@ -461,6 +467,9 @@ class Placed:
     def __contains__(self, key: str) -> bool:
         return key in self.entries
 
+    def unplace(self, key: str) -> None:
+        self.taken.remove(datetime.fromisoformat(self.entries.pop(key)["publish_at"]))
+
     def place(self, it: dict, when: datetime, source: str) -> None:
         when = when.replace(second=0, microsecond=0)
         self.taken.append(when)
@@ -479,13 +488,14 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
          tz: ZoneInfo, now: datetime, start: date, reshuffle: bool,
          lead: timedelta = timedelta(0)) -> tuple[dict, list]:
     """Place items into slots: (entries by key, the ones left out). lead: no new slot sooner
-    than this ([youtube] min_lead_minutes: `clippa upload` would call it missed)."""
+    than this ([youtube] min_lead_minutes: `clippa upload` would call it missed), unless the item
+    has its own show's ("lead")."""
     p = Placed(old, platforms)
     keep_uploaded(p, items)
     place_pinned(p, items, skipped, sc, tz, now, lead)
     place_asap(p, items, now)
     over_budget(p, items, skipped)
-    jump = keep_earlier(p, items, skipped, sc, tz, now, reshuffle)
+    jump = keep_earlier(p, items, skipped, sc, tz, now, reshuffle, lead)
     queue = queues(p, items, skipped, sc, tz, now)
     # Freed slots can be today's: refill from today then, or they stay empty. With
     # stale_days, today's open slots count too: windows are short. A [schedule] start still
@@ -493,16 +503,27 @@ def plan(items: list[dict], skipped: list[dict], old: dict, platforms: dict, sc:
     later_start = bool(sc["start"]) and start > now.date()
     all_slots = slots(sc, tz, min(start, now.date()) if (jump or sc["stale_days"]) and not later_start
                       else start)
-    fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now + lead)
-    after_segments(p, items, queue, skipped, now, all_slots[-1][0] if all_slots else now)
-    fill(p, queue, all_slots, ("compilation",), sc, now + lead)
+    horizon_end = all_slots[-1][0] if all_slots else now
+    released = release_compilations(p, items, queue)
+    reserved = released
+    while True:   # again when a slot turns out not to be the compilation's any more: others can have it
+        fill(p, queue, all_slots, ("clip", "short", "segment"), sc, now, lead, reserved)
+        waiting = {it["key"] for it in queue["segment"]} - let_go_of(p, items, queue, now, horizon_end)
+        still = {k: (t, segs) for k, (t, segs) in reserved.items()
+                 if can_return(p, t, segs, sc) and not waiting & set(segs)}
+        if len(still) == len(reserved):
+            break
+        reserved = still
+    after_segments(p, items, queue, skipped, now, horizon_end, released)
+    give_back(p, queue, released, sc)
+    fill(p, queue, all_slots, ("compilation",), sc, now, lead)
     for kind, rest in queue.items():
         skipped += [{"key": it["key"], "reason":
                      f"stale: no free {kind} slot by {it['expires'].astimezone(tz):%m-%d %H:%M}"
                      if it.get("expires")
                      else f"no free {kind} slot in {sc['horizon_days']} days"} for it in rest]
     if sc["backfill"]:
-        skipped = backfill(p, items, skipped, all_slots, sc, now, now + lead, reshuffle)
+        skipped = backfill(p, items, skipped, all_slots, sc, now, lead, reshuffle)
     # an uploaded item now held or rejected keeps its entry (keep_uploaded): not both rows
     skipped = [s for s in skipped if s["key"] not in p]
     keep_platforms(p, platforms, skipped)
@@ -548,7 +569,7 @@ def place_pinned(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz
                 print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M}, before it may go out: "
                       f"moved to {it['earliest'].astimezone(tz):%a %m-%d %H:%M}")
                 when = it["earliest"].astimezone(tz)
-            if when < now + lead:
+            if when < soonest(it, now, lead):
                 print(f"  note: {it['key']} pinned at {when:%a %m-%d %H:%M}, inside the upload "
                       "lead time: the upload may call it missed")
             if not fits(when, p.taken, sc):
@@ -585,7 +606,7 @@ def over_budget(p: Placed, items: list[dict], skipped: list[dict]) -> None:
 
 
 def keep_earlier(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: ZoneInfo,
-                 now: datetime, reshuffle: bool) -> set[str]:
+                 now: datetime, reshuffle: bool, lead: timedelta = timedelta(0)) -> set[str]:
     """2. Keep earlier assignments that are still ahead of us (or already uploaded) and
     current. A newly approved priority item frees the automatic slots of other streams'
     items of its kind. Returns those kinds. Not kept: a slot a pin placed earlier now takes
@@ -605,6 +626,8 @@ def keep_earlier(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz
         when = datetime.fromisoformat(prev["publish_at"]).astimezone(tz)
         if when in p.taken or not fits(when, p.taken, sc):
             continue
+        if prev["source"] in ("auto", "backfill") and when <= soonest(it, now, lead):
+            continue   # the upload calls it missed, as one a longer lead set since has overtaken
         if when > now and when >= it["earliest"] and current(it, when):
             p.place(it, when, prev["source"] if prev["source"] not in ("pinned", "backfill") else "auto")
     return jump
@@ -633,36 +656,120 @@ def queues(p: Placed, items: list[dict], skipped: list[dict], sc: dict, tz: Zone
     return queue
 
 
+def after(now: datetime, wait: timedelta) -> datetime:
+    """That much real time from now, in UTC. Python adds to a local time on the wall clock: an hour out
+    when the clocks change in between."""
+    return now.astimezone(UTC) + wait
+
+
+def upload_window(cfg: dict, scfg: dict, now: datetime) -> tuple[datetime, datetime]:
+    """(missed up to, due up to) for a slot of a stream with config scfg: its own [youtube]
+    min_lead_minutes, and the channel's upload_ahead_hours before that. Counted from the lead, every
+    show has as long to upload in, a day's full cap (max_per_24h) included, however long its lead."""
+    from .config import base
+
+    missed = after(now, timedelta(minutes=scfg["youtube"]["min_lead_minutes"]))
+    return missed, missed + timedelta(hours=base(cfg)["youtube"]["upload_ahead_hours"])
+
+
+def upload_order(e: dict, scfg: dict) -> tuple[bool, datetime]:
+    """The order entries go up in: pre-shows (asap) first, then the one missed soonest (its slot less its
+    own stream's min_lead_minutes). scfg: that stream's config."""
+    return (e.get("source") != "asap",
+            datetime.fromisoformat(e["publish_at"]) - timedelta(minutes=scfg["youtube"]["min_lead_minutes"]))
+
+
+def soonest(it: dict, now: datetime, lead: timedelta) -> datetime:
+    """A new slot for this item has to be later than this: its own show's lead, as the upload checks
+    it. Never the longest of every show's: that held the others back until they were stale."""
+    return after(now, it.get("lead", lead))
+
+
 def fill(p: Placed, queue: dict[str, list[dict]], all_slots: list[tuple[datetime, str]],
-         kinds: tuple[str, ...], sc: dict, now: datetime) -> None:
+         kinds: tuple[str, ...], sc: dict, now: datetime, lead: timedelta = timedelta(0),
+         reserved: dict[str, tuple[datetime, list[str]]] | None = None) -> None:
     """Open slots of these kinds, in time order, each to the first queued item allowed
-    and still current then."""
+    and still current then. reserved (release_compilations): times only those segments may take, while
+    the compilation can still have them back."""
+    def allowed(it: dict, when: datetime) -> bool:
+        kept = [t for t, segments in (reserved or {}).values()
+                if it["key"] not in segments and can_return(p, t, segments, sc)]
+        return not kept or (when not in kept and fits(when, p.taken + kept, sc))
+
     for when, kind in all_slots:
         if kind not in kinds or when <= now or not queue[kind] or when in p.taken or not fits(when, p.taken, sc):
             continue
         pick = next((it for it in queue[kind]
-                     if it["earliest"] <= when and current(it, when)), None)
+                     if it["earliest"] <= when and soonest(it, now, lead) < when and current(it, when)
+                     and allowed(it, when)), None)
         if pick:
             queue[kind].remove(pick)
             p.place(pick, when, "auto")
 
 
-def after_segments(p: Placed, items: list[dict], queue: dict[str, list[dict]],
-                   skipped: list[dict], now: datetime | None = None,
-                   horizon_end: datetime | None = None) -> None:
-    """Compilations go out only after every one of their segments has, except segments that
-    won't go at all (over budget or stale): the compilation is where those get seen. Stale is
-    stale already (queues() left it out), or still queued with no slot and going stale within
-    the slots looked at; one that may still get a slot on a later run is waited for."""
+def release_compilations(p: Placed, items: list[dict], queue: dict[str, list[dict]]
+                         ) -> dict[str, tuple[datetime, list[str]]]:
+    """Automatic compilations that kept their slot from the last plan, with a segment that now goes out
+    at or after it or needs a slot again: out of the plan and first in line. Returns the slots they had,
+    with their segments. Before the segments are placed: a compilation must not take the day its own
+    segment needs; fill keeps the slot from everything else until give_back."""
+    needs_slot = {it["key"] for it in queue["segment"]}
+    released = {}
+    for it in items:
+        e = p.entries.get(it["key"])
+        if it["kind"] != "compilation" or not e or e["source"] != "auto" or e["status"] == "uploaded":
+            continue
+        when = datetime.fromisoformat(e["publish_at"])
+        if any(k in needs_slot or (k in p and datetime.fromisoformat(p.entries[k]["publish_at"]) >= when)
+               for k in it["segment_keys"]):
+            p.unplace(it["key"])
+            queue["compilation"].insert(len(released), it)
+            released[it["key"]] = (when, it["segment_keys"])
+    return released
+
+
+def can_return(p: Placed, when: datetime, segments: list[str], sc: dict) -> bool:
+    """Whether a released compilation could go back to its slot, as the plan stands."""
+    return (when not in p.taken and fits(when, p.taken, sc)
+            and all(datetime.fromisoformat(p.entries[k]["publish_at"]) < when for k in segments if k in p))
+
+
+def give_back(p: Placed, queue: dict[str, list[dict]], released: dict[str, tuple[datetime, list[str]]],
+              sc: dict) -> None:
+    """A released compilation gets its slot back if its segments (after_segments) and the spacing rules
+    still allow it; the others stay in line for a new one."""
+    for it in [it for it in queue["compilation"] if it["key"] in released]:
+        when, segments = released[it["key"]]
+        if can_return(p, when, segments, sc):
+            queue["compilation"].remove(it)
+            p.place(it, when, "auto")
+
+
+def let_go_of(p: Placed, items: list[dict], queue: dict[str, list[dict]], now: datetime | None,
+              horizon_end: datetime | None) -> set[str]:
+    """The segments a compilation goes out without: over budget, stale already (queues() left it out),
+    or still queued with no slot and going stale within the slots looked at."""
     queued = {it["key"] for it in queue["segment"]}
-    let_go = {it["key"] for it in items if it.get("over")} | {
+    return {it["key"] for it in items if it.get("over")} | {
         it["key"] for it in items
         if it["kind"] == "segment" and it.get("expires") and it["key"] not in p
         and ((now is not None and not current(it, now))
              or (it["key"] in queued and (horizon_end is None or it["expires"] <= horizon_end)))}
+
+
+def after_segments(p: Placed, items: list[dict], queue: dict[str, list[dict]],
+                   skipped: list[dict], now: datetime | None = None,
+                   horizon_end: datetime | None = None, released: Collection[str] = ()) -> None:
+    """Compilations go out only after every one of their segments has, except segments that
+    won't go at all (let_go_of): the compilation is where those get seen. One that may still get
+    a slot on a later run is waited for. A released
+    one (release_compilations) doesn't wait for a segment that's held or pending: it had its slot
+    without it."""
+    queued = {it["key"] for it in queue["segment"]}
+    let_go = let_go_of(p, items, queue, now, horizon_end)
     for it in list(queue["compilation"]):
         keys = it["segment_keys"]
-        if any(k not in p and k not in let_go for k in keys):
+        if any(k not in p and k not in let_go and (k in queued or it["key"] not in released) for k in keys):
             queue["compilation"].remove(it)
             skipped.append({"key": it["key"], "reason": "a segment has no slot yet"})
             continue
@@ -683,7 +790,7 @@ def leftover(it: dict, now: datetime) -> bool:
 
 
 def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[tuple[datetime, str]],
-             sc: dict, now: datetime, after: datetime, reshuffle: bool) -> list[dict]:
+             sc: dict, now: datetime, lead: timedelta, reshuffle: bool) -> list[dict]:
     """4. Slots still free after everything current go to leftovers that scored well (#483):
     Shorts and clips at backfill_min_short or more by Kitsu Score, segments at
     backfill_min_segment or more by their model score (none: left out), from streams no
@@ -719,7 +826,7 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
         prev = p.old.get(it["key"])
         if prev and prev["source"] == "backfill" and not reshuffle:
             when = datetime.fromisoformat(prev["publish_at"])
-            if when > after and when >= it["earliest"] and when not in p.taken and fits(when, p.taken, sc):
+            if when > soonest(it, now, lead) and when >= it["earliest"] and when not in p.taken and fits(when, p.taken, sc):
                 p.place(it, when, "backfill")
                 pool.remove(it)
     pool.sort(key=lambda it: (-it["backfill_score"], -it["stream_start"].timestamp(), it["key"]))
@@ -727,9 +834,9 @@ def backfill(p: Placed, items: list[dict], skipped: list[dict], all_slots: list[
     if sc["mix_shows"]:
         queue = {k: take_turns(q) for k, q in queue.items()}
     for when, kind in all_slots:
-        if not queue.get(kind) or when <= after or when in p.taken or not fits(when, p.taken, sc):
+        if not queue.get(kind) or when <= now or when in p.taken or not fits(when, p.taken, sc):
             continue
-        pick = next((it for it in queue[kind] if it["earliest"] <= when), None)  # Kick first
+        pick = next((it for it in queue[kind] if it["earliest"] <= when and soonest(it, now, lead) < when), None)  # Kick first
         if pick:
             queue[kind].remove(pick)
             p.place(pick, when, "backfill")
@@ -818,7 +925,7 @@ def push_to_kitsu(cfg: dict, items: list[dict], placed: dict, tz: ZoneInfo,
     call. A value someone typed into the column is put right once a sync has read it.
     every: read every item's column from Kitsu and write the ones that differ."""
     from . import review
-    from .config import for_stream
+    from .config import base, for_stream
 
     by_entity = {it["entity"]: it for it in items if it["entity"]}
     # Also clear entities that were scheduled before but are no longer eligible.
@@ -843,7 +950,7 @@ def push_to_kitsu(cfg: dict, items: list[dict], placed: dict, tz: ZoneInfo,
             todo.append((etype, eid, it["key"], value))
     if not todo:
         return
-    gazu = review.connect(cfg["review"])
+    gazu = review.connect(base(cfg)["review"])
     # Column ids differ per Kitsu production, and each show has its own production.
     fmaps: dict[str, dict] = {}
 

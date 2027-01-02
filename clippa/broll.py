@@ -32,7 +32,6 @@ from __future__ import annotations
 import hashlib
 import html
 import json
-import os
 import re
 import subprocess
 import time
@@ -40,7 +39,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from . import config, jsonstate, wiki
+from . import atomic, config, jsonstate, wiki
 from .errors import ClipperError
 
 INDEX = "broll.json"
@@ -486,18 +485,15 @@ def encode(cfg: dict, src: str, dst: Path, start: float | None = None, end: floa
         vf += ",format=nv12"
     seek = ["-ss", f"{start:.3f}"] if start else []
     length = ["-t", f"{end - (start or 0):.3f}"] if end else []
-    tmp = dst.with_suffix(f".{os.getpid()}.part.mp4")   # two adds of one clip at once: a file each
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *src_opts(src), *seek, "-i", src, *length,
-           "-vf", vf, *args, *([] if bc["audio"] else ["-an"]), "-movflags", "+faststart", str(tmp)]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=bc["timeout_s"])
-    except subprocess.TimeoutExpired as e:
-        tmp.unlink(missing_ok=True)
-        raise ClipperError(f"ffmpeg: over [broll] timeout_s ({bc['timeout_s']} s)") from e
-    if r.returncode:
-        tmp.unlink(missing_ok=True)
-        raise ClipperError("ffmpeg: " + ((r.stderr or "").strip().splitlines() or ["failed"])[-1][:200])
-    tmp.replace(dst)
+    with atomic.replacing(dst, ".mp4") as tmp:
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *src_opts(src), *seek, "-i", src, *length,
+               "-vf", vf, *args, *([] if bc["audio"] else ["-an"]), "-movflags", "+faststart", str(tmp)]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=bc["timeout_s"])
+        except subprocess.TimeoutExpired as e:
+            raise ClipperError(f"ffmpeg: over [broll] timeout_s ({bc['timeout_s']} s)") from e
+        if r.returncode:
+            raise ClipperError("ffmpeg: " + ((r.stderr or "").strip().splitlines() or ["failed"])[-1][:200])
 
 
 def _entry(c: dict, cid: str, status: str, tags: list[str], start=None, end=None) -> dict:

@@ -46,7 +46,7 @@ import wave
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import jsonstate, wiki
+from . import atomic, jsonstate, media, wiki
 from .errors import ClipperError
 
 PLAN, BANNED = "plan.toml", "banned.txt"
@@ -448,27 +448,27 @@ def process_take(raw: Path, dst: Path, dc: dict, keep: float) -> float:
     mono. Returns its length."""
     import numpy as np
 
-    tmp = dst.with_suffix(".tmp.wav")
-    part = dst.with_suffix(".part.wav")   # the take whole or not at all: voice() skips one that exists
-    _run(["ffmpeg", "-v", "error", "-y",
-          "-protocol_whitelist", "file", "-i", str(raw), *(["-af", dc["vo_filter"]] if dc["vo_filter"] else []),
-          "-ar", str(RATE), "-ac", "1", "-c:a", "pcm_s16le", str(tmp)])
-    log = _run(["ffmpeg", "-hide_banner", "-protocol_whitelist", "file", "-i", str(tmp), "-af",
-                f"silencedetect=noise={dc['silence_db']}dB:d={dc['silence_min_s']}", "-f", "null", "-"]).stderr
-    with wave.open(str(tmp)) as w:
-        x = np.frombuffer(w.readframes(w.getnframes()), np.int16)
-    tmp.unlink()
+    tmp = atomic.beside(dst, ".wav")
+    try:
+        _run(["ffmpeg", "-v", "error", "-y",
+              "-protocol_whitelist", "file", "-i", str(raw), *(["-af", dc["vo_filter"]] if dc["vo_filter"] else []),
+              "-ar", str(RATE), "-ac", "1", "-c:a", "pcm_s16le", str(tmp)])
+        log = _run(["ffmpeg", "-hide_banner", "-protocol_whitelist", "file", "-i", str(tmp), "-af",
+                    f"silencedetect=noise={dc['silence_db']}dB:d={dc['silence_min_s']}", "-f", "null", "-"]).stderr
+        with wave.open(str(tmp)) as w:
+            x = np.frombuffer(w.readframes(w.getnframes()), np.int16)
+    finally:
+        atomic.drop(tmp)
     parts, at = [], 0
     for a, b in pause_cuts(parse_silences(log), len(x) / RATE, keep):
         parts.append(x[at:int(a * RATE)])
         at = int(b * RATE)
     y = np.concatenate([*parts, x[at:]])
-    with wave.open(str(part), "wb") as w:
+    with atomic.replacing(dst) as part, wave.open(str(part), "wb") as w:   # whole or not at all: voice() skips one that exists
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(RATE)
         w.writeframes(y.tobytes())
-    os.replace(part, dst)
     return len(y) / RATE
 
 
@@ -487,9 +487,9 @@ def hear(wav: Path, model: str) -> list[list]:
     import numpy as np
 
     # decoded by ffmpeg, not by faster-whisper's own reader (PyAV versions disagree about it)
-    raw = subprocess.run(["ffmpeg", "-v", "error",
-                          "-protocol_whitelist", "file", "-i", str(wav), "-ar", "16000", "-ac", "1", "-f", "f32le", "-"],
-                         check=True, capture_output=True).stdout
+    raw = media.run(["ffmpeg", "-v", "error",
+                     "-protocol_whitelist", "file", "-i", str(wav), "-ar", "16000", "-ac", "1", "-f", "f32le", "-"],
+                    f"read {wav.name}", capture_output=True).stdout
     segs, _ = whisper(model).transcribe(np.frombuffer(raw, np.float32), word_timestamps=True)
     return [[w.word.strip(), round(w.start, 2), round(w.end, 2)] for s in segs for w in s.words or []]
 
@@ -931,8 +931,10 @@ def make_blends(d: Path, b: dict, media: dict[str, Path]) -> None:
         dst = out / f"{x['name']}.wav"
         if not dst.exists():
             fade = f"afade=t=out:st=0:d={x['dur']}" if x["kind"] == "out" else f"afade=t=in:st=0:d={x['dur']}:curve=qua"
-            _run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, x['start']):.4f}", "-t", str(x["dur"]),
-                  "-protocol_whitelist", "file", "-i", str(media[x["reel"]]), "-vn", "-af", fade, "-ar", str(RATE), "-ac", "2", "-c:a", "pcm_s16le", str(dst)])
+            with atomic.replacing(dst, ".wav") as tmp:
+                _run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, x['start']):.4f}", "-t", str(x["dur"]),
+                      "-protocol_whitelist", "file", "-i", str(media[x["reel"]]), "-vn", "-af", fade,
+                      "-ar", str(RATE), "-ac", "2", "-c:a", "pcm_s16le", str(tmp)])
         media[x["name"]] = dst
 
 
@@ -943,9 +945,9 @@ def make_tone(d: Path, src: Path, seconds: float) -> Path:
     dst = d / "work" / f"roomtone_bed_{key_of(stamp(src))[:8]}_{int(seconds) + 30}.wav"
     if dst.exists():
         return dst
-    raw = subprocess.run(["ffmpeg", "-v", "error",
-                          "-protocol_whitelist", "file", "-i", str(src), "-f", "s16le", "-ac", "2", "-ar", str(RATE), "-"],
-                         check=True, capture_output=True).stdout
+    raw = media.run(["ffmpeg", "-v", "error",
+                     "-protocol_whitelist", "file", "-i", str(src), "-f", "s16le", "-ac", "2", "-ar", str(RATE), "-"],
+                    f"read {src.name}", capture_output=True).stdout
     x = np.frombuffer(raw, np.int16).reshape(-1, 2).astype(np.float32)
     if len(x) < 4 * RATE:
         raise ClipperError(f"{src.name}: a room tone needs at least 4 s")
@@ -955,7 +957,7 @@ def make_tone(d: Path, src: Path, seconds: float) -> Path:
     out = x.copy()
     while len(out) < want:
         out = np.concatenate([out[:-RATE], out[-RATE:] * (1 - ramp) + x[:RATE] * ramp, x[RATE:]])
-    with wave.open(str(dst), "wb") as w:
+    with atomic.replacing(dst) as tmp, wave.open(str(tmp), "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)
         w.setframerate(RATE)
@@ -970,8 +972,9 @@ def as_wav(d: Path, src: Path) -> Path:
     dst = d / "work" / "music" / f"{src.stem}_{key_of(stamp(src))[:8]}.wav"
     if not dst.exists():
         dst.parent.mkdir(parents=True, exist_ok=True)
-        _run(["ffmpeg", "-v", "error", "-y",
-              "-protocol_whitelist", "file", "-i", str(src), "-ar", str(RATE), "-ac", "2", "-c:a", "pcm_s24le", str(dst)])
+        with atomic.replacing(dst, ".wav") as tmp:
+            _run(["ffmpeg", "-v", "error", "-y",
+                  "-protocol_whitelist", "file", "-i", str(src), "-ar", str(RATE), "-ac", "2", "-c:a", "pcm_s24le", str(tmp)])
     return dst
 
 
@@ -988,9 +991,10 @@ def still_movies(d: Path, b: dict, media: dict[str, Path]) -> None:
         dst = d / "work" / "stills" / f"{src.stem}_{key_of(stamp(src))[:8]}_{secs}.mov"
         if not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
-            _run(["ffmpeg", "-v", "error", "-y", "-loop", "1",
-                  "-protocol_whitelist", "file", "-i", str(src), "-t", str(secs), "-r", str(b["fps"]),
-                  "-c:v", "qtrle", "-pix_fmt", "argb", str(dst)])
+            with atomic.replacing(dst, ".mov") as tmp:
+                _run(["ffmpeg", "-v", "error", "-y", "-loop", "1",
+                      "-protocol_whitelist", "file", "-i", str(src), "-t", str(secs), "-r", str(b["fps"]),
+                      "-c:v", "qtrle", "-pix_fmt", "argb", str(tmp)])
         media[name] = dst
 
 
@@ -1067,9 +1071,10 @@ def master_file(src: Path, dc: dict) -> Path:
     if lufs <= -70:
         raise ClipperError(f"{src.name}: no sound to measure")
     g, filt = master_filter(lufs, dc["lufs"], dc["true_peak"])
-    _run(["ffmpeg", "-v", "error", "-y",
-          "-protocol_whitelist", "file", "-i", str(src), "-c:v", "copy", "-af", filt, "-ar", str(RATE), "-c:a", "aac",
-          "-b:a", "320k", "-movflags", "+faststart", str(dst)])
+    with atomic.replacing(dst, ".mp4") as tmp:
+        _run(["ffmpeg", "-v", "error", "-y",
+              "-protocol_whitelist", "file", "-i", str(src), "-c:v", "copy", "-af", filt, "-ar", str(RATE), "-c:a", "aac",
+              "-b:a", "320k", "-movflags", "+faststart", str(tmp)])
     after, peak2 = loudness(dst)
     print(f"{src.name}: {lufs:.1f} LUFS, peak {peak:.1f} -> gain {g:+.1f} dB -> {after:.1f} LUFS, peak {peak2:.1f} "
           f"(target {dc['lufs']}, ceiling {dc['true_peak']}): {dst.name}")

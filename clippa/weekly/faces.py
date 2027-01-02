@@ -12,6 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
+from ..config import base
 from ..errors import ClipperError
 from . import style
 
@@ -40,7 +41,7 @@ class Faces:
                 self.by_person[f["person"].lower()].append(f)
         for v in self.by_person.values():
             v.sort(key=lambda f: (not f.get("found"), -f["size"]))  # named by face first, then the biggest
-        tc = {**cfg["thumbnail"]}
+        tc = {**base(cfg)["thumbnail"]}   # the week is every show's
         tc["_photos"] = photo_dir(tc)
         self.photos = {k.lower(): v for k, v in tc["_photos"].items()}
         for person, label in (labels if isinstance(labels, dict) else {}).items():

@@ -28,11 +28,10 @@ from __future__ import annotations
 import json
 import math
 import os
-import subprocess
 import time
 from pathlib import Path
 
-from . import jsonstate, wiki
+from . import atomic, jsonstate, media, wiki
 from .errors import ClipperError
 from .timefmt import clock, length, now_iso
 
@@ -261,7 +260,9 @@ def match_runs(stream_dir: Path, found: list[list[float]], cfg: dict, src_id: di
         for a, b in todo:
             try:
                 known[run_key(a, b)] = lib.identify(decode(src, a, b - a), mc["match_min"])
-            except subprocess.CalledProcessError:   # unread: unmatched, and tried again next run
+            except media.ToolMissing:   # no ffmpeg at all: known songs would go out as unmatched
+                raise
+            except ClipperError:   # unread: unmatched, and tried again next run
                 failed += 1
         if failed:
             print(f"song library: ffmpeg couldn't read {failed} stretches of {src.name}; left unmatched",
@@ -604,9 +605,8 @@ def split_spans(src: Path, spans: list[dict], sdir: Path, mc: dict, runs_log: Pa
 
 
 def _write_bytes(path: Path, data: bytes) -> None:
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    with atomic.replacing(path) as tmp:
+        tmp.write_bytes(data)
 
 
 def _encode_span(src: Path, start: float, dur: float, sr: int, channels: int, fmt: str) -> bytes:
@@ -618,9 +618,10 @@ def _encode_span(src: Path, start: float, dur: float, sr: int, channels: int, fm
         codec, sr = ["-c:a", "libopus", "-b:a", "48k", "-f", "ogg"], 48000
     else:
         codec = ["-c:a", "flac", "-f", "flac"]
-    return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}",
-                           "-protocol_whitelist", "file", "-i", str(src), "-vn", *GAPS, "-t", f"{dur:.3f}",
-                           "-ac", str(channels), "-ar", str(sr), *codec, "-"], check=True, capture_output=True).stdout
+    return media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}",
+                      "-protocol_whitelist", "file", "-i", str(src), "-vn", *GAPS, "-t", f"{dur:.3f}",
+                      "-ac", str(channels), "-ar", str(sr), *codec, "-"],
+                     f"read {src.name} at {start:.0f} s", capture_output=True).stdout
 
 
 def _modal_music(mc: dict):
@@ -1030,5 +1031,5 @@ def deploy() -> None:
 
     from . import modal_music
 
-    subprocess.run([sys.executable, "-m", "modal", "deploy", modal_music.__file__], check=True,
-                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    media.run([sys.executable, "-m", "modal", "deploy", modal_music.__file__], "deploy the music app", tool="modal",
+              env={**os.environ, "PYTHONIOENCODING": "utf-8"})

@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from .. import actions, jsonstate, review, schedule
 from .. import retake as retake_mod
-from ..config import for_stream
+from ..config import base, for_stream
 from ..errors import ClipperError
 from ..states import RELEASE_KIND
 from .data import _stream_cfg, all_rows, row_json
@@ -255,7 +255,7 @@ def slot_plan(cfg: dict, refs: list[str] | None = None, kind: str = "") -> dict:
     """refs: these items; or kind: every approved one of that kind without a slot, not held.
     {"plan": [{ref, title, kind, at, text, let_go}], "refused": [{ref, title, why}],
     "bumped": [{ref, title, at, why}]}; let_go: why the scheduler won't send it (a pin will)."""
-    sc = cfg["schedule"]
+    sc = base(cfg)["schedule"]
     tz = ZoneInfo(sc["timezone"])
     now = datetime.now(tz)
     rows = {r["ref"]: r for r in all_rows(cfg)}
@@ -264,7 +264,6 @@ def slot_plan(cfg: dict, refs: list[str] | None = None, kind: str = "") -> dict:
         refs = [ref for ref, r in rows.items() if RELEASE_KIND[r["kind"]] == kind
                 and r["decision"] == "approved" and not r["scheduled"] and not r["hold"]]
     entries = (jsonstate.read_or(cfg["paths"]["schedule"], {}) or {}).get("entries", [])
-    lead = now + timedelta(minutes=cfg["youtube"]["min_lead_minutes"])
     windows: dict[str, tuple] = {}
     refused, todo = [], []
     for ref in refs:
@@ -288,9 +287,12 @@ def slot_plan(cfg: dict, refs: list[str] | None = None, kind: str = "") -> dict:
             k, stream = RELEASE_KIND[r["kind"]], r["stream"]
             if stream not in windows:
                 sdir = cfg["paths"]["streams"] / stream
-                windows[stream] = schedule.release_window(cfg, sdir, jsonstate.read_or(sdir / "meta.json", {}))
+                earliest, expires = schedule.release_window(cfg, sdir, jsonstate.read_or(sdir / "meta.json", {}))
+                # the show's own lead, as the upload checks it: a slot sooner than that is missed
+                lead = schedule.after(now, timedelta(minutes=for_stream(cfg, sdir)["youtube"]["min_lead_minutes"]))
+                windows[stream] = max(lead, earliest), expires
             earliest, expires = windows[stream]
-            when = schedule.next_free(k, taken, sc, tz, max(lead, earliest))
+            when = schedule.next_free(k, taken, sc, tz, earliest)
             why = ("its stream's budget is full: a pin would only bump another" if stream in full
                    else f"no open {k} slot in {sc['horizon_days']} days" if not when
                    else f"stale: no open {k} slot before {expires.astimezone(tz):%m-%d %H:%M}"

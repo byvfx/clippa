@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from clippa import fingerprint as fp
-from clippa import jsonstate, music, songs
+from clippa import jsonstate, media, music, songs
 from clippa.errors import ClipperError
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
@@ -135,7 +135,7 @@ def test_add_and_remove_by_hand(lib, tmp_path):
         songs.add(lib, f, 0, 2)
     with pytest.raises(ClipperError, match="too little"):
         songs.add(lib, write_wav(tmp_path / "quiet.wav", np.zeros(SR * 5, dtype=np.float32)), 0, 5)
-    with pytest.raises(ClipperError, match="ffmpeg couldn't read"):
+    with pytest.raises(ClipperError, match=r"ffmpeg couldn't read broken.wav at .+ \(exit "):
         songs.add(lib, write_bytes(tmp_path / "broken.wav", b"not audio"), 0, 5)
     assert songs.refs(lib) == [] and not list(lib["paths"]["music_refs"].glob("new-*"))   # nothing left behind
     r = songs.add(lib, f, 2, 15, title="Jingle")
@@ -210,8 +210,6 @@ def test_allow_matches_ids_and_titles_loosely():
 
 
 def test_an_unreadable_stretch_is_left_unmatched_and_a_dry_run_reads_nothing(lib, tmp_path, monkeypatch, capsys):
-    import subprocess
-
     s = song(1, 60)
     sdir = lib["paths"]["streams"] / "kick-3"
     write_wav(sdir / "source.wav", s)
@@ -222,7 +220,7 @@ def test_an_unreadable_stretch_is_left_unmatched_and_a_dry_run_reads_nothing(lib
 
     def decode(src, a=0.0, dur=None):
         if a == 40.0:
-            raise subprocess.CalledProcessError(1, ["ffmpeg"])
+            raise ClipperError("ffmpeg couldn't read source.wav (exit 1)")
         return real(src, a, dur)
 
     monkeypatch.setattr(fp, "decode", decode)
@@ -232,6 +230,38 @@ def test_an_unreadable_stretch_is_left_unmatched_and_a_dry_run_reads_nothing(lib
     (lib["paths"]["music_refs"] / f"{ref['id']}.fp{fp.VERSION}.npy").unlink()
     assert music.match_runs(sdir, found, cfg, None, cached_only=True) == got
     assert not (lib["paths"]["music_refs"] / f"{ref['id']}.fp{fp.VERSION}.npy").exists()   # the dry run made none
+
+
+def test_learning_stops_without_ffmpeg(lib, monkeypatch):
+    """Each claim was skipped with the same message, and the command ended well."""
+    write_wav(lib["paths"]["streams"] / "kick-1" / "segments" / "s01.wav", song(1, 30))
+    jsonstate.write(lib["paths"]["schedule"], {"entries": [
+        {"video_id": "VID", "key": "kick-1/s01", "stream": "kick-1", "file": "kick-1/segments/s01.wav"}]})
+    lib["paths"]["claims"].mkdir()
+    jsonstate.write(lib["paths"]["claims"] / "claims.json", {"videos": {
+        "VID": {"key": "kick-1/s01", "claims": [claim("Song", 0, 20)]}}})
+
+    def run(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+    monkeypatch.setattr(media.subprocess, "run", run)
+    with pytest.raises(media.ToolMissing, match="ffmpeg not found"):
+        songs.learn(lib)
+
+
+def test_without_ffmpeg_no_song_is_called_unmatched(lib, tmp_path, monkeypatch):
+    """Every stretch fails then, and with strip = "identified" the claimed songs would go out."""
+    sdir = lib["paths"]["streams"] / "kick-3"
+    f = write_wav(sdir / "source.wav", song(1, 60))
+    songs.add(lib, f, 10, 30, title="Song")
+    cfg = {**lib, "music": {**lib["music"], "detector": "tagger"}}
+
+    def run(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+    monkeypatch.setattr(media.subprocess, "run", run)
+    with pytest.raises(media.ToolMissing, match="ffmpeg not found"):
+        music.match_runs(sdir, [[12.0, 30.0]], cfg, None)
+    with pytest.raises(media.ToolMissing, match="ffmpeg not found"):
+        songs.add(lib, f, 0, 20)
 
 
 def test_a_stretch_of_two_songs_names_both_and_a_claimed_one_wins(lib, tmp_path, defaults):

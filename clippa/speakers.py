@@ -84,43 +84,45 @@ def apply(sdir: Path, cfg: dict) -> dict:
     # which diarization the labels belong to: a new one renumbers SPEAKER_xx, so a name set by
     # hand for the old SPEAKER_01 would land on someone else
     run = diarization_id(d)
-    try:
-        prev = jsonstate.load(sdir / "speakers.json")
-        old = prev["speakers"] if prev.get("diarization", run) == run else {}
-    except FileNotFoundError:
-        old = {}
     talk: dict[str, float] = defaultdict(float)
     for a, b, spk in d["turns"]:
         talk[spk] += b - a
 
-    speakers = {}
-    for label in sorted(set(talk) | set(d["embeddings"])):
-        emb = d["embeddings"].get(label)
-        closest, score = "", 0.0
-        if emb and talk[label] >= sc["min_talk_s"]:
-            for name, refs in bank["voices"].items():
-                s = max(cosine(emb, r) for r in refs)
-                if s > score:
-                    closest, score = name, s
-        entry = {"talk_s": round(talk[label], 1), "closest": closest, "match": round(score, 3)}
-        if old.get(label, {}).get("by") == "hand":
-            entry.update(name=old[label]["name"], by="hand")
-        elif closest and score >= sc["match"]:
-            entry.update(name=closest, by="voice")
-        speakers[label] = entry
-    jsonstate.write(sdir / "speakers.json",
-                    {"model": d["model"], "voices": str(voices_path(cfg)), "diarization": run,
-                     "speakers": speakers}, indent=1)
+    with jsonstate.locked(sdir / "speakers.json"):   # a name set by hand meanwhile (set_names) stays
+        try:
+            prev = jsonstate.load(sdir / "speakers.json")
+            old = prev["speakers"] if prev.get("diarization", run) == run else {}
+        except FileNotFoundError:
+            old = {}
+        speakers = {}
+        for label in sorted(set(talk) | set(d["embeddings"])):
+            emb = d["embeddings"].get(label)
+            closest, score = "", 0.0
+            if emb and talk[label] >= sc["min_talk_s"]:
+                for name, refs in bank["voices"].items():
+                    s = max(cosine(emb, r) for r in refs)
+                    if s > score:
+                        closest, score = name, s
+            entry = {"talk_s": round(talk[label], 1), "closest": closest, "match": round(score, 3)}
+            if old.get(label, {}).get("by") == "hand":
+                entry.update(name=old[label]["name"], by="hand")
+            elif closest and score >= sc["match"]:
+                entry.update(name=closest, by="voice")
+            speakers[label] = entry
+        jsonstate.write(sdir / "speakers.json",
+                        {"model": d["model"], "voices": str(voices_path(cfg)), "diarization": run,
+                         "speakers": speakers}, indent=1)
 
-    wpath = sdir / "words.jsonl"
-    # under its lock (transcribe writes it under the same one), read and written whole, so a
-    # transcript written meanwhile isn't replaced by this older copy
-    with jsonstate.locked(wpath):
-        if wpath.exists():
-            words = [json.loads(line) for line in wpath.read_text(encoding="utf-8").splitlines() if line]
-            for w, label in zip(words, label_words(words, d["turns"])):
-                w["speaker"] = speakers.get(label, {}).get("name", label) if label else None
-            jsonstate.write_text(wpath, "".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words))
+        wpath = sdir / "words.jsonl"
+        # under its lock (transcribe writes it under the same one), read and written whole, so a
+        # transcript written meanwhile isn't replaced by this older copy; and still under speakers.json's,
+        # or a second apply's newer names could be written over by this one's
+        with jsonstate.locked(wpath):
+            if wpath.exists():
+                words = [json.loads(line) for line in wpath.read_text(encoding="utf-8").splitlines() if line]
+                for w, label in zip(words, label_words(words, d["turns"])):
+                    w["speaker"] = speakers.get(label, {}).get("name", label) if label else None
+                jsonstate.write_text(wpath, "".join(json.dumps(w, ensure_ascii=False) + "\n" for w in words))
     return speakers
 
 
@@ -134,16 +136,15 @@ def set_names(sdir: Path, names: dict[str, str]) -> None:
     path = sdir / "speakers.json"
     if not path.exists():
         raise ClipperError(f"no speakers.json in {sdir}: run `clippa speakers {sdir.name}` first")
-    data = jsonstate.load(path)
-    for label, name in names.items():
-        if label not in data["speakers"]:
-            raise ClipperError(f"no {label} in this stream; speakers: {', '.join(data['speakers'])}")
-        entry = data["speakers"][label]
-        entry.pop("name", None)
-        entry.pop("by", None)
-        if name:
-            entry.update(name=name, by="hand")
-    jsonstate.write(path, data, indent=1)
+    with jsonstate.update(path, {}, indent=1) as data:
+        for label, name in names.items():
+            if label not in data["speakers"]:
+                raise ClipperError(f"no {label} in this stream; speakers: {', '.join(data['speakers'])}")
+            entry = data["speakers"][label]
+            entry.pop("name", None)
+            entry.pop("by", None)
+            if name:
+                entry.update(name=name, by="hand")
 
 
 def enroll(sdir: Path, cfg: dict, labels: list[str]) -> None:

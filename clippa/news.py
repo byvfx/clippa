@@ -51,7 +51,7 @@ from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from . import jsonstate
+from . import atomic, jsonstate
 from .errors import ClipperError
 
 UA = "clippa-news/1.0 (headline watch; https://github.com/byvfx/clippa)"
@@ -659,9 +659,8 @@ def write_toml(path: Path, data: dict) -> None:
         out.append(f"[{toml_key(section)}]")
         out += [f"{toml_key(k)} = {toml_value(v)}" for k, v in values.items()]
         out.append("")
-    tmp = path.with_suffix(".toml.tmp")
-    tmp.write_text("\n".join(out), encoding="utf-8")
-    tmp.replace(path)
+    with atomic.replacing(path) as tmp:
+        tmp.write_text("\n".join(out), encoding="utf-8")
 
 
 def add_stream_context(cfg: dict, sdir: Path, text: str) -> None:

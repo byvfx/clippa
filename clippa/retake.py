@@ -45,7 +45,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import jsonstate
+from . import atomic, jsonstate
 from .config import base, for_stream, stream_dir
 from .errors import ClipperError, stops_run
 
@@ -1092,7 +1092,6 @@ def trim_preview(cfg: dict, sdir: Path, key: str, cid: str, cur: tuple[float, fl
         dst.parent.mkdir(parents=True, exist_ok=True)
         inputs = [a for x, n, _ in pieces
                   for a in ("-protocol_whitelist", "file", "-ss", f"{x:.3f}", "-t", f"{n:.3f}", "-i", str(src))]
-        tmp = dst.with_name(dst.stem + ".tmp.mp4")
         args = [x if x != "192k" else "96k" for x in encode_args(codec, rc["preview_quality"])]
         for labelled in ([True, False] if font else [False]):   # an ffmpeg without drawtext: no labels
             graph = []
@@ -1104,16 +1103,17 @@ def trim_preview(cfg: dict, sdir: Path, key: str, cid: str, cur: tuple[float, fl
             graph.append("".join(f"[v{i}][a{i}]" for i in range(len(pieces)))
                          + f"concat=n={len(pieces)}:v=1:a=1[vc][a];[vc]{'format=nv12' if codec == 'h264_qsv' else 'null'}[v]")
             try:
-                subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", *args,
-                                "-movflags", "+faststart", str(tmp)], check=True, capture_output=True)
+                with atomic.replacing(dst, ".mp4") as tmp:
+                    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+                                    "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", *args,
+                                    "-movflags", "+faststart", str(tmp)], check=True, capture_output=True)
                 break
             except subprocess.CalledProcessError as e:
                 if not labelled:
                     tail = (e.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:]
                     raise ClipperError(f"ffmpeg: {tail[0] if tail else e}") from None
-        tmp.replace(dst)
         for old in dst.parent.glob(f"{key}.*.mp4"):   # the item's earlier plans' previews
-            if old != dst:
+            if old != dst and not atomic.is_temp(old.name):
                 old.unlink(missing_ok=True)
         return dst.relative_to(sdir).as_posix()
     except (OSError, ClipperError) as e:
@@ -1218,13 +1218,12 @@ def rewrite_draft(cfg: dict, path: Path, chapters: list[dict]) -> None:
 
     if not path.exists():
         return
-    d = jsonstate.read(path, {})
     bc = cfg["bleep"]
     mask = Bleeper({**bc, "patterns": bc["patterns"] if bc["mode"] != "off" else []}).mask
-    d["chapters"] = chapters
-    d["description"] = mask(description(d["lead"], d["body"], chapters, d["credit"],
-                                        d["hashtags"]))
-    jsonstate.write(path, d)
+    with jsonstate.update(path, {}) as d:
+        d["chapters"] = chapters
+        d["description"] = mask(description(d["lead"], d["body"], chapters, d["credit"],
+                                            d["hashtags"]))
 
 
 def trim_segment(cfg: dict, sdir: Path, st: dict, a: float, b: float) -> None:
@@ -1344,15 +1343,13 @@ def keep_file(src: Path, dst: Path, link: bool) -> None:
     """dst as src is now: with link, a hard link (free; only for a file that is replaced rather
     than written into, as a preview is) where the share allows; else a copy with its times."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(dst.name + ".tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        if not link:
-            raise OSError
-        os.link(src, tmp)
-    except OSError:
-        shutil.copy2(src, tmp)
-    tmp.replace(dst)
+    with atomic.replacing(dst) as tmp:
+        try:
+            if not link:
+                raise OSError
+            os.link(src, tmp)
+        except OSError:
+            shutil.copy2(src, tmp)
 
 
 def keep_before(sdir: Path, key: str, st: dict, row: dict, cfg: dict | None = None) -> dict:
@@ -1446,10 +1443,8 @@ def keep_cut(sdir: Path, key: str, st: dict, rev, cfg: dict) -> dict | None:
         video = sdir / BEFORE_DIR / f"{key}.r{rev}.cut{src.suffix}"
         side = video.with_suffix(".json")
         video.parent.mkdir(parents=True, exist_ok=True)
-        tmp = video.with_name(video.name + ".tmp")
-        tmp.unlink(missing_ok=True)
-        os.link(src, tmp)   # a link only: a copy of every retaken video isn't worth an encode saved
-        tmp.replace(video)
+        with atomic.replacing(video) as tmp:
+            os.link(src, tmp)   # a link only: a copy of every retaken video isn't worth an encode saved
         keep_file(src.with_suffix(".json"), side, link=False)
     except (OSError, KeyError, StopIteration, TypeError) as e:
         print(f"  {sdir.name}/{key}: couldn't keep the cut before the retake: {e}", flush=True)
@@ -1487,7 +1482,8 @@ def restore_cut(cfg: dict, sdir: Path, key: str, st: dict, kept: dict, layout: b
     # leaves the retake's video beside the old cut's record, which the stage would take as current
     keep_file(video, dst, link=True)
     os.utime(dst, (t, t))
-    keep_file(side, dst.with_suffix(".json"), link=False)
+    with jsonstate.locked(dst.with_suffix(".json")):   # shorts.refresh_unchanged may be changing it
+        keep_file(side, dst.with_suffix(".json"), link=False)
     if st["kind"] == "short":
         with jsonstate.update(sdir / "shorts.json", {}) as data:
             cur = data.get(short_key(st)) or {}
@@ -1556,7 +1552,7 @@ def prune_before(sdir: Path, key: str, keep: dict) -> None:
     mine = {keep.get("preview"), keep.get("cover"), keep.get("story"), (keep.get("clip_thumb") or {}).get("file"),
             (keep.get("cut") or {}).get("video"), (keep.get("cut") or {}).get("side")}
     for old in (sdir / BEFORE_DIR).glob(f"{key}.r*"):
-        if old.relative_to(sdir).as_posix() not in mine:
+        if old.relative_to(sdir).as_posix() not in mine and not atomic.is_temp(old.name):
             old.unlink(missing_ok=True)
 
 

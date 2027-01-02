@@ -45,10 +45,12 @@ import re
 import subprocess
 import textwrap
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import audioedit, jsonstate, media, wiki, ytdl
+from . import atomic, audioedit, jsonstate, media, wiki, ytdl
 from .archive import subject_dir
 from .bleep import Bleeper
 from .config import for_stream
@@ -206,7 +208,7 @@ def find(sdir: Path, cfg: dict, only: list[str] | None = None) -> None:
 
     p = out_dir(sdir) / "receipts.json"
     if p.exists():
-        p.replace(p.with_name(f"receipts.{datetime.now():%Y%m%d-%H%M%S}.json"))
+        atomic.replace(p, p.with_name(f"receipts.{datetime.now():%Y%m%d-%H%M%S}.json"))
     data = {"stream": sdir.name, "subject": subject, "show": cfg["meta"]["show_name"],
             "found_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "cost_usd": round(claude.cost, 3), "title": "", "description": "", "stories": result}
@@ -265,10 +267,22 @@ def esc(p: Path) -> str:
     return "'" + p.resolve().as_posix().replace(":", "\\:") + "'"
 
 
-def text_file(work: Path, name: str, text: str) -> Path:
-    p = work / f"{name}.txt"
-    p.write_bytes(text.encode("utf-8"))  # not write_text: drawtext draws Windows' \r as a blank line
-    return p
+@contextmanager
+def helper_files(dst: Path) -> Iterator[Callable[[str], Path]]:
+    """Gives write(text) -> a file for ffmpeg to read while it makes dst: each has a name of its own (two
+    cuts at once put the other's labels, bleeps or parts in theirs) and goes when the block ends."""
+    made: list[Path] = []
+
+    def write(text: str) -> Path:
+        made.append(p := atomic.beside(dst, ".txt"))
+        p.write_bytes(text.encode("utf-8"))  # not write_text: drawtext draws Windows' \r as a blank line
+        return p
+    try:
+        yield write
+    finally:
+        for p in made:
+            atomic.drop(p)
+            atomic.drop(p.with_suffix(".cmd"))   # audioedit.filter_script's, beside its graph
 
 
 def drawtext(font: Path, txt: Path, size: int, color: str, x: str, y: str, extra: str = "") -> str:
@@ -299,42 +313,39 @@ def download(cfg: dict, r: dict, dst: Path) -> None:
         return
     if r["source"] != "youtube":
         raise ClipperError(f"{r['id']}: only YouTube receipts can be cut so far ({r['url']})")
-    tmp = dst.with_name(dst.stem + ".dl.mp4")
     args = ["--download-sections", f"*{r['start']:.2f}-{r['end']:.2f}", "--force-keyframes-at-cuts",
-            "-f", cfg["receipts"]["format"], "--merge-output-format", "mp4", "--no-playlist",
-            "-o", str(tmp), r["url"]]
-    res, _ = ytdl.run_retrying(cfg, *args, retry_on=ytdl.AGE)
-    if res.returncode or not tmp.exists():
-        raise ClipperError(f"{r['id']} yt-dlp: {ytdl.last_error(res)}")
-    tmp.replace(dst)
+            "-f", cfg["receipts"]["format"], "--merge-output-format", "mp4", "--no-playlist"]
+    with ytdl.saving(dst) as tmp:
+        res, _ = ytdl.run_retrying(cfg, *args, "-o", str(tmp), r["url"], retry_on=ytdl.AGE)
+        if res.returncode or not tmp.exists():
+            raise ClipperError(f"{r['id']} yt-dlp: {ytdl.last_error(res)}")
 
 
-def still(work: Path, name: str, lines: list[tuple], rc: dict, bug: str, dst: Path,
+def still(lines: list[tuple], rc: dict, bug: str, dst: Path,
           vo: Path | None = None, min_s: float = 0.0, extra: str = "") -> None:
     """A card: lines of (font, size, color, y, text) centered on dark grey, the corner bug,
     and the voice-over if any. It lasts [receipts] card_s (or min_s if longer), or the read
     plus vo_pad_s. extra: more drawtext options for every line (e.g. text_align=C)."""
-    tag = text_file(work, "bug", bug)
-    vf = [drawtext(font, text_file(work, f"{name}_{k}", text), size, color, "(w-text_w)/2", str(y),
-                   ":line_spacing=14" + extra)
-          for k, (font, size, color, y, text) in enumerate(lines)]
-    vf.append(drawtext(lines[-1][0], tag, 30, "white@0.6", "w-text_w-48", "h-text_h-40"))
     base = max(rc["card_s"], min_s)
     dur = max(base, media.duration(vo) + rc["vo_pad_s"]) if vo else base
     d = f"{dur:.2f}"
     audio = ["-protocol_whitelist", "file", "-i", str(vo),
              "-af", f"{loudnorm(rc)},aresample=48000,aformat=channel_layouts=stereo,apad"] if vo \
         else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
-    ffmpeg("-f", "lavfi", "-i", f"color=c=0x101010:s={W}x{H}:r={FPS}:d={d}", *audio, "-t", d,
-           "-vf", ",".join(vf), "-map", "0:v", "-map", "1:a", *out_args(rc), str(dst))
+    with helper_files(dst) as text_file, atomic.replacing(dst, ".mp4") as tmp:
+        vf = [drawtext(font, text_file(text), size, color, "(w-text_w)/2", str(y), ":line_spacing=14" + extra)
+              for font, size, color, y, text in lines]
+        vf.append(drawtext(lines[-1][0], text_file(bug), 30, "white@0.6", "w-text_w-48", "h-text_h-40"))
+        ffmpeg("-f", "lavfi", "-i", f"color=c=0x101010:s={W}x{H}:r={FPS}:d={d}", *audio, "-t", d,
+               "-vf", ",".join(vf), "-map", "0:v", "-map", "1:a", *out_args(rc), str(tmp))
 
 
-def card(work: Path, st: dict, rc: dict, fonts: tuple[Path, Path], bug: str, dst: Path,
+def card(st: dict, rc: dict, fonts: tuple[Path, Path], bug: str, dst: Path,
          vo: Path | None = None) -> None:
     big, small = fonts
     now = "NOW: " + "\n".join(textwrap.wrap(st["now"], 58))
-    still(work, st["id"], [(big, 84, "0xFFD400", 200, "RECEIPTS"), (big, 120, "white", 330, st["story"].upper()),
-                           (small, 44, "0xDDDDDD", 560, now)], rc, bug, dst, vo)
+    still([(big, 84, "0xFFD400", 200, "RECEIPTS"), (big, 120, "white", 330, st["story"].upper()),
+           (small, 44, "0xDDDDDD", 560, now)], rc, bug, dst, vo)
 
 
 def nice_date(date: str | None) -> str:
@@ -435,43 +446,39 @@ def clip(cfg: dict, idir: Path, r: dict, src: Path, fonts: tuple[Path, Path], bu
     r["end"], or with seek the whole source video (a stream of ours on the share, #84)."""
     from .transcript import load_words
 
-    rc, work = cfg["receipts"], dst.parent
+    rc = cfg["receipts"]
     big, small = fonts
     when = nice_date(r.get("date"))
-    line1 = text_file(work, f"{r['id']}_l1", f"{label}{r['channel'].upper()}  ·  {when.upper()}")
-    line2 = text_file(work, f"{r['id']}_l2", bleeper.mask(r["title"])[:90])
-    tag = text_file(work, "bug", bug)
-    video = ",".join([
-        f"[0:v]scale={W}:{H}:force_original_aspect_ratio=decrease",
-        f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2", "setsar=1", f"fps={FPS}",
-        "drawbox=x=0:y=ih-176:w=iw:h=176:color=black@0.75:t=fill",
-        "drawbox=x=0:y=ih-176:w=14:h=176:color=0xFFD400@1:t=fill",
-        drawtext(big, line1, 58, "0xFFD400", "56", "h-158"),
-        drawtext(small, line2, 36, "white", "58", "h-78"),
-        drawtext(small, tag, 30, "white@0.6", "w-text_w-48", "40"),
-    ]) + "[v]"
     spans = []
     if bleeper.on:
         spans = bleeper.intervals(load_words(idir), r["start"], r["end"], r["start"])
-    graph = work / f"{r['id']}.filter.txt"
-    if spans:
-        audioedit.filter_script(bleeper.edits(spans), r["end"] - r["start"], graph, bleeper.tone)
-        audio = graph.read_text(encoding="utf-8") + f";[aout]{loudnorm(rc)},aresample=48000[a]"
-    else:
-        audio = f"[0:a]{loudnorm(rc)},aresample=48000[a]"
-    graph.write_text(video + ";" + audio, encoding="utf-8")
     span = ["-ss", f"{r['start']:.3f}", "-t", f"{r['end'] - r['start']:.3f}"] if seek else []
-    ffmpeg(*span,
-           "-protocol_whitelist", "file", "-i", str(src), "-/filter_complex", str(graph), "-map", "[v]", "-map", "[a]",
-           *out_args(rc), str(dst))
+    with helper_files(dst) as text_file:
+        video = ",".join([
+            f"[0:v]scale={W}:{H}:force_original_aspect_ratio=decrease",
+            f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2", "setsar=1", f"fps={FPS}",
+            "drawbox=x=0:y=ih-176:w=iw:h=176:color=black@0.75:t=fill",
+            "drawbox=x=0:y=ih-176:w=14:h=176:color=0xFFD400@1:t=fill",
+            drawtext(big, text_file(f"{label}{r['channel'].upper()}  ·  {when.upper()}"), 58, "0xFFD400", "56", "h-158"),
+            drawtext(small, text_file(bleeper.mask(r["title"])[:90]), 36, "white", "58", "h-78"),
+            drawtext(small, text_file(bug), 30, "white@0.6", "w-text_w-48", "40"),
+        ]) + "[v]"
+        audio = f"[0:a]{loudnorm(rc)},aresample=48000[a]"
+        if spans:
+            bleeps = audioedit.filter_script(bleeper.edits(spans), r["end"] - r["start"], text_file(""), bleeper.tone)
+            audio = bleeps.read_text(encoding="utf-8") + f";[aout]{loudnorm(rc)},aresample=48000[a]"
+        ffmpeg(*span, "-protocol_whitelist", "file", "-i", str(src),
+               "-/filter_complex", str(text_file(video + ";" + audio)), "-map", "[v]", "-map", "[a]",
+               *out_args(rc), str(dst))
     return len(spans)
 
 
-def join(parts: list[Path], lst: Path, dst: Path) -> None:
+def join(parts: list[Path], dst: Path) -> None:
     """Parts encoded alike (out_args) into one video, without re-encoding."""
-    lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in parts), encoding="utf-8")
-    ffmpeg("-f", "concat", "-safe", "0",
-           "-protocol_whitelist", "file", "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(dst))
+    with helper_files(dst) as text_file:
+        lst = text_file("".join(f"file '{p.resolve().as_posix()}'\n" for p in parts))
+        ffmpeg("-f", "concat", "-safe", "0",
+               "-protocol_whitelist", "file", "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(dst))
 
 
 def describe(data: dict, chapters: list[tuple[float, str]]) -> str:
@@ -513,35 +520,37 @@ def cut(sdir: Path, cfg: dict) -> Path:
         raise ClipperError("no story has a receipt with use = true")
     if vo := voiced(cfg, sdir, sc.get("open", "")):
         chapters.append((t, "Open"))
-        still(work, "open", [(big, 150, "0xFFD400", 360, "RECEIPTS"),
-                             (small, 48, "white", 560, f"for {data['show']}")], rc, bug, work / "open.mp4", vo)
+        still([(big, 150, "0xFFD400", 360, "RECEIPTS"),
+               (small, 48, "white", 560, f"for {data['show']}")], rc, bug, work / "open.mp4", vo)
         add(work / "open.mp4")
     for st, rs in used(data):
         chapters.append((t, st["story"]))
         c = work / f"{st['id']}_card.mp4"
-        card(work, st, rc, fonts, bug, c, voiced(cfg, sdir, st.get("vo", "")))
+        card(st, rc, fonts, bug, c, voiced(cfg, sdir, st.get("vo", "")))
         add(c)
         for r in rs:
             if vo := voiced(cfg, sdir, r.get("vo", "")):
                 lead = work / f"{r['id']}_lead.mp4"
-                still(work, f"{r['id']}_lead", [(big, 64, "0xFFD400", 380, "THEN"),
-                                                (big, 130, "white", 470, nice_date(r["date"]).upper()),
-                                                (small, 44, "0xDDDDDD", 640, r["channel"])], rc, bug, lead, vo)
+                still([(big, 64, "0xFFD400", 380, "THEN"),
+                       (big, 130, "white", 470, nice_date(r["date"]).upper()),
+                       (small, 44, "0xDDDDDD", 640, r["channel"])], rc, bug, lead, vo)
                 add(lead)
             src = work / f"{r['item']}_{r['start']:.2f}-{r['end']:.2f}.mp4"
             print(f"{r['id']} {r['date']} {r['channel']} {clock(r['start'])}-{clock(r['end'])}", flush=True)
             download(cfg, r, src)
             dst = work / f"{r['id']}.mp4"
-            n = clip(cfg, adir / r["item"], r, src, fonts, bug, bleeper, dst)
+            with atomic.replacing(dst, ".mp4") as tmp:
+                n = clip(cfg, adir / r["item"], r, src, fonts, bug, bleeper, tmp)
             if n:
                 print(f"  {n} bleeped")
             add(dst)
     if vo := voiced(cfg, sdir, sc.get("close", "")):
-        still(work, "close", [(big, 150, "0xFFD400", 360, "RECEIPTS"),
-                              (small, 48, "white", 560, bug)], rc, bug, work / "close.mp4", vo)
+        still([(big, 150, "0xFFD400", 360, "RECEIPTS"),
+               (small, 48, "white", 560, bug)], rc, bug, work / "close.mp4", vo)
         add(work / "close.mp4")
     final = out_dir(sdir) / "receipts.mp4"
-    join(parts, work / "concat.txt", final)
+    with atomic.replacing(final, ".mp4") as tmp:
+        join(parts, tmp)
     desc = describe(data, chapters)
     (out_dir(sdir) / "description.txt").write_text(f"{data['title']}\n\n{desc}\n", encoding="utf-8")
     host_warning(data["title"], desc)

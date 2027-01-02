@@ -53,7 +53,7 @@ from pathlib import Path
 
 import requests
 
-from . import daemon, hei, jsonstate, kick, speakers, timeline, transcribe, ytdl
+from . import atomic, daemon, hei, jsonstate, kick, speakers, timeline, transcribe, ytdl
 from .errors import ClipperError, exit_code
 from .media import is_link, link_or_raise, remove_link
 from .modalmon import head_record, tracked
@@ -1176,7 +1176,7 @@ def keep_video(cfg: dict, idir: Path, it: dict) -> Path:
     out = idir / "download.mp4"
     if r.returncode or not out.is_file():
         raise RuntimeError(hei.scrub(f"yt-dlp: {ytdl.last_error(r)}"))
-    out.replace(idir / "source.mp4")
+    atomic.replace(out, idir / "source.mp4")
     for leftover in idir.glob("download.*"):
         leftover.unlink(missing_ok=True)
     (idir / "video_error.txt").unlink(missing_ok=True)

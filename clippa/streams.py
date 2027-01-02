@@ -318,9 +318,9 @@ def prune(cfg: dict, older_than_days: float | None = None, cuts: bool = False,
         if done != size:
             out[line] = out[line].replace(f"removed {gb(size)}", f"removed {gb(done)} of {gb(size)}")
         freed += done
-        old = jsonstate.read(d / PRUNED, {})
-        jsonstate.write(d / PRUNED, {"at": now_iso(), "removed": sorted(set(old.get("removed", [])) | set(gone)),
-                                     "freed_bytes": old.get("freed_bytes", 0) + done}, indent=1)
+        with jsonstate.update(d / PRUNED, {}, indent=1) as log:
+            log.update(at=now_iso(), removed=sorted(set(log.get("removed", [])) | set(gone)),
+                       freed_bytes=log.get("freed_bytes", 0) + done)
     out.append(f"{'freed' if yes else 'would free'} {gb(freed)}"
                + ("" if yes or not freed else "; --yes removes them"))
     return out

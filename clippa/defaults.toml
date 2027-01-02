@@ -912,7 +912,7 @@ priority = false
 # `clippa upload`: one-time `clippa upload --sign-in`, then uploads due schedule.json
 # entries as private with publishAt. Client secret/token paths are in [paths].
 auto_upload_minutes = 0        # the Discord bot runs `clippa upload` this often (e.g. 60); 0 = by hand
-upload_ahead_hours = 48        # upload entries whose slot is within this window
+upload_ahead_hours = 48        # upload entries this long before their min_lead_minutes runs out
 min_lead_minutes = 30          # publishAt must still be this far in the future
 fetch_max_height = 1080       # `clippa fetch <youtube url>` downloads the best video at or below this height
 manual_publish = false         # true: every upload stays private (no publishAt, pre-shows too);

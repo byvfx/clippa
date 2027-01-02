@@ -1,4 +1,5 @@
 import json
+import pathlib
 import subprocess
 
 import pytest
@@ -200,7 +201,7 @@ def test_cut_writes_one_segment_with_its_words_chapters_and_sources(cfg, planned
 
     monkeypatch.setattr(receipts, "clip", fake_clip)
     monkeypatch.setattr(receipts, "first_font", lambda paths: ROOT)
-    monkeypatch.setattr(receipts, "join", lambda parts, lst, dst: dst.write_bytes(b"v"))
+    monkeypatch.setattr(receipts, "join", lambda parts, dst: dst.write_bytes(b"v"))
     monkeypatch.setattr(story_edit, "fetch", lambda cfg, p, dst: dst.write_bytes(b"s") and "Phil Fan")
     monkeypatch.setattr(media, "duration", lambda p: 20.0)
     final = story_edit.cut(cfg, planned, review=False)
@@ -336,8 +337,8 @@ def test_cut_reads_the_narration_as_cards(cfg, planned, monkeypatch):
         reads.append((nc["voice_id"], nc["tts_settings"], text))
         return folder / "vo.wav"
 
-    def fake_still(work, name, lines, rc, bug, dst, vo=None, min_s=0.0, extra=""):
-        stills.append((name, lines[0][4], vo is not None, min_s))
+    def fake_still(lines, rc, bug, dst, vo=None, min_s=0.0, extra=""):
+        stills.append((dst.stem, lines[0][4], vo is not None, min_s))
         dst.write_bytes(b"c")
 
     def fake_clip(cfg, idir, r, src, fonts, bug, bleeper, dst, label="THEN: ", seek=False):
@@ -348,7 +349,7 @@ def test_cut_reads_the_narration_as_cards(cfg, planned, monkeypatch):
     monkeypatch.setattr(receipts, "still", fake_still)
     monkeypatch.setattr(receipts, "clip", fake_clip)
     monkeypatch.setattr(receipts, "first_font", lambda paths: ROOT)
-    monkeypatch.setattr(receipts, "join", lambda parts, lst, dst: dst.write_bytes(b"v"))
+    monkeypatch.setattr(receipts, "join", lambda parts, dst: dst.write_bytes(b"v"))
     monkeypatch.setattr(story_edit, "fetch", lambda cfg, p, dst: dst.write_bytes(b"s") and "")
     monkeypatch.setattr(media, "duration", lambda p: 4.0 if p.stem == "vo" else    # a read: shorter than its card
                         10.0 if p.stem.endswith(("tldr", "_lead", "close")) else 20.0)
@@ -740,12 +741,53 @@ def fetched_from(monkeypatch, cfg, tmp_path, part):
 
     def run_retrying(cfg, *args, retry_on):
         seen.append(args[-1])
-        (tmp_path / "P01.src.dl.mp4").write_bytes(b"mp4")
+        pathlib.Path(args[args.index("-o") + 1]).write_bytes(b"mp4")
         return subprocess.CompletedProcess(args, 0, "", ""), False
 
     monkeypatch.setattr(story_edit.ytdl, "run_retrying", run_retrying)
     story_edit.fetch(cfg, part, tmp_path / "P01.src.mp4")
     return seen
+
+
+def test_two_downloads_of_a_section_share_no_file(cfg, tmp_path, monkeypatch):
+    """Both wrote P01.src.dl.mp4. yt-dlp's own pieces go with the temp; the uploader is asked once a try."""
+    outs = []
+
+    def run_retrying(cfg, *args, retry_on):
+        outs.append(out := pathlib.Path(args[args.index("-o") + 1]))
+        out.with_name(out.stem + ".f137.mp4").write_bytes(b"video only")
+        with open(args[args.index("--print-to-file") + 2], "a", encoding="utf-8") as f:
+            f.write("Phil Fan\n")
+        if len(outs) < 3:
+            return subprocess.CompletedProcess(args, 1, "", "ERROR: no"), False
+        out.write_bytes(b"mp4")
+        return subprocess.CompletedProcess(args, 0, "", ""), False
+    monkeypatch.setattr(story_edit.ytdl, "run_retrying", run_retrying)
+    part = {"id": "P01", "source": "youtube", "url": "https://youtu.be/x", "start": 0, "end": 5}
+    for _ in range(2):
+        with pytest.raises(ClipperError):
+            story_edit.fetch(cfg, part, tmp_path / "P01.src.mp4")
+    assert story_edit.fetch(cfg, part, tmp_path / "P01.src.mp4") == "Phil Fan"
+    assert len(set(outs)) == 3
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("P01")) == ["P01.channel.txt", "P01.src.mp4"]
+
+
+def test_overlapping_cuts_read_their_own_labels_and_parts(cfg, tmp_path, monkeypatch):
+    """work/concat.txt and the labels had one name: the second cut wrote over what the first's ffmpeg
+    was about to read."""
+    read, work = [], tmp_path / "work"
+    work.mkdir()
+
+    def run(cmd, **kw):
+        if len(read) < 2:   # the other cut starts while this one's ffmpeg does
+            read.append(None)
+            receipts.join([work / f"{len(read)}.mp4"], work / "out.mp4")
+        read.append(pathlib.Path(cmd[cmd.index("-i") + 1]).read_text(encoding="utf-8"))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(receipts.subprocess, "run", run)
+    receipts.join([work / "0.mp4"], work / "out.mp4")
+    assert [x.split("/")[-1].strip("'\n") for x in read if x] == ["2.mp4", "1.mp4", "0.mp4"]
+    assert not list(work.iterdir())
 
 
 def test_a_kick_section_downloads_from_the_address_kick_gives_now(cfg, tmp_path, monkeypatch):

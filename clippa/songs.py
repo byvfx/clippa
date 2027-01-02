@@ -23,14 +23,13 @@ of a song; more claims, more of it).
 from __future__ import annotations
 
 import hashlib
-import subprocess
 import uuid
 from pathlib import Path
 
 import numpy as np
 
+from . import atomic, jsonstate, media
 from . import fingerprint as fp
-from . import jsonstate
 from .errors import ClipperError
 from .timefmt import clock, now_iso
 
@@ -64,12 +63,11 @@ def _print_path(cfg: dict, ref: dict) -> Path:
 
 
 def _clip(src: Path, start: float, dur: float, dest: Path) -> None:
-    tmp = dest.with_name(dest.name + ".tmp.flac")
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, start):.3f}",
-                    "-protocol_whitelist", "file", "-i", str(src), "-vn", "-t", f"{dur:.3f}",
-                    "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(CLIP_SR),
-                    "-c:a", "flac", str(tmp)], check=True, capture_output=True)
-    tmp.replace(dest)
+    with atomic.replacing(dest, ".flac") as tmp:
+        media.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, start):.3f}",
+                   "-protocol_whitelist", "file", "-i", str(src), "-vn", "-t", f"{dur:.3f}",
+                   "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(CLIP_SR),
+                   "-c:a", "flac", str(tmp)], f"read {src.name} at {clock(start)}", capture_output=True)
 
 
 def prints_of(cfg: dict, ref: dict) -> np.ndarray | None:
@@ -84,9 +82,8 @@ def prints_of(cfg: dict, ref: dict) -> np.ndarray | None:
     if p.exists():
         return np.load(p)
     pr = fp.prints(fp.decode(clip))
-    tmp = p.with_name(f"{p.stem}.{uuid.uuid4().hex[:12]}.tmp.npy")   # one per writer: two streams may make it at once
-    np.save(tmp, pr)
-    tmp.replace(p)
+    with atomic.replacing(p, ".npy") as tmp:
+        np.save(tmp, pr)
     return pr
 
 
@@ -104,10 +101,7 @@ def add(cfg: dict, src: Path, start: float, dur: float, *, title: str = "", arti
     tmp = d / f"new-{uuid.uuid4().hex[:12]}"
     clip, npy = tmp.with_suffix(".flac"), tmp.with_suffix(".npy")
     try:
-        try:
-            _clip(src, start, dur, clip)
-        except subprocess.CalledProcessError:
-            raise ClipperError(f"ffmpeg couldn't read {src.name} at {clock(start)}") from None
+        _clip(src, start, dur, clip)
         pr = fp.prints(fp.decode(clip))
         if len(pr) < 20:
             raise ClipperError(f"{src.name} {clock(start)}: too little to fingerprint (silence?)")
@@ -128,8 +122,8 @@ def add(cfg: dict, src: Path, start: float, dur: float, *, title: str = "", arti
             ref = {"id": f"r{n:04d}", "title": title, "artist": artist, "label": label, "kind": "music",
                    "dur": round(dur, 2), "origin": origin, "from": source or {"file": str(src), "start": start},
                    "added_at": now_iso(), "prints": len(pr)}
-            clip.replace(d / f"{ref['id']}.flac")
-            npy.replace(_print_path(cfg, ref))
+            atomic.replace(clip, d / f"{ref['id']}.flac")
+            atomic.replace(npy, _print_path(cfg, ref))
             rs.append(ref)
     finally:
         clip.unlink(missing_ok=True)
@@ -194,6 +188,8 @@ def learn(cfg: dict, dry_run: bool = False) -> dict:
                           label=c.get("label", ""), origin="claim",
                           source={"claim": cid, "video_id": vid, "key": rec.get("key"), "file": f,
                                   "start": c["start"], "dur": c["dur"]})
+            except media.ToolMissing:   # no ffmpeg: not this claim's fault, and the next would fail too
+                raise
             except ClipperError as e:
                 res["skipped"].append((vid, c, str(e)))
                 continue

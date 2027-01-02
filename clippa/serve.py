@@ -214,7 +214,8 @@ class Serve:
 
     def jobs(self) -> list[Job]:
         """The background jobs, each with its interval, its ready() check and its start()."""
-        cfg, paths = self.cfg, self.cfg["paths"]
+        cfg = base(self.cfg)   # the jobs are the install's, not a show's
+        paths = cfg["paths"]
         has_upload = lambda: has_youtube_upload(paths["schedule"])
         task = lambda coro: self.loop.create_task(coro)
         return [

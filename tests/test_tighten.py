@@ -3,6 +3,7 @@ import math
 import pytest
 
 from clippa import jsonstate, shorts, tighten
+from clippa.errors import ClipperError
 
 
 @pytest.fixture
@@ -126,13 +127,72 @@ def test_a_plain_run_leaves_each_shorts_override_alone(three_shorts):
     assert "tighten" not in jsonstate.read(sd / "shorts.json", {})["v03_t3"]
 
 
+@pytest.mark.parametrize("change", ["title", "points", "window", "layout"])
+def test_a_short_changed_while_it_renders_is_rendered_as_it_is_now(three_shorts, monkeypatch, change):
+    """Two renders with two titles each removed the other's finished video and then recorded their own; and
+    the one begun earlier could put its old cut over a retake's."""
+    sd, cfg, seen = three_shorts
+    cfg["shorts"]["layouts"] = {"watch": {**shorts.CENTER, "pick": False}}   # chosen by hand only
+    plain, made = shorts.cut_and_render, []
+
+    def render(*a, **kw):
+        out = plain(*a, **kw)
+        made.append(a[11])   # dst: a name of its own until it is in place
+        if len(made) == 1:   # a retake, or a rescore, and the other run's render of it
+            if change in ("window", "layout"):
+                row = {"window_override": [5.0, 40.0]} if change == "window" else {"layout": "watch", "layout_by": "cli"}
+                with jsonstate.update(sd / "shorts.json", {}) as state:
+                    state["v01_t1"] = row
+            else:
+                with jsonstate.update(sd / "candidates.json", {}) as c:
+                    c["pass_b"]["picks"][0]["title"] = "New" if change == "title" else "T1"
+                    c["pass_a"][0]["in_s"] = 0.0 if change == "title" else 5.0
+            shorts.run(sd, cfg, ids=["v01"])
+        return out
+    monkeypatch.setattr(shorts, "cut_and_render", render)
+    shorts.run(sd, cfg, ids=["v01"])
+    name = "v01_t1_new" if change == "title" else "v01_t1_t1"
+    assert sorted(p.name for p in (sd / "shorts").iterdir() if p.is_file()) == [f"{name}.json", f"{name}.mp4"]
+    row = jsonstate.load(sd / "shorts.json")["v01_t1"]
+    assert row["file"] == f"shorts/{name}.mp4" and row["in_s"] == (5.0 if change in ("window", "points") else 0.0)
+    assert row["layout"] == ("watch" if change == "layout" else "center")
+    assert len(made) == 2 and made[0] != made[1]   # the other run's was current: not made a third time
+
+
+def test_a_short_that_keeps_changing_is_said(three_shorts, monkeypatch):
+    sd, cfg, seen = three_shorts
+    plain, n = shorts.cut_and_render, []
+
+    def render(*a, **kw):
+        n.append(1)
+        with jsonstate.update(sd / "candidates.json", {}) as c:
+            c["pass_b"]["picks"][0]["title"] = f"Title {len(n)}"
+        return plain(*a, **kw)
+    monkeypatch.setattr(shorts, "cut_and_render", render)
+    with pytest.raises(ClipperError, match="kept changing"):
+        shorts.run(sd, cfg, ids=["v01"])
+    assert len(n) == 3 and not [p for p in (sd / "shorts").iterdir() if p.is_file()]
+
+
+def test_two_renders_of_a_short_share_no_work_file(tmp_path):
+    work = tmp_path / "work"
+    with shorts.work_files(work, "v01_t1", False) as one, shorts.work_files(work, "v01_t1", False) as two:
+        assert len({*one, *two}) == 4
+        one[0].write_text("cut")
+    assert not list(work.iterdir())
+    with pytest.raises(ValueError), shorts.work_files(work, "v01_t1", False) as (cut, captions):
+        cut.write_text("cut")
+        raise ValueError
+    assert [p.name for p in work.iterdir()] == ["v01_t1.cut.mp4"]   # a failed render's, to look at
+
+
 def test_quiet_spans_parses_silencedetect(monkeypatch, ec, tmp_path):
     log = ("[silencedetect @ 0x1] silence_start: -0.01\n[silencedetect @ 0x1] silence_end: 1.2 | "
            "silence_duration: 1.2\n[silencedetect @ 0x1] silence_start: 8.5\n")
 
     class R:
         stderr = log
-    monkeypatch.setattr(tighten.subprocess, "run", lambda *a, **k: R())
+    monkeypatch.setattr(tighten.media.subprocess, "run", lambda *a, **k: R())
     assert tighten.quiet_spans(tmp_path / "x.mp4", ec) == [(0.0, 1.2), (8.5, math.inf)]
 
 
